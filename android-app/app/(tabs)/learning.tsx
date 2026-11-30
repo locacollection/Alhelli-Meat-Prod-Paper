@@ -190,7 +190,24 @@ export default function LearningScreen() {
           ) : error ? (
             <View style={styles.panel}><Text style={styles.error}>{error}</Text><Pressable onPress={() => void loadProfiles(true)}><Text style={styles.link}>Try again</Text></Pressable></View>
           ) : profiles.length === 0 ? (
-            <View style={styles.panel}><Text style={styles.panelTitle}>No profiles found</Text><Text style={styles.panelText}>No barcode learning profiles are linked to this signed-in account.</Text></View>
+            <View style={styles.panel}>
+              <Text style={styles.panelTitle}>No profiles found</Text>
+              <Text style={styles.panelText}>Create your first barcode learning profile to start training.</Text>
+              <Pressable onPress={() => setShowCreate(v => !v)} style={styles.primaryButton}><Text style={styles.primaryButtonText}>{showCreate ? "Close" : "Create new profile +"}</Text></Pressable>
+              {showCreate && (
+                <>
+                  <TextInput value={newCode} onChangeText={setNewCode} placeholder="Item code / PLU" placeholderTextColor={colors.muted} style={styles.input} maxLength={32} />
+                  <TextInput value={newName} onChangeText={setNewName} placeholder="Product name" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
+                  <TextInput value={newRate} onChangeText={setNewRate} placeholder="Unit price (BD/kg), e.g. 4.500" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+                  <Text style={styles.formLabel}>Weight increment</Text>
+                  <View style={styles.choiceRow}>{[1, 2, 5, 10].map(step => <Pressable key={step} onPress={() => setNewStep(step)} style={[styles.choice, newStep === step && styles.choiceActive]}><Text style={[styles.choiceText, newStep === step && styles.choiceTextActive]}>{step} g</Text></Pressable>)}</View>
+                  <Text style={styles.formLabel}>Price rounding</Text>
+                  <View style={styles.choiceRow}>{[1, 5].map(rounding => <Pressable key={rounding} onPress={() => setNewRounding(rounding)} style={[styles.choice, newRounding === rounding && styles.choiceActive]}><Text style={[styles.choiceText, newRounding === rounding && styles.choiceTextActive]}>{rounding} fils</Text></Pressable>)}</View>
+                  <Pressable onPress={() => void createProfile()} disabled={creating} style={styles.primaryButton}>{creating ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create learning profile</Text>}</Pressable>
+                  {!!error && <Text style={styles.error}>{error}</Text>}
+                </>
+              )}
+            </View>
           ) : (
             <>
               <View style={styles.createHeader}>
@@ -290,14 +307,12 @@ const styles = StyleSheet.create({
   createHeader: { flexDirection: "row", alignItems: "center", marginBottom: 12 },
   addButton: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: colors.green, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10 },
   addButtonText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
-  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 12, color: colors.ink, fontSize: 13, marginTop: 9, backgroundColor: "#FFFFFF" },
   formLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 14, marginBottom: 7 },
   choiceRow: { flexDirection: "row", gap: 8 },
   choice: { flex: 1, alignItems: "center", paddingVertical: 10, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, backgroundColor: colors.canvas },
   choiceActive: { backgroundColor: colors.greenSoft, borderColor: colors.green },
   choiceText: { color: colors.muted, fontSize: 12, fontWeight: "700" },
   choiceTextActive: { color: colors.green },
-  disabled: { opacity: 0.55 },
   title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.5 },
   description: { color: colors.muted, fontSize: 14, lineHeight: 22, marginTop: 10, marginBottom: 22 },
   summary: { flexDirection: "row", alignItems: "center", padding: 17, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, marginBottom: 25 },
