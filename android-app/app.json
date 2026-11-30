@@ -7,11 +7,15 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
-    "ios": { "supportsTablet": false },
+    "ios": {
+      "supportsTablet": false
+    },
     "android": {
       "package": "com.alhelli.meatproduction",
       "versionCode": 1,
-      "permissions": ["CAMERA"],
+      "permissions": [
+        "CAMERA"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#F4F1E9"
       }
@@ -24,7 +28,15 @@
           "cameraPermission": "Allow Alhelli Meat Production to scan product barcodes and label sheets."
         }
       ],
-      "expo-print"
+      "expo-print",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Alhelli Meat Production to choose a production label sheet.",
+          "cameraPermission": "Allow Alhelli Meat Production to photograph a production label sheet.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
