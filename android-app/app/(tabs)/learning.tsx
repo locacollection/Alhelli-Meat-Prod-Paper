@@ -32,12 +32,13 @@ type Example = {
 
 const money = (fils: number) => "BD " + (Number(fils || 0) / 1000).toFixed(3);
 const weight = (grams: number) => (Number(grams || 0) / 1000).toFixed(3) + " kg";
-const statusLabel = (status: string) => ({
+const statusNames: Record<string, string> = {
   validated: "Validated",
   proposed: "Proposed",
   ambiguous: "Needs review",
   collecting: "Collecting"
-}[status] ?? status);
+};
+const statusLabel = (status: string) => statusNames[status] ?? status;
 
 export default function LearningScreen() {
   const { session } = useAuth();
