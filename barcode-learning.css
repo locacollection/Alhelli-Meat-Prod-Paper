@@ -176,3 +176,19 @@
   border-color:#79bd8d!important;color:#185535!important;font-weight:800}
 .learn-review-card .learn-view-original,.learn-review-card .learn-sheet-locate{max-width:100%}
 @media print{.learn-sheet-locate{display:none!important}}
+
+/* Clear, responsive navigation for Barcode Learning */
+.site-head .header-row{align-items:flex-start;gap:18px}
+.site-head .learning-nav{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap}
+.site-head .learning-nav a.nav-primary{display:inline-flex;align-items:center;padding:9px 12px;border-radius:10px;color:#f1e6d4;text-decoration:none;font-size:13px;font-weight:700;white-space:nowrap;border:1px solid transparent;transition:background .15s ease,border-color .15s ease}
+.site-head .learning-nav a.nav-primary:hover{background:#ffffff12;border-color:#ffffff25;text-decoration:none}
+.site-head .learning-nav a.nav-primary.is-current{background:#e2c088;color:#143b31}
+.site-head .learning-nav .nav-more{position:relative;color:#f1e6d4;font-size:13px;font-weight:750}
+.site-head .learning-nav .nav-more summary{list-style:none;cursor:pointer;padding:9px 12px;border-radius:10px;border:1px solid #ffffff35;white-space:nowrap}
+.site-head .learning-nav .nav-more summary::-webkit-details-marker{display:none}
+.site-head .learning-nav .nav-more summary:after{content:' ▾';opacity:.75}
+.site-head .learning-nav .nav-tools{position:absolute;right:0;top:calc(100% + 6px);min-width:210px;z-index:20;background:#fff;color:#214a38;border:1px solid #d7e4db;border-radius:12px;padding:6px;box-shadow:0 10px 26px #102b201f;display:grid;gap:2px}
+.site-head .learning-nav .nav-tools a{display:block;padding:10px;border-radius:8px;color:#214a38;text-decoration:none;font-size:13px;font-weight:650}
+.site-head .learning-nav .nav-tools a:hover{background:#eef5ef;text-decoration:none}
+@media(max-width:760px){.site-head .header-row{display:block}.site-head .learning-nav{justify-content:flex-start;margin-top:14px;gap:5px}.site-head .learning-nav a.nav-primary{font-size:12px;padding:8px 10px}.site-head .learning-nav .nav-more summary{font-size:12px;padding:8px 10px}.site-head .learning-nav .nav-tools{left:0;right:auto}}
+@media(max-width:420px){.site-head .learning-nav a.nav-primary{font-size:11px;padding:7px 8px}}
