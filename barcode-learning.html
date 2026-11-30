@@ -29,18 +29,18 @@
   </div>
   <p id="learnAuthMessage" class="learn-notice" hidden role="status"></p>
 </section>
-<div class="learning-columns">
+<div id="learningWorkspace" class="learning-columns" hidden>
 <div class="learning-column">
-<section class="panel learner-panel">
-  <div class="learn-panel-head"><h2>1. Choose an item</h2></div>
-  <label class="learn-field">Active learning profiles
-    <select id="learnProfiles"><option value="">Create or select an item</option></select>
-  </label>
-  <div id="learnCurrentPrice" class="learn-price-status fineprint">Select an item to see its current price.</div>
-  <div class="learn-price-actions">
-    <button id="learnChangePriceOpen" class="btn btn-light" type="button" disabled>Change price</button>
-    <button id="learnPriceHistoryOpen" class="btn btn-light" type="button" disabled>View price history</button>
-  </div>
+<section id="profileChooser" class="panel learner-panel profile-chooser">
+<div class="learn-panel-head"><div><h1>Choose Learning Profile</h1><p class="fineprint">Select a saved profile to continue training, or create a new one.</p></div></div>
+<label class="learn-field">Saved learning profiles<select id="learnProfiles"><option value="">Choose a profile</option></select></label>
+<div id="learnCurrentPrice" class="learn-price-status fineprint">Select a profile to see its current price.</div>
+<div class="learn-price-actions"><button id="learnChangePriceOpen" class="btn btn-light" type="button" disabled>Change price</button><button id="learnPriceHistoryOpen" class="btn btn-light" type="button" disabled>View price history</button></div>
+<div class="buttons"><button id="learnCreateProfileOpen" class="btn" type="button" disabled>Create New Profile +</button></div>
+<p id="learnProfileInfo" class="learn-notice" hidden role="status"></p><button id="learnDeleteProfile" class="mini is-danger" type="button" hidden>Delete selected profile</button>
+</section>
+<section id="learnCreatePanel" class="panel learner-panel" hidden>
+<div class="learn-panel-head"><div><h2>Create New Learning Profile</h2><p class="fineprint">Enter product details to start learning its barcode pattern.</p></div><button id="learnCreateProfileCancel" class="mini" type="button">Back</button></div>
   <details id="learnNewProfile" class="learn-details" open>
     <summary>New kg item</summary>
     <form id="learnProfileForm" class="learn-form">
@@ -65,8 +65,7 @@
       <button id="learnCreate" type="submit" class="btn">Create learning profile</button>
     </form>
   </details>
-  <p id="learnProfileInfo" class="learn-notice" hidden role="status"></p>
-  <button id="learnDeleteProfile" class="mini is-danger" type="button" hidden>Delete selected profile</button>
+
 </section>
 <section class="panel learner-panel">
   <h2>2. Add label examples</h2>
@@ -181,6 +180,6 @@
 <script src="sheet-crop.js?v=rotate-multi-2"></script>
 <script src="barcode-learning-scan.js?v=manual-sheet-crop-1"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
-<script src="barcode-learning.js?v=price-variant-names-2"></script>
-<script src="barcode-learning-price.js?v=price-variant-names-2"></script>
+<script src="barcode-learning.js?v=separate-workflows-1"></script>
+<script src="barcode-learning-price.js?v=separate-workflows-1"></script>
 </body></html>
