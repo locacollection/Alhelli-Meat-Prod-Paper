@@ -177,8 +177,8 @@ export default function ProductionScreen() {
       const detected = await BarcodeScanning.scan(result.assets[0].uri);
       const values = [...new Set(detected
         .filter(item => item.format === BarcodeFormat.EAN_13)
-        .map(item => String(item.rawValue || item.value || "").replace(/\\s/g, ""))
-        .filter(value => /^\\d{13}$/.test(value)))];
+        .map(item => String(item.rawValue || item.value || "").replace(/\s/g, ""))
+        .filter(value => /^\d{13}$/.test(value)))];
       const decoded = values.map(value => ({ value, result: decodeBarcode(value, selectedRecipe) }));
       const containsInput = decoded.some(item =>
         !("error" in item.result) && item.result.code === selectedRecipe.issue.code
