@@ -57,8 +57,6 @@ function selectRecipe(r){
  document.querySelectorAll('input[name="recipeOutput"]').forEach(x=>x.checked=ids.has(x.value));
  updateOutputOptions();
  $("recipeSaved").value=r?.id||"";$("recipeDelete").hidden=!r;
- $("recipeSelectionHint").textContent=r?"Selected: "+r.name+" · Ready to create a production paper.":"No product recipe selected. Choose a saved recipe before scanning.";
- if(r){$("recipeEditorPanel").hidden=true;$("recipeSetupToggle").setAttribute("aria-expanded","false");}
  $("recipeSave").textContent=r?"Update recipe":"Save recipe";
 }
 async function loadProfiles(){
