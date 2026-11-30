@@ -11,9 +11,22 @@ let client=null,user=null,profiles=[],active=null,samples=[],analysis=null,busy=
 let profileToken=0,sampleToken=0,pendingCodes=[],pendingLabels=[],readingPhotos=false,pendingId=0;
 function setProfileView(view){
  const chooser=$("profileChooser"),creator=$("learnCreatePanel"),workspace=$("learningWorkspace");
- if(chooser)chooser.hidden=view==="create";
+ const columns=workspace?.querySelectorAll(":scope > .learning-column")||[];
+ const firstColumn=columns[0];
+ const trainingColumn=columns[1];
+ // Keep the outer layout visible for the chooser and create-profile screens.
+ if(workspace)workspace.hidden=false;
+ if(chooser)chooser.hidden=view!=="choose";
  if(creator)creator.hidden=view!=="create";
- if(workspace)workspace.hidden=view!=="workspace";
+ if(firstColumn){
+   for(const child of firstColumn.children){
+     if(child===chooser||child===creator||child.id==="learnProfileInfo")continue;
+     child.hidden=view!=="workspace";
+   }
+ }
+ if(trainingColumn)trainingColumn.hidden=view!=="workspace";
+ const info=$("learnProfileInfo");
+ if(info)info.hidden=!info.textContent;
  document.body.dataset.profileView=view;
 }
 let linkedPriceProfile=String(window.location?.search||"").match(/[?&]profile=([a-f0-9-]{36})(?:&|$)/i)?.[1]||"";
