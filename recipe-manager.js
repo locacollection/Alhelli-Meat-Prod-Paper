@@ -13,7 +13,7 @@ function grouped(rows){
 }
 function renderProfiles(){
  const products=grouped(profiles);
- const issue=$("recipeIssue");issue.replaceChildren(new Option("Choose input product",""));
+ const issue=$("recipeIssue");issue.replaceChildren(new Option(products.length?"Choose input product":"No profiles available",""));
  for(const p of products)issue.add(new Option(sayName(p),p.id));
  const out=$("recipeOutputs");out.replaceChildren();
  for(const p of products){const label=document.createElement("label");label.className="recipe-output-option";
@@ -21,7 +21,17 @@ function renderProfiles(){
  const span=document.createElement("span");const strong=document.createElement("strong");strong.textContent=sayName(p);
  const small=document.createElement("small");small.textContent=p.review_status+" · "+p.sample_count+" samples"+(p.archived_at?" · historical version":"");
  span.append(strong,small);label.append(cb,span);out.append(label)}
- if(!products.length)out.textContent="No barcode profiles yet. Train an item first.";
+ if(!products.length)out.textContent="No profiles available. Sign in and create product profiles in Barcode Learning.";
+ updateOutputOptions();
+}
+function updateOutputOptions(){
+ const issueId=$("recipeIssue").value;
+ document.querySelectorAll('input[name="recipeOutput"]').forEach(cb=>{
+   const same=!!issueId&&cb.value===issueId;
+   if(same)cb.checked=false;
+   cb.disabled=same;
+   cb.closest(".recipe-output-option")?.classList.toggle("is-unavailable",same);
+ });
 }
 function renderRecipes(){
  const select=$("recipeSaved");select.replaceChildren(new Option("New recipe",""));
@@ -35,7 +45,7 @@ function selectRecipe(r){
  $("recipeSave").textContent=r?"Update recipe":"Save recipe";
 }
 async function loadProfiles(){
- const {data,error}=await db.from("barcode_learning_profiles").select("id,item_code,product_name,review_status,sample_count,archived_at,price_series_id,price_version,unit_price_fils").order("product_name");
+ const {data,error}=await db.from("barcode_learning_profiles").select("id,item_code,product_name,review_status,sample_count,archived_at,price_series_id,price_version,unit_price_fils").eq("owner_id",user.id).order("product_name");
  if(error)throw error;profiles=data||[];renderProfiles();
 }
 async function loadRecipes(){
@@ -77,11 +87,28 @@ async function init(){
 }
 async function refresh(){
  if(!db)return;
- if(!user){$("recipeSave").disabled=true;status("Sign in to save and manage recipes.");return}
- try{await Promise.all([loadProfiles(),loadRecipes()]);$("recipeSave").disabled=!profiles.length;if(!profiles.length)status("No barcode profiles yet. Train an item first.");else status("Recipes and barcode profiles loaded.");}
- catch(e){status(e.message||"Could not load recipes or trained profiles.",true)}
+ if(!user){
+   profiles=[];recipes=[];renderProfiles();renderRecipes();
+   $("recipeSave").disabled=true;
+   status("Sign in on Barcode Learning to load your product profiles and create recipes.");
+   return;
+ }
+ try{
+   status("Loading your product profiles…");
+   await Promise.all([loadProfiles(),loadRecipes()]);
+   $("recipeSave").disabled=!profiles.length;
+   if(!profiles.length)status("No product profiles found for this account. Create them in Barcode Learning.");
+   else status("Product profiles loaded. Select one input and one or more different outputs.");
+ }
+ catch(e){
+   $("recipeIssue").replaceChildren(new Option("Could not load products",""));
+   $("recipeOutputs").textContent="Could not load product profiles. "+(e.message||"Check your sign-in and connection.");
+   $("recipeSave").disabled=true;
+   status(e.message||"Could not load recipes or trained profiles.",true);
+ }
 }
 $("recipeSaved").addEventListener("change",()=>selectRecipe(recipes.find(r=>r.id===$("recipeSaved").value)||null));
+$("recipeIssue").addEventListener("change",updateOutputOptions);
 $("recipeSave").addEventListener("click",save);$("recipeDelete").addEventListener("click",remove);
 $("recipeName").addEventListener("input",()=>{if(active)$("recipeSave").textContent="Update recipe"});
 init().catch(e=>status(e.message||"Recipe setup failed.",true));
