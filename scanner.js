@@ -625,25 +625,20 @@ function verifyProductionEntry(entry){
   return verify(entry);
 }
 function productionCalculation(records){
-  let normalM=0,normalB=0,boneM=0,boneB=0,boneOriginal=0,waste=0,c=0,pending=0;
+  const outputs=outputItems(),issue=issueCode();
+  const outputTotals=Object.fromEntries(outputs.map(p=>[p.code,0]));
+  let boneOriginal=0,waste=0,c=0,pending=0;
   const errors=[],sheetGroups=new Map(),batches=[];
   for(const e of records){
     const v=verifyProductionEntry(e);
-    if(!e.confirmed||!v.ok){
-      pending++;errors.push("Label "+(records.indexOf(e)+1)+": "+(!v.ok?v.reason:"barcode not confirmed"));
-      continue;
-    }
-    c++;
-    const kind=sourceKind(e);
+    if(!e.confirmed||!v.ok){pending++;errors.push("Label "+(records.indexOf(e)+1)+": "+(!v.ok?v.reason:"barcode not confirmed"));continue}
+    c++;const kind=sourceKind(e);
     if(kind==="normal"){
-      if(v.info.code==="6777"){
-        errors.push("6777 original label is on a normal-production sheet. Scan it as a bone-in sheet.");
-        continue;
-      }
-      if(v.info.code==="6780")normalM+=v.grams;
-      if(v.info.code==="6781")normalB+=v.grams;
+      if(v.info.code===issue){errors.push("Recipe input "+issue+" is on a normal-production sheet. Scan it as an input/output paired sheet.");continue}
+      if(outputTotals[v.info.code]!==undefined)outputTotals[v.info.code]+=v.grams;
+      else errors.push("Barcode "+v.info.code+" is not an output in the selected recipe.");
     }else{
-      const key=String(e.sheetId||"bone-unassigned");
+      const key=String(e.sheetId||"input-unassigned");
       if(!sheetGroups.has(key))sheetGroups.set(key,[]);
       sheetGroups.get(key).push({entry:e,code:v.info.code,grams:v.grams});
     }
@@ -652,42 +647,41 @@ function productionCalculation(records){
     let current=null;let batchNumber=0;
     function closeBatch(){
       if(!current)return;
-      const out=current.minced+current.boneless;
-      if(current.outputCount===0)errors.push("Bone-in sheet "+current.name+" has 6777 but no finished 6780/6781 label after it.");
-      else if(current.outputCount>1)errors.push("Bone-in sheet "+current.name+" has more than one finished sticker. Each pair must contain exactly one 6777 and one 6780 or 6781.");
-      else if(out>current.original)errors.push("Bone-in sheet "+current.name+" has more finished meat than its original 6777 weight.");
-      else{
-        boneOriginal+=current.original;boneM+=current.minced;boneB+=current.boneless;
-        waste+=current.original-out;
-        batches.push({...current,waste:current.original-out});
-      }
+      const out=Object.values(current.outputs).reduce((n,v)=>n+v,0);
+      if(current.outputCount===0)errors.push("Input sheet "+current.name+" has input "+issue+" but no finished output label after it.");
+      else if(current.outputCount!==1)errors.push("Input sheet "+current.name+" must have exactly one finished output sticker per input label.");
+      else if(out>current.original)errors.push("Input sheet "+current.name+" has more finished weight than its original input.");
+      else{boneOriginal+=current.original;waste+=current.original-out;batches.push({...current,waste:current.original-out});}
     }
     for(const item of items){
-      if(item.code==="6777"){
+      if(item.code===issue){
         closeBatch();batchNumber++;
-        current={sheetId,name:sheetId+" / pair "+batchNumber,original:item.grams,minced:0,boneless:0,
-          outputCount:0,originalBarcode:item.entry.barcode,finishedBarcodes:[]};
+        current={sheetId,name:sheetId+" / pair "+batchNumber,original:item.grams,outputs:{},outputCount:0,
+          originalBarcode:item.entry.barcode,finishedBarcodes:[]};
       }else if(!current){
-        errors.push("Bone-in sheet "+sheetId+" has a "+item.code+" label before its 6777 original. Recheck the sticker order.");
-      }else{
-        current.outputCount++;
-        if(item.code==="6780")current.minced=item.grams;
-        if(item.code==="6781")current.boneless=item.grams;
+        errors.push("Input sheet "+sheetId+" has output "+item.code+" before its "+issue+" input.");
+      }else if(isOutputCode(item.code)){
+        current.outputCount++;current.outputs[item.code]=(current.outputs[item.code]||0)+item.grams;
         current.finishedBarcodes.push(item.entry.barcode);
-      }
+      }else errors.push("Barcode "+item.code+" is not part of the selected recipe.");
     }
     closeBatch();
   }
-  const m=normalM+boneM,b=normalB+boneB;
-  const normalOriginal=normalM+normalB,original=normalOriginal+boneOriginal;
-  return {m,b,c,pending,normalM,normalB,normalOriginal,boneM,boneB,boneOriginal,waste,original,
-    batches,boneSheets:sheetGroups.size,errors,error:errors.length?errors[0]:""};
+  const outputRows=outputs.map(p=>({code:p.code,name:p.name,weight:outputTotals[p.code]+batches.reduce((n,b)=>n+(b.outputs[p.code]||0),0)}));
+  const normalOriginal=Object.values(outputTotals).reduce((n,v)=>n+v,0);
+  const boneOutputs=batches.reduce((n,b)=>n+Object.values(b.outputs).reduce((a,v)=>a+v,0),0);
+  const original=normalOriginal+boneOriginal;
+  const allOutputs=outputRows.reduce((n,p)=>n+p.weight,0);
+  return {m:outputRows[0]?.weight||0,b:outputRows[1]?.weight||0,outputs:outputRows,
+    c,pending,normalM:outputRows[0]?.weight||0,normalB:outputRows[1]?.weight||0,
+    normalOriginal,boneM:0,boneB:0,boneOriginal,waste,original,batches,
+    boneSheets:sheetGroups.size,errors,error:errors[0]||"",allOutputs};
 }
 function totals(){return productionCalculation(entries)}
 function paperState(){
   const t=totals();
   let error=t.error;
-  if(!entries.length)error="Scan normal 6780/6781 labels or a bone-in 6777 → 6780 sheet to create a production paper.";
+  if(!entries.length)error="Scan the selected recipe output labels or an input → output sheet to create a production paper.";
   else if(t.pending)error=t.pending+" label(s) still need barcode review. "+(error||"");
   else if(t.original<=0)error=error||"No finished meat is available for the production paper.";
   return {...t,error};
@@ -697,10 +691,10 @@ function groupBoneSheetRows(rows){
   let current=null,portion=0;
   for(const row of rows){
     const code=decode(row.entry.barcode).code;
-    if(code==="6777"){
+    if(code===issueCode()){
       current={number:++portion,rows:[row],unpaired:false};
       groups.push(current);
-    }else if(current&&current.rows.length===1&&["6780","6781"].includes(code)){
+    }else if(current&&current.rows.length===1&&isOutputCode(code)){
       current.rows.push(row);
       current=null; // A pair is complete: no third sticker can join it.
     }else{
@@ -838,7 +832,7 @@ function updateManualSheetOptions(){
   const select=$("manualSource");
   const old=String(select.value||"normal");
   select.replaceChildren();
-  const options=[["normal","Normal production (6780 / 6781)"],["bone-new","New bone-in sheet (start with 6777)"]];
+  const options=[["normal","Normal production (recipe outputs)"],["bone-new","New input sheet (start with "+issueCode()+")"]];
   const ids=new Set();
   for(const e of entries)if(sourceKind(e)==="bone"&&e.sheetId)ids.add(e.sheetId);
   for(const id of ids)options.push(["bone:"+id,"Bone-in: "+id]);
@@ -873,10 +867,10 @@ function insertManualEntry(barcode){
   if(decoded.error)return {error:decoded.error};
   const selected=String($("manualSource").value||"normal");
   const kind=selected==="normal"?"normal":"bone";
-  if(kind==="normal"&&decoded.code==="6777")
-    return {error:"6777 original stickers belong to a separate bone-in sheet. Select a bone-in source."};
-  if(selected==="bone-new"&&decoded.code!=="6777")
-    return {error:"A new bone-in sheet must begin with the original 6777 label."};
+  if(kind==="normal"&&decoded.code===issueCode())
+    return {error:"Recipe input stickers belong to a separate input sheet. Select an input sheet."};
+  if(selected==="bone-new"&&decoded.code!==issueCode())
+    return {error:"A new input sheet must begin with the selected recipe input label ("+issueCode()+")."};
   const sheetId=kind==="normal"?"":selected==="bone-new"?
     "Bone-in manual #"+createCropKey().slice(-6):selected.slice(5);
   const entry=addLabel({barcode,kind,sheetId,source:"Manual barcode entry"});
@@ -1009,13 +1003,13 @@ function newSheetId(file){
   return "Sheet "+stem+" #"+createCropKey().slice(-6);
 }
 function classifyPhotoBarcodes(barcodes){
-  return barcodes.some(barcode=>decode(barcode).code==="6777")?"bone":"normal";
+  return barcodes.some(barcode=>decode(barcode).code===issueCode())?"bone":"normal";
 }
 function classifyPhotoRows(barcodes){
   // A photo can contain normal retail labels followed by an unrelated
   // original 6777 sticker. Do not force earlier 6780/6781 labels into a
   // bone-in batch just because a 6777 appears later in the image.
-  const firstOriginal=barcodes.findIndex(barcode=>decode(barcode).code==="6777");
+  const firstOriginal=barcodes.findIndex(barcode=>decode(barcode).code===issueCode());
   return barcodes.map((_,index)=>
     firstOriginal<0||index<firstOriginal?"normal":"bone");
 }
@@ -1024,14 +1018,14 @@ function trailingBonePairSuggestion(records){
   // confirmation only for the adjacent finished label on the SAME photo.
   for(let i=records.length-1;i>=1;i--){
     const original=records[i];
-    if(sourceKind(original)!=="bone"||decode(original.barcode).code!=="6777"||
+    if(sourceKind(original)!=="bone"||decode(original.barcode).code!==issueCode()||
       !original.confirmed||!verify(original).ok)continue;
     const later=records.slice(i+1).some(e=>sourceKind(e)==="bone"&&
-      e.sheetId===original.sheetId&&decode(e.barcode).code!=="6777");
+      e.sheetId===original.sheetId&&decode(e.barcode).code!==issueCode());
     if(later)continue;
     const previous=records[i-1];
     const priorCode=decode(previous.barcode).code;
-    if(sourceKind(previous)!=="normal"||!["6780","6781"].includes(priorCode)||
+    if(sourceKind(previous)!=="normal"||!isOutputCode(priorCode)||
       previous.sheetId!==original.sheetId||
       previous.photoName!==original.photoName||
       !previous.confirmed||!verify(previous).ok)continue;
@@ -1344,7 +1338,7 @@ async function scanPhotos(){
             // originals and finished labels on a bone-in sticker sheet.
             if(classifyPhotoBarcodes(codes)==="bone"){
               errors++;orderingWarning=true;
-              show("scanMsg","6777 found, but label order is unclear. Rescan the sheet.","warn");
+              show("scanMsg","Recipe input found, but label order is unclear. Rescan the sheet.","warn");
             }else{
               for(const code of codes){
                 const entry=addLabel({barcode:code,kind:"normal",sheetId,photoName:file.name,source:"OCR barcode fallback"});
@@ -1418,7 +1412,7 @@ async function scanPhotos(){
       added+" scanned · "+ready+" verified"+(review?" · "+review+" review":"")+
       (orderingWarning?" · 6777 order unclear, rescan photo":"")+
       (errors?" · "+errors+" reading warnings":""):
-      orderingWarning?"6777 order unclear. Rescan photo.":"No valid barcodes found.",
+      orderingWarning?"Input order unclear. Rescan photo.":"No valid barcodes found.",
       !added||errors||review?"warn":"");
 
     // The green overlay is only a live progress view; never leave a completed
@@ -1444,10 +1438,10 @@ function preparePaper(){
   $("ppDate").textContent=dateParts?dateParts[3]+"/"+dateParts[2]+"/"+dateParts[1]:(rawDate||"  /  /  ");
   $("ppStaff").textContent=$("staff").value||"";
   $("ppReference").textContent=$("reference").value||"";
-  padPaperRows($("ppIssueRows"),[["6777","Pakistani Beef With Bone","kg",fmtKg(p.original)]],10);
+  const recipe=recipeConfig(),issue=recipe?.issue||{code:"6777",name:"Pakistani Beef With Bone"};
+  padPaperRows($("ppIssueRows"),[[issue.code,issue.name,"kg",fmtKg(p.original)]],10);
   const grn=[];
-  if(p.m>0)grn.push(["6780","Pakistani Beef Minced","kg",fmtKg(p.m)]);
-  if(p.b>0)grn.push(["6781","Pakistani Beef Without Bone","kg",fmtKg(p.b)]);
+  for(const item of (p.outputs||[]))if(item.weight>0)grn.push([item.code,item.name,"kg",fmtKg(item.weight)]);
   if(p.waste>0)grn.push(["","Wastage for Meat","kg",fmtKg(p.waste)]);
   padPaperRows($("ppGrn"),grn,9);
 }
@@ -1455,8 +1449,8 @@ function exportCsv(){
   const p=paperState();if(p.error)return;
   const table=[["item","barcode","weight_kg","unit_BD_per_kg","total_BD","source","sheet"]];
   for(const e of entries){const v=verify(e);table.push([v.info.code,e.barcode,fmtKg(v.grams),fmtMoney(v.unit),fmtMoney(v.printed),sourceKind(e),e.sheetId||""])}
-  table.push(["Recipe Issue 6777","",fmtKg(p.original),"","","combined",""]);
-  table.push(["Bones and wastage","",fmtKg(p.waste),"","","bone-in",""]);
+  table.push(["Recipe Issue "+issueCode(),"",fmtKg(p.original),"","","combined",""]);
+  table.push(["Wastage","",fmtKg(p.waste),"","","input-output",""]);
   const csv=table.map(row=>row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\r\n");
   const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
   const a=document.createElement("a");a.href=url;a.download="meat-production-verified-"+($("date").value||"paper")+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -1517,7 +1511,7 @@ function paperSnapshot(){
       weight_grams:v.grams,unit_price_fils:v.unit,price_fils:v.printed,
       source:sourceKind(e),sheet_id:String(e.sheetId||"").slice(0,100)};
   });
-  const finishedValue=labels.filter(e=>finishedCode(e.product_code)).reduce((n,e)=>n+e.price_fils,0);
+  const finishedValue=labels.filter(e=>finishedCode(e.product_code)).reduce((n,e)=>n+(e.price_fils||0),0);
   return {
     production_date:date,plant:$("plant").value.trim()||"Seef Arad / Meat",
     staff_name:$("staff").value.trim(),paper_reference:$("reference").value.trim(),
