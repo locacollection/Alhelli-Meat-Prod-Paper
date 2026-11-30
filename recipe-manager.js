@@ -106,7 +106,6 @@ async function refresh(){
  if(!db)return;
  if(!user){
    profiles=[];recipes=[];active=null;publishConfig();renderProfiles();renderRecipes();
-   $("recipeSelectionHint").textContent="Sign in to load saved recipes and product profiles.";
    $("recipeSave").disabled=true;
    status("Sign in on Barcode Learning to load your product profiles and create recipes.");
    return;
