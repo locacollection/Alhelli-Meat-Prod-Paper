@@ -20,7 +20,7 @@ export default function Screen() {
         </View>
         <Ionicons name="chevron-forward" size={18} color={colors.muted} />
       </Pressable>
-      <Pressable style={styles.historyCard} onPress={() => router.push("/recipe-manager")}>
+      <Pressable style={styles.historyCard} onPress={() => router.push("/recipe-manager" as any)}>
         <View style={styles.historyIcon}><Ionicons name="restaurant-outline" size={21} color={colors.green} /></View>
         <View style={styles.historyText}>
           <Text style={styles.historyTitle}>Recipe Manager</Text>
