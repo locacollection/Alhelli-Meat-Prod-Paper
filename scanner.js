@@ -612,6 +612,7 @@ function finishedCode(code){return code==="6780"||code==="6781"}
 function verifyProductionEntry(entry){
   const info=decode(entry.barcode);
   if(info.error)return {ok:false,reason:info.error};
+  if(entry.ocrConflict)return {ok:false,reason:entry.ocrConflict};
   const grams=fixed3(entry.weight);
   if(grams===null||grams<1||grams>10000)return {ok:false,reason:"Printed weight must be between 0.001 and 10.000 kg."};
   if(grams%5!==0)return {ok:false,reason:"Only 0.005 kg increments are valid in the production barcode format."};
@@ -620,7 +621,6 @@ function verifyProductionEntry(entry){
   // its printed weight confirmed, but historical or current prices do not
   // block or change the production quantity.
   if(info.code==="6777")return {ok:true,info,grams,unit:null,printed:null,priceIgnored:true};
-  if(entry.ocrConflict)return {ok:false,reason:entry.ocrConflict};
   return verify(entry);
 }
 function productionCalculation(records){
