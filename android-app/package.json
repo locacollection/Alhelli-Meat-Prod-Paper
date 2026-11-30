@@ -11,11 +11,13 @@
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-ml-kit/barcode-scanning": "1.4.1",
     "@supabase/supabase-js": "2.119.2",
     "expo": "~54.0.0",
     "expo-camera": "~17.0.8",
     "expo-constants": "~18.0.10",
     "expo-file-system": "~19.0.17",
+    "expo-image-picker": "~17.0.11",
     "expo-linking": "~8.0.10",
     "expo-print": "~15.0.7",
     "expo-router": "~6.0.17",
