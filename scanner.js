@@ -683,7 +683,8 @@ function totals(){return productionCalculation(entries)}
 function paperState(){
   const t=totals();
   let error=t.error;
-  if(!entries.length)error="Scan the selected recipe output labels or an input → output sheet to create a production paper.";
+  if(!recipeConfig())error="Select a Product Recipe before scanning labels or creating a production paper.";
+  else if(!entries.length)error="Scan the selected recipe output labels or an input → output sheet to create a production paper.";
   else if(t.pending)error=t.pending+" label(s) still need barcode review. "+(error||"");
   else if(t.original<=0)error=error||"No finished meat is available for the production paper.";
   return {...t,error};
@@ -767,6 +768,10 @@ function render(){
   updateManualSheetOptions();
 }
 function refreshSummary(){
+  const recipe=recipeConfig();
+  $("sheetPhotos").disabled=!recipe;
+  $("cameraPhoto").disabled=!recipe;
+  $("addLabel").disabled=!recipe;
   $("labelCount").textContent=entries.length+" label"+(entries.length===1?"":"s");
   const t=paperState();
   $("issueTotal").textContent=fmtKg(t.original)+" kg";
@@ -865,6 +870,7 @@ function updateManualInsertionOptions(){
   list.value=items.some(([v])=>v===current)?current:"end";
 }
 function insertManualEntry(barcode){
+  if(!recipeConfig())return {error:"Select a Product Recipe before adding production labels."};
   const decoded=decode(barcode);
   if(decoded.error)return {error:decoded.error};
   const selected=String($("manualSource").value||"normal");
@@ -997,7 +1003,7 @@ function imgPreview(job){
 function updatePhotoQueue(){
   $("photoQueue").replaceChildren();
   photos.forEach(job=>$("photoQueue").append(imgPreview(job)));
-  $("scanBtn").disabled=!photos.length||scanning;
+  $("scanBtn").disabled=!photos.length||scanning||!recipeConfig();
   $("clearPhotos").disabled=!photos.length||scanning;
 }
 function newSheetId(file){
@@ -1305,6 +1311,7 @@ function fallbackBarcodesFromText(text){
   return out;
 }
 async function scanPhotos(){
+  if(!recipeConfig()){show("scanMsg","Select a Product Recipe before scanning labels.","warn");return}
   if(!photos.length||scanning)return;
   scanning=true;
   const batch=photos.splice(0,photos.length);
