@@ -175,10 +175,11 @@ export default function ProductionScreen() {
       }
       setMessage("Reading EAN-13 barcodes from the photo…");
       const detected = await BarcodeScanning.scan(result.assets[0].uri);
-      const values = [...new Set(detected
+      // Keep repeated values: two physical stickers can legitimately encode the same EAN-13.
+      const values = detected
         .filter(item => item.format === 32) // ML Kit EAN_13 format
         .map(item => String(item.value || "").replace(/\s/g, ""))
-        .filter(value => /^\d{13}$/.test(value)))];
+        .filter(value => /^\d{13}$/.test(value));
       const decoded = values.map(value => ({ value, result: decodeBarcode(value, selectedRecipe) }));
       const containsInput = decoded.some(item =>
         !("error" in item.result) && item.result.code === selectedRecipe.issue.code
@@ -188,10 +189,8 @@ export default function ProductionScreen() {
         return;
       }
       const valid = decoded.filter(item => !("error" in item.result));
-      const existing = new Set(entries.map(item => item.barcode));
-      const unique = valid.filter(item => !existing.has(item.value));
       let id = nextId;
-      const additions: LabelEntry[] = unique.map(item => ({
+      const additions: LabelEntry[] = valid.map(item => ({
         id: String(id++),
         barcode: item.value,
         ...inferOutputValues(item.value, selectedRecipe),
