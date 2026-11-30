@@ -34,7 +34,7 @@ function updateOutputOptions(){
  });
 }
 function renderRecipes(){
- const select=$("recipeSaved");select.replaceChildren(new Option("New recipe",""));
+ const select=$("recipeSaved");select.replaceChildren(new Option("Select a product recipe",""));
  for(const r of recipes)select.add(new Option(r.name,r.id));
 }
 function getConfig(){
@@ -57,6 +57,8 @@ function selectRecipe(r){
  document.querySelectorAll('input[name="recipeOutput"]').forEach(x=>x.checked=ids.has(x.value));
  updateOutputOptions();
  $("recipeSaved").value=r?.id||"";$("recipeDelete").hidden=!r;
+ $("recipeSelectionHint").textContent=r?"Selected: "+r.name+" · Ready to create a production paper.":"No product recipe selected. Choose a saved recipe before scanning.";
+ if(r){$("recipeEditorPanel").hidden=true;$("recipeSetupToggle").setAttribute("aria-expanded","false");}
  $("recipeSave").textContent=r?"Update recipe":"Save recipe";
 }
 async function loadProfiles(){
@@ -106,6 +108,7 @@ async function refresh(){
  if(!db)return;
  if(!user){
    profiles=[];recipes=[];active=null;publishConfig();renderProfiles();renderRecipes();
+   $("recipeSelectionHint").textContent="Sign in to load saved recipes and product profiles.";
    $("recipeSave").disabled=true;
    status("Sign in on Barcode Learning to load your product profiles and create recipes.");
    return;
@@ -125,6 +128,8 @@ async function refresh(){
  }
 }
 $("recipeSaved").addEventListener("change",()=>selectRecipe(recipes.find(r=>r.id===$("recipeSaved").value)||null));
+$("recipeSetupToggle").addEventListener("click",()=>{selectRecipe(null);$("recipeEditorPanel").hidden=false;$("recipeSetupToggle").setAttribute("aria-expanded","true");$("recipeName").focus()});
+$("recipeSetupClose").addEventListener("click",()=>{$("recipeEditorPanel").hidden=true;$("recipeSetupToggle").setAttribute("aria-expanded","false")});
 $("recipeIssue").addEventListener("change",updateOutputOptions);
 $("recipeSave").addEventListener("click",save);$("recipeDelete").addEventListener("click",remove);
 $("recipeName").addEventListener("input",()=>{if(active)$("recipeSave").textContent="Update recipe"});
