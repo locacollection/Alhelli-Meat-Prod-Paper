@@ -34,7 +34,7 @@ function updateOutputOptions(){
  });
 }
 function renderRecipes(){
- const select=$("recipeSaved");select.replaceChildren(new Option("Select a product recipe",""));
+ const select=$("recipeSaved");select.replaceChildren(new Option("New recipe",""));
  for(const r of recipes)select.add(new Option(r.name,r.id));
 }
 function getConfig(){
@@ -128,8 +128,6 @@ async function refresh(){
  }
 }
 $("recipeSaved").addEventListener("change",()=>selectRecipe(recipes.find(r=>r.id===$("recipeSaved").value)||null));
-$("recipeSetupToggle").addEventListener("click",()=>{selectRecipe(null);$("recipeEditorPanel").hidden=false;$("recipeSetupToggle").setAttribute("aria-expanded","true");$("recipeName").focus()});
-$("recipeSetupClose").addEventListener("click",()=>{$("recipeEditorPanel").hidden=true;$("recipeSetupToggle").setAttribute("aria-expanded","false")});
 $("recipeIssue").addEventListener("change",updateOutputOptions);
 $("recipeSave").addEventListener("click",save);$("recipeDelete").addEventListener("click",remove);
 $("recipeName").addEventListener("input",()=>{if(active)$("recipeSave").textContent="Update recipe"});
