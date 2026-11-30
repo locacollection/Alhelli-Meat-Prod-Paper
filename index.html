@@ -156,7 +156,7 @@
   <p id="singleBarcodeStatus" class="live-barcode-status" role="status" aria-live="polite">Starting camera…</p>
   <div class="live-barcode-footer">
     <button id="singleBarcodeTorch" class="mini" type="button" hidden>Turn flashlight on</button>
-    <span>Recognizes 6777, 6780 or 6781, including old 6777 rates. Ambiguous labels require printed-value review.</span>
+    <span>Recognizes the selected recipe input and output PLUs. Ambiguous labels require printed-value review.</span>
   </div>
 </dialog>
 <dialog id="cropDialog" class="crop-dialog noprint" aria-labelledby="cropHeading">
@@ -222,9 +222,9 @@
   </table>
 </section>
 <script src="sheet-crop.js?v=rotate-multi-2"></script>
-<script src="scanner.js?v=weight-only-6777-price-variants-3"></script>
+<script src="scanner.js?v=recipe-aware-plu-1"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
-<script src="paper-store.js?v=saved-papers-19"></script>
+<script src="paper-store.js?v=recipe-aware-paper-1?v=saved-papers-19"></script>
 <script src="live-barcode.js?v=historical-6777-1"></script>
 <script src="recipe-manager.js?v=price-variant-products-5" onerror="document.getElementById('recipeStatus').textContent='Recipe manager script failed to load. Refresh the page and check the connection.'"></script>
 </body></html>
