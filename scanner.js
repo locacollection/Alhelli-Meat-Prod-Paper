@@ -769,6 +769,22 @@ function render(){
 }
 function refreshSummary(){
   const recipe=recipeConfig();
+  if(recipe){
+    const issueRow=document.querySelector(".recipe-primary");
+    if(issueRow){
+      issueRow.querySelector(".recipe-code").textContent=recipe.issue.code;
+      issueRow.querySelector(".recipe-summary-item span").textContent=recipe.issue.name;
+    }
+    const outputRows=[...document.querySelectorAll(".recipe-summary-section")[1].querySelectorAll(".recipe-summary-line")].slice(0,2);
+    outputRows.forEach((row,index)=>{
+      const output=recipe.outputs[index];
+      row.hidden=!output;
+      if(output){
+        row.querySelector(".recipe-code").textContent=output.code;
+        row.querySelector(".recipe-summary-item span").textContent=output.name;
+      }
+    });
+  }
   $("sheetPhotos").disabled=!recipe;
   $("cameraPhoto").disabled=!recipe;
   $("addLabel").disabled=!recipe;
