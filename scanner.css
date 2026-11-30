@@ -453,3 +453,26 @@ main.container{padding-top:16px}
 .site-head .app-nav .nav-tools a:hover{background:#eef5ef}
 @media(max-width:850px){.site-head .header-row{display:block}.site-head .app-nav{justify-content:flex-start;margin-top:13px;gap:6px}}
 @media(max-width:480px){.site-head .app-nav{gap:5px}.site-head .app-nav .nav-group{width:100%;justify-content:flex-start}.site-head .app-nav .nav-group-label{font-size:10px}.site-head .app-nav .nav-sub-links a,.site-head .app-nav .nav-main-link{font-size:11px;padding:8px 9px}.site-head .app-nav .nav-more summary{font-size:11px;padding:8px 10px}.site-head .app-nav .nav-tools{left:0;right:auto}}
+
+
+/* Meat production workspace: keep setup with the main workflow and make the order clear. */
+.maincol{counter-reset:production-step}
+.maincol>.panel .section-top h2::before{
+  counter-increment:production-step;
+  content:"STEP " counter(production-step) "  ·  ";
+  display:block;
+  margin-bottom:5px;
+  color:#789184;
+  font-size:10px;
+  line-height:1.2;
+  letter-spacing:.12em;
+  font-weight:850;
+}
+.maincol>.recipe-manager{background:#fbfdfb;border-color:#d2e1d5}
+.maincol>.recipe-manager .section-top{margin-bottom:10px}
+.maincol>.recipe-manager .recipe-output-head{margin-top:12px}
+.maincol>.panel{scroll-margin-top:16px}
+@media(max-width:850px){
+  .maincol>.panel{padding:17px}
+  .recipe-output-list{grid-template-columns:1fr}
+}
