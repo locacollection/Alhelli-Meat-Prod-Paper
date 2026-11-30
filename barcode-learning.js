@@ -161,6 +161,14 @@ async function loadProfiles(preferred=null){
     window.BarcodeLearningPriceUI?.checkDeepLink?.();
   }catch(error){if(token===profileToken)msg("learnProfileInfo","Cannot load profiles: "+error.message,true)}
 }
+async function chooseProfile(id){
+  stopCamera();
+  active=profiles.find(p=>p.id===id)||null;
+  samples=[];analysis=null;
+  renderSamples();renderAnalysis();updateControls();
+  await loadSamples();
+  window.BarcodeLearningPriceUI?.refresh?.();
+}
 function setUser(next){
   user=next||null;
   if(!user)closeSavedSamples();
@@ -168,6 +176,7 @@ function setUser(next){
   $("learnSignedIn").hidden=!user;
   $("learnUsername").textContent=user?.email||"";
   if(!user){
+    setProfileView("choose");
     profileToken++;sampleToken++;
     profiles=[];active=null;samples=[];analysis=null;pendingCodes=[];
     const urls=new Set();
