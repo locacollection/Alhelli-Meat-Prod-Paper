@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Alhelli Meat Production",
+    "slug": "alhelli-meat-production",
+    "scheme": "alhellimeat",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": { "supportsTablet": false },
+    "android": {
+      "package": "com.alhelli.meatproduction",
+      "versionCode": 1,
+      "permissions": ["CAMERA"],
+      "adaptiveIcon": {
+        "backgroundColor": "#F4F1E9"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Alhelli Meat Production to scan product barcodes and label sheets."
+        }
+      ],
+      "expo-print"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
