@@ -113,9 +113,12 @@ function updateControls(){
 }
 function configFromForm(){
   const unit_price_fils=core.parseAmount($("learnRate").value);
+  const suffix=" ("+core.formatAmount(unit_price_fils)+" BD)";
+  const base=$("learnName").value.trim().replace(/\s+\(\d+\.\d{3} BD\)$/,"");
+  const product_name=base.slice(0,Math.max(1,120-suffix.length))+suffix;
   return core.profileConfig({
     item_code:$("learnItemCode").value,
-    product_name:$("learnName").value,
+    product_name,
     weight_step_grams:Number($("learnStep").value),
     unit_price_fils,rounding_fils:Number($("learnRounding").value)
   });
@@ -126,7 +129,7 @@ function displayProfileList(){
   select.append(make("option","","Create or select an item"));
   select.children[0].value="";
   for(const p of profiles){
-    const opt=make("option","",p.item_code+" · "+p.product_name+" · "+core.formatAmount(p.unit_price_fils)+" BD/kg · v"+(p.price_version||1)+(p.archived_at?" · archived":""));
+    const opt=make("option","",p.item_code+" · "+p.product_name+(p.archived_at?" · previous price":" · active price"));
     opt.value=p.id;select.append(opt);
   }
   select.value=selected;
