@@ -51,6 +51,13 @@ export default function LearningScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [signingIn, setSigningIn] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [newCode, setNewCode] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newRate, setNewRate] = useState("");
+  const [newStep, setNewStep] = useState(5);
+  const [newRounding, setNewRounding] = useState(5);
 
   const loadProfiles = useCallback(async (manual = false) => {
     if (!supabase || !session?.user?.id) {
@@ -101,6 +108,32 @@ export default function LearningScreen() {
   );
   const activeCount = profiles.filter(profile => !profile.archived_at).length;
 
+  async function createProfile() {
+    if (!supabase || !session?.user || creating) return;
+    const code = newCode.trim();
+    const baseName = newName.trim().replace(/\\s+\\(\\d+\\.\\d{3} BD\\)$/, "");
+    const unitPriceFils = Math.round(Number(newRate) * 1000);
+    if (!/^[\\w -]{1,32}$/.test(code)) { setError("Enter an item/PLU code (up to 32 characters)."); return; }
+    if (!baseName || baseName.length > 120) { setError("Enter an item name (up to 120 characters)."); return; }
+    if (![1, 2, 5, 10].includes(newStep)) { setError("Choose a valid weight increment."); return; }
+    if (!Number.isInteger(unitPriceFils) || unitPriceFils < 1 || unitPriceFils > 999999) { setError("Enter a unit price between 0.001 and 999.999 BD/kg."); return; }
+    if (![1, 5].includes(newRounding)) { setError("Choose 1 or 5 fils rounding."); return; }
+    setCreating(true); setError("");
+    const suffix = " (" + (unitPriceFils / 1000).toFixed(3) + " BD)";
+    const productName = baseName.slice(0, Math.max(1, 120 - suffix.length)) + suffix;
+    try {
+      const { data, error: insertError } = await supabase.from("barcode_learning_profiles")
+        .insert({ item_code: code, product_name: productName, weight_step_grams: newStep, unit_price_fils: unitPriceFils, rounding_fils: newRounding, owner_id: session.user.id })
+        .select("id").single();
+      if (insertError) throw insertError;
+      await loadProfiles();
+      setSelectedId(data.id); setShowCreate(false);
+      setNewCode(""); setNewName(""); setNewRate("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not create learning profile.");
+    } finally { setCreating(false); }
+  }
+
   async function handleSignIn() {
     if (!supabase) return;
     setSigningIn(true);
@@ -124,7 +157,6 @@ export default function LearningScreen() {
           <Text style={styles.refreshText}>Refresh</Text>
         </Pressable>
       </View>
-      <View style={styles.updateBanner}><Ionicons name="cloud-done-outline" size={17} color="#FFFFFF" /><Text style={styles.updateBannerText}>LIVE UPDATE TEST 02 · DEC 1</Text></View>
       <Text style={styles.title}>Learning Profiles</Text>
       <Text style={styles.description}>Your saved barcode patterns and the real label samples used to train each profile.</Text>
 
@@ -161,7 +193,37 @@ export default function LearningScreen() {
             <View style={styles.panel}><Text style={styles.panelTitle}>No profiles found</Text><Text style={styles.panelText}>No barcode learning profiles are linked to this signed-in account.</Text></View>
           ) : (
             <>
-              <Text style={styles.sectionTitle}>Saved profiles</Text>
+              <View style={styles.createHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sectionTitle}>Saved profiles</Text>
+                  <Text style={styles.sectionSub}>Create a new item or open an existing profile.</Text>
+                </View>
+                <Pressable onPress={() => { setShowCreate(v => !v); setError(""); }} style={styles.addButton}>
+                  <Ionicons name={showCreate ? "close" : "add"} size={18} color="#FFFFFF" />
+                  <Text style={styles.addButtonText}>{showCreate ? "Close" : "Create"}</Text>
+                </Pressable>
+              </View>
+              {showCreate && (
+                <View style={styles.panel}>
+                  <Text style={styles.panelTitle}>Create New Learning Profile</Text>
+                  <Text style={styles.panelText}>Set the PLU, product name, weight increment and unit price. Training labels can be added after creation.</Text>
+                  <TextInput value={newCode} onChangeText={setNewCode} placeholder="Item code / PLU" placeholderTextColor={colors.muted} style={styles.input} maxLength={32} />
+                  <TextInput value={newName} onChangeText={setNewName} placeholder="Product name" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
+                  <TextInput value={newRate} onChangeText={setNewRate} placeholder="Unit price (BD/kg), e.g. 4.500" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+                  <Text style={styles.formLabel}>Weight increment</Text>
+                  <View style={styles.choiceRow}>
+                    {[1, 2, 5, 10].map(step => <Pressable key={step} onPress={() => setNewStep(step)} style={[styles.choice, newStep === step && styles.choiceActive]}><Text style={[styles.choiceText, newStep === step && styles.choiceTextActive]}>{step} g</Text></Pressable>)}
+                  </View>
+                  <Text style={styles.formLabel}>Price rounding</Text>
+                  <View style={styles.choiceRow}>
+                    {[1, 5].map(rounding => <Pressable key={rounding} onPress={() => setNewRounding(rounding)} style={[styles.choice, newRounding === rounding && styles.choiceActive]}><Text style={[styles.choiceText, newRounding === rounding && styles.choiceTextActive]}>{rounding} fils</Text></Pressable>)}
+                  </View>
+                  <Pressable onPress={() => void createProfile()} disabled={creating} style={[styles.primaryButton, creating && styles.disabled]}>
+                    {creating ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create learning profile</Text>}
+                  </Pressable>
+                  {!!error && <Text style={styles.error}>{error}</Text>}
+                </View>
+              )}
               <Text style={styles.sectionSub}>Select a profile to inspect its saved label examples.</Text>
               {profiles.map(profile => {
                 const count = examples.filter(example => example.profile_id === profile.id).length;
@@ -225,8 +287,17 @@ const styles = StyleSheet.create({
   icon: { width: 54, height: 54, borderRadius: 17, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 18 },
   refresh: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, marginBottom: 18 },
   refreshText: { color: colors.green, fontSize: 12, fontWeight: "700" },
-  updateBanner: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 8, backgroundColor: colors.green, paddingHorizontal: 13, paddingVertical: 9, borderRadius: radius.pill, marginBottom: 14 },
-  updateBannerText: { color: "#FFFFFF", fontSize: 10, fontWeight: "800", letterSpacing: 0.8 },
+  createHeader: { flexDirection: "row", alignItems: "center", marginBottom: 12 },
+  addButton: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: colors.green, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10 },
+  addButtonText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 12, color: colors.ink, fontSize: 13, marginTop: 9, backgroundColor: "#FFFFFF" },
+  formLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 14, marginBottom: 7 },
+  choiceRow: { flexDirection: "row", gap: 8 },
+  choice: { flex: 1, alignItems: "center", paddingVertical: 10, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, backgroundColor: colors.canvas },
+  choiceActive: { backgroundColor: colors.greenSoft, borderColor: colors.green },
+  choiceText: { color: colors.muted, fontSize: 12, fontWeight: "700" },
+  choiceTextActive: { color: colors.green },
+  disabled: { opacity: 0.55 },
   title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.5 },
   description: { color: colors.muted, fontSize: 14, lineHeight: 22, marginTop: 10, marginBottom: 22 },
   summary: { flexDirection: "row", alignItems: "center", padding: 17, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, marginBottom: 25 },
