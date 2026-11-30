@@ -124,8 +124,9 @@ export default function LearningScreen() {
           <Text style={styles.refreshText}>Refresh</Text>
         </Pressable>
       </View>
+      <View style={styles.updateBanner}><Ionicons name="cloud-done-outline" size={17} color="#FFFFFF" /><Text style={styles.updateBannerText}>LIVE UPDATE TEST 02 · DEC 1</Text></View>
       <Text style={styles.title}>Learning Profiles</Text>
-      <Text style={styles.description}>Your saved barcode patterns and the real label samples used to train each profile. OTA test 01.</Text>
+      <Text style={styles.description}>Your saved barcode patterns and the real label samples used to train each profile.</Text>
 
       {!session?.user ? (
         <View style={styles.panel}>
@@ -224,6 +225,8 @@ const styles = StyleSheet.create({
   icon: { width: 54, height: 54, borderRadius: 17, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 18 },
   refresh: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, marginBottom: 18 },
   refreshText: { color: colors.green, fontSize: 12, fontWeight: "700" },
+  updateBanner: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 8, backgroundColor: colors.green, paddingHorizontal: 13, paddingVertical: 9, borderRadius: radius.pill, marginBottom: 14 },
+  updateBannerText: { color: "#FFFFFF", fontSize: 10, fontWeight: "800", letterSpacing: 0.8 },
   title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.5 },
   description: { color: colors.muted, fontSize: 14, lineHeight: 22, marginTop: 10, marginBottom: 22 },
   summary: { flexDirection: "row", alignItems: "center", padding: 17, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, marginBottom: 25 },
