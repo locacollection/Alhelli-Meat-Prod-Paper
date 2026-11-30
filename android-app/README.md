@@ -24,5 +24,6 @@ The ML Kit still-image barcode scanner uses native Android code. Expo Go is not 
 ## Current limitations
 
 - The photo scanner does not yet provide manual region selection, label OCR, or ordered input/output pairing.
-- Production paper PDF preview/export and saving completed papers to Supabase are not implemented yet.
+- Completed production papers can be saved to the existing `meat_production_papers` table under the signed-in staff account. The app uses the table's existing per-user RLS policies and does not upload sticker photos.
+- Production paper PDF export is available. Browsing and reopening saved paper history in the Android app is not implemented yet.
 - A successful TypeScript workflow check does not replace an Android native build or physical-device test. Those remain required before operational use.
