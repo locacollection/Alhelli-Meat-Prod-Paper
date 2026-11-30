@@ -145,7 +145,7 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
         continue;
       }
       outputGrams[verified.code] = (outputGrams[verified.code] || 0) + verified.grams;
-      if (!verified.priceIgnored && "printed" in verified) finishedValueFils += verified.printed;
+      if (!verified.priceIgnored && "printed" in verified) finishedValueFils += verified.printed ?? 0;
     } else {
       const group = inputGroups.get(entry.sheetId) || [];
       group.push(entry);
@@ -182,7 +182,7 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
       } else {
         outputCount++;
         currentOutputs[verified.code] = (currentOutputs[verified.code] || 0) + verified.grams;
-        if (!verified.priceIgnored && "printed" in verified) finishedValueFils += verified.printed;
+        if (!verified.priceIgnored && "printed" in verified) finishedValueFils += verified.printed ?? 0;
       }
     }
     finishBatch();
