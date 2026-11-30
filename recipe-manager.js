@@ -5,19 +5,18 @@ const URL="https://tvaqcbzmzpyltbbelwbw.supabase.co";
 const KEY="sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr";
 let db=null,user=null,profiles=[],recipes=[],active=null,busy=false;
 const status=(s,bad=false)=>{const el=$("recipeStatus");el.textContent=s;el.className="message"+(bad?" warn":"")};
-const sayName=p=>p.product_name+" ("+p.item_code+")";
-function grouped(rows){
- const map=new Map();
- for(const p of rows){const k=p.item_code;if(!map.has(k)||(!p.archived_at&&map.get(k).archived_at))map.set(k,p)}
- return [...map.values()].sort((a,b)=>a.product_name.localeCompare(b.product_name));
-}
+const sayName=p=>{
+ const base=String(p.product_name||"").replace(/\\s+\\(\\d+\\.\\d{3} BD\\)$/,"");
+ const rate=(Number(p.unit_price_fils||0)/1000).toFixed(3);
+ return base+" ("+rate+" BD)";
+};
 function renderProfiles(){
- const products=grouped(profiles);
+ const products=[...profiles].sort((a,b)=>String(a.item_code).localeCompare(String(b.item_code))||Number(a.unit_price_fils)-Number(b.unit_price_fils));
  const issue=$("recipeIssue");issue.replaceChildren(new Option(products.length?"Choose input product":"No profiles available",""));
  for(const p of products)issue.add(new Option(sayName(p),p.id));
  const out=$("recipeOutputs");out.replaceChildren();
  for(const p of products){const label=document.createElement("label");label.className="recipe-output-option";
- const cb=document.createElement("input");cb.type="checkbox";cb.value=p.id;cb.name="recipeOutput";
+ const cb=document.createElement("input");cb.type="checkbox";cb.value=p.id;cb.name="recipeOutput";cb.dataset.itemCode=p.item_code;
  const span=document.createElement("span");const strong=document.createElement("strong");strong.textContent=sayName(p);
  const small=document.createElement("small");small.textContent=p.review_status+" · "+p.sample_count+" samples"+(p.archived_at?" · historical version":"");
  span.append(strong,small);label.append(cb,span);out.append(label)}
@@ -26,8 +25,9 @@ function renderProfiles(){
 }
 function updateOutputOptions(){
  const issueId=$("recipeIssue").value;
+ const issue=profiles.find(p=>p.id===issueId);
  document.querySelectorAll('input[name="recipeOutput"]').forEach(cb=>{
-   const same=!!issueId&&cb.value===issueId;
+   const same=!!issue&&cb.dataset.itemCode===String(issue.item_code);
    if(same)cb.checked=false;
    cb.disabled=same;
    cb.closest(".recipe-output-option")?.classList.toggle("is-unavailable",same);
@@ -41,6 +41,7 @@ function selectRecipe(r){
  active=r||null;$("recipeName").value=r?.name||"";$("recipeIssue").value=r?.issue_profile_id||"";
  const ids=new Set(r?.output_profile_ids||[]);
  document.querySelectorAll('input[name="recipeOutput"]').forEach(x=>x.checked=ids.has(x.value));
+ updateOutputOptions();
  $("recipeSaved").value=r?.id||"";$("recipeDelete").hidden=!r;
  $("recipeSave").textContent=r?"Update recipe":"Save recipe";
 }
@@ -58,7 +59,9 @@ function validate(){
  if(!name)throw Error("Enter a recipe name.");
  if(!issue)throw Error("Choose the Recipe Issue product.");
  if(!outputs.length)throw Error("Select at least one Recipe GRN output product.");
- if(outputs.includes(issue))throw Error("The issue product cannot also be an output.");
+ const issueProfile=profiles.find(p=>p.id===issue);
+ if(outputs.includes(issue)||outputs.some(id=>profiles.find(p=>p.id===id)?.item_code===issueProfile?.item_code))
+   throw Error("A price variant of the Recipe Issue PLU cannot also be a GRN output.");
  return {name,issue_profile_id:issue,output_profile_ids:outputs,owner_id:user.id,updated_at:new Date().toISOString()};
 }
 async function save(){
