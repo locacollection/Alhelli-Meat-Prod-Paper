@@ -1,4 +1,5 @@
 import { ScrollView, StyleSheet, Text, View, Pressable } from "react-native";
+import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing } from "../../theme";
 
@@ -32,7 +33,7 @@ export default function HomeScreen() {
       <Text style={styles.sectionSub}>Choose where you want to continue.</Text>
 
       {actions.map((item, index) => (
-        <Pressable key={item.route} style={({ pressed }) => [styles.actionCard, pressed && styles.pressed]}>
+        <Pressable key={item.route} onPress={() => router.push(("/(tabs)/" + item.route) as any)} style={({ pressed }) => [styles.actionCard, pressed && styles.pressed]}>
           <View style={styles.actionTop}>
             <View style={[styles.actionIcon, index === 0 ? styles.primaryIcon : null]}>
               <Ionicons name={item.icon as any} size={22} color={index === 0 ? colors.surface : colors.green} />
