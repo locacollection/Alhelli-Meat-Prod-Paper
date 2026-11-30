@@ -201,6 +201,7 @@ function setUser(next){
     displayProfileList();renderPending();renderSamples();renderAnalysis();
     msg("learnProfileInfo","Sign in using the separate tab to access your learning profiles.");
   }else{
+    setProfileView("choose");
     msg("learnProfileInfo","");
     void loadProfiles();
   }
