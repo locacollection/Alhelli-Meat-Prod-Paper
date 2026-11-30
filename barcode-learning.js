@@ -199,6 +199,7 @@ async function loadProfiles(preferred=null){
 async function chooseProfile(id){
   stopCamera();
   active=profiles.find(p=>p.id===id)||null;
+  displayProfileList();
   samples=[];analysis=null;
   renderSamples();renderAnalysis();updateControls();
   await loadSamples();
