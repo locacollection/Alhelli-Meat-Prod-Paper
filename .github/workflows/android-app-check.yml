@@ -28,6 +28,11 @@ jobs:
 
   android-build:
     runs-on: ubuntu-latest
+    env:
+      # Supabase publishable keys are designed for use in public client apps.
+      # Never put a secret/service_role key in EXPO_PUBLIC_* variables.
+      EXPO_PUBLIC_SUPABASE_URL: https://tvaqcbzmzpyltbbelwbw.supabase.co
+      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr
     defaults:
       run:
         working-directory: android-app
