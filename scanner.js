@@ -834,7 +834,7 @@ function updateManualSheetOptions(){
   const options=[["normal","Normal production (recipe outputs)"],["bone-new","New input sheet (start with "+issueCode()+")"]];
   const ids=new Set();
   for(const e of entries)if(sourceKind(e)==="bone"&&e.sheetId)ids.add(e.sheetId);
-  for(const id of ids)options.push(["bone:"+id,"Bone-in: "+id]);
+  for(const id of ids)options.push(["bone:"+id,"Recipe input sheet: "+id]);
   for(const [value,name] of options){
     const option=document.createElement("option");
     option.value=value;option.textContent=name;select.append(option);
@@ -1018,7 +1018,7 @@ function trailingBonePairSuggestion(records){
   for(let i=records.length-1;i>=1;i--){
     const original=records[i];
     if(sourceKind(original)!=="bone"||decode(original.barcode).code!==issueCode()||
-      !original.confirmed||!verify(original).ok)continue;
+      !original.confirmed||!verifyProductionEntry(original).ok)continue;
     const later=records.slice(i+1).some(e=>sourceKind(e)==="bone"&&
       e.sheetId===original.sheetId&&decode(e.barcode).code!==issueCode());
     if(later)continue;
@@ -1027,9 +1027,9 @@ function trailingBonePairSuggestion(records){
     if(sourceKind(previous)!=="normal"||!isOutputCode(priorCode)||
       previous.sheetId!==original.sheetId||
       previous.photoName!==original.photoName||
-      !previous.confirmed||!verify(previous).ok)continue;
-    const originalWeight=verify(original).grams;
-    const finishedWeight=verify(previous).grams;
+      !previous.confirmed||!verifyProductionEntry(previous).ok)continue;
+    const originalWeight=verifyProductionEntry(original).grams;
+    const finishedWeight=verifyProductionEntry(previous).grams;
     if(finishedWeight>originalWeight)continue;
     return {original,previous,originalWeight,finishedWeight,
       wastage:originalWeight-finishedWeight};
