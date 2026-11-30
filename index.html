@@ -17,6 +17,13 @@
   <details class="nav-more"><summary>More tools</summary><div class="nav-tools"><a href="./weight-price-checker.html">Weight &amp; Price Checker</a><a href="./barcode-tester.html">Barcode Tester</a><a href="./barcode-predictor.html">Barcode Predictor</a><a href="./barcode-catalog.html">Barcode Catalog</a><a href="./manual-worksheet.html">Manual Worksheet</a></div></details>
 </nav></div></header>
 <main class="container noprint">
+  <section class="panel recipe-chooser" aria-label="Choose production recipe">
+    <div class="section-top"><div><h1>Choose Recipe</h1><p class="fineprint">Select a saved recipe to open the production scanner.</p></div></div>
+    <label class="recipe-chooser-field">Saved product recipe<select id="recipeSaved"><option value="">Loading saved recipes…</option></select></label>
+    <div class="buttons"><a class="btn" href="./recipe-create.html">Create New Recipe +</a></div>
+    <p id="recipeStatus" class="fineprint" role="status">Sign in through Barcode Learning to load your saved recipes.</p>
+  </section>
+  <div id="productionWorkspace" hidden>
   <div class="workgrid">
     <div class="maincol">
       <section class="panel">
