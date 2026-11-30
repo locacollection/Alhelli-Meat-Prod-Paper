@@ -31,11 +31,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      # Supabase publishable keys are designed for use in public client apps.
-      # Never put a secret/service_role key in EXPO_PUBLIC_* variables.
       EXPO_PUBLIC_SUPABASE_URL: https://tvaqcbzmzpyltbbelwbw.supabase.co
       EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EXPO_UPDATES_CHANNEL: production
     defaults:
       run:
         working-directory: android-app
