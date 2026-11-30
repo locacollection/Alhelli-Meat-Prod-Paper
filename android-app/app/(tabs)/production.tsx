@@ -42,6 +42,7 @@ export default function ProductionScreen() {
   const [batchId, setBatchId] = useState("Input batch 1");
   const [entries, setEntries] = useState<LabelEntry[]>([]);
   const [nextId, setNextId] = useState(1);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const selectedRecipe = recipes.find(r => r.id === selectedId) ?? null;
   const totals = useMemo(
@@ -134,6 +135,14 @@ export default function ProductionScreen() {
     setCameraOpen(false);
   }
 
+  function resetLabelFields() {
+    setBarcode("");
+    setWeight("");
+    setUnit("");
+    setPrinted("");
+    setEditingId(null);
+  }
+
   function addLabel() {
     if (!selectedRecipe) return;
     const decoded = decodeBarcode(barcode, selectedRecipe);
@@ -143,7 +152,7 @@ export default function ProductionScreen() {
     }
     const kind = decoded.code === selectedRecipe.issue.code ? "input" : entryKind;
     const entry: LabelEntry = {
-      id: String(nextId),
+      id: editingId ?? String(nextId),
       barcode: decoded.barcode,
       weight: field(weight),
       unit: field(unit),
@@ -157,13 +166,37 @@ export default function ProductionScreen() {
       setMessage(validation.reason);
       return;
     }
-    setEntries(current => [...current, { ...entry, confirmed: true }]);
-    setNextId(n => n + 1);
-    setBarcode("");
-    setWeight("");
-    setUnit("");
-    setPrinted("");
-    setMessage("Label added and validated.");
+    if (editingId) {
+      setEntries(current => current.map(item => item.id === editingId ? entry : item));
+      setMessage("Corrections saved. Review the sticker and confirm it before using the totals.");
+    } else {
+      setEntries(current => [...current, entry]);
+      setNextId(n => n + 1);
+      setMessage("Label added. Check its printed values, then confirm it below.");
+    }
+    resetLabelFields();
+  }
+
+  function editLabel(entry: LabelEntry) {
+    setBarcode(entry.barcode);
+    setWeight(entry.weight);
+    setUnit(entry.unit);
+    setPrinted(entry.printed);
+    setEntryKind(entry.kind);
+    setBatchId(entry.sheetId || "Input batch 1");
+    setEditingId(entry.id);
+    setMessage("Edit the values against the physical sticker, then save corrections.");
+  }
+
+  function confirmLabel(entry: LabelEntry) {
+    if (!selectedRecipe) return;
+    const validation = verifyProductionLabel(entry, selectedRecipe);
+    if (!validation.ok) {
+      setMessage(validation.reason);
+      return;
+    }
+    setEntries(current => current.map(item => item.id === entry.id ? { ...item, confirmed: true } : item));
+    setMessage("Label confirmed and included in the production totals.");
   }
 
   function clearPaper() {
@@ -260,7 +293,7 @@ export default function ProductionScreen() {
                   <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="Total price (BD), outputs only" placeholderTextColor={colors.muted} />
                   <Pressable style={styles.primaryButton} onPress={addLabel}>
                     <Ionicons name="add" size={18} color="#fff" />
-                    <Text style={styles.primaryText}>Add verified label</Text>
+                    <Text style={styles.primaryText}>{editingId ? "Save label corrections" : "Add label for review"}</Text>
                   </Pressable>
                   <Text style={styles.helper}>The recipe input is weight-only. Its printed price does not affect production calculations.</Text>
                 </View>
@@ -301,7 +334,15 @@ export default function ProductionScreen() {
                           <View style={{ flex: 1 }}>
                             <Text style={styles.labelProduct}>{product?.name ?? "Unrecognized label"}</Text>
                             <Text style={styles.labelMeta}>{entry.barcode} · {entry.weight} kg · {entry.kind === "input" ? "Input batch" : "Normal"}</Text>
+                            <Text style={[styles.labelStatus, entry.confirmed ? styles.labelConfirmed : styles.labelPending]}>
+                              {entry.confirmed ? "Confirmed for production" : "Review required"}
+                            </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
+                            {check.ok && !entry.confirmed && <Text style={styles.helper}>Compare the barcode and printed values with the physical sticker before confirming.</Text>}
+                            <View style={styles.labelActions}>
+                              {!entry.confirmed && <Pressable onPress={() => confirmLabel(entry)}><Text style={styles.confirmText}>Confirm label</Text></Pressable>}
+                              <Pressable onPress={() => editLabel(entry)}><Text style={styles.editText}>Edit</Text></Pressable>
+                            </View>
                           </View>
                           <Pressable onPress={() => setEntries(current => current.filter(item => item.id !== entry.id))} hitSlop={10}>
                             <Ionicons name="trash-outline" size={18} color={colors.danger} />
@@ -382,6 +423,12 @@ const styles = StyleSheet.create({
   labelNumberText: { color: colors.green, fontSize: 11, fontWeight: "700" },
   labelProduct: { color: colors.ink, fontSize: 12, fontWeight: "700" },
   labelMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  labelStatus: { fontSize: 10, fontWeight: "700", marginTop: 5 },
+  labelConfirmed: { color: colors.green },
+  labelPending: { color: colors.amber },
+  labelActions: { flexDirection: "row", gap: 18, marginTop: 8 },
+  confirmText: { color: colors.green, fontSize: 11, fontWeight: "800" },
+  editText: { color: colors.ink, fontSize: 11, fontWeight: "700" },
   message: { color: colors.green, fontSize: 12, lineHeight: 18, paddingHorizontal: 3, marginBottom: 12 },
   cameraScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
   cameraHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 20, paddingBottom: 18 },
