@@ -1,0 +1,44 @@
+name: Publish Android OTA update
+
+on:
+  push:
+    branches:
+      - android-native-app
+    paths:
+      - "android-app/app/**"
+      - "android-app/lib/**"
+      - "android-app/providers/**"
+      - "android-app/components/**"
+      - "android-app/assets/**"
+      - "android-app/theme.ts"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ota-production
+  cancel-in-progress: false
+
+jobs:
+  publish-ota:
+    runs-on: ubuntu-latest
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EXPO_PUBLIC_SUPABASE_URL: https://tvaqcbzmzpyltbbelwbw.supabase.co
+      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Link existing Expo project and configure OTA
+        run: |
+          npx eas-cli@latest init --account faizanexpos-team --force --non-interactive
+          npx eas-cli@latest update:configure --platform android --non-interactive
+      - name: Publish Android production update
+        run: npx eas-cli@latest update --channel production --platform android --message "GitHub commit ${{ github.sha }}" --non-interactive
