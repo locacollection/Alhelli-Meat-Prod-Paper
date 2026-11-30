@@ -18,7 +18,7 @@ export function buildProductionPaperPayload(
   ownerId: string
 ) {
   if (!ownerId) throw new Error("Sign in before saving a production paper.");
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(details.productionDate)) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(details.productionDate)) {
     throw new Error("Enter the production date as YYYY-MM-DD.");
   }
   const [year, month, day] = details.productionDate.split("-").map(Number);
@@ -80,9 +80,10 @@ export function buildProductionPaperPayload(
 }
 
 function escapeHtml(value: unknown): string {
-  return String(value ?? "").replace(/[&<>"']/g, character => ({
+  const entities: Record<string, string> = {
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-  }[character] || character));
+  };
+  return String(value ?? "").replace(/[&<>"']/g, character => entities[character] ?? character);
 }
 
 export function buildProductionPaperHtml(
