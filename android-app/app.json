@@ -28,7 +28,6 @@
           "cameraPermission": "Allow Alhelli Meat Production to scan product barcodes and label sheets."
         }
       ],
-      "expo-print",
       [
         "expo-image-picker",
         {
