@@ -39,6 +39,11 @@ export function buildProductionPaperPayload(
   if (recipe.outputs.length !== 2) {
     throw new Error("The current production paper format requires exactly two finished-product outputs.");
   }
+  const mincedOutput = recipe.outputs.find(output => /minced/i.test(output.name));
+  const bonelessOutput = recipe.outputs.find(output => /without bone|boneless/i.test(output.name));
+  if (!mincedOutput || !bonelessOutput) {
+    throw new Error("The selected recipe must identify both minced and without-bone outputs.");
+  }
 
   const recipeDetails = {
     issue: { code: recipe.issue.code, name: recipe.issue.name },
@@ -70,8 +75,8 @@ export function buildProductionPaperPayload(
     staff_name: details.staffName.trim(),
     paper_reference: details.reference.trim(),
     issue_weight_grams: totals.issueGrams,
-    minced_weight_grams: totals.outputGrams[recipe.outputs[0].code] || 0,
-    boneless_weight_grams: totals.outputGrams[recipe.outputs[1].code] || 0,
+    minced_weight_grams: totals.outputGrams[mincedOutput.code] || 0,
+    boneless_weight_grams: totals.outputGrams[bonelessOutput.code] || 0,
     wastage_weight_grams: totals.wastageGrams,
     finished_value_fils: totals.finishedValueFils,
     label_count: labelDetails.length,
