@@ -69,7 +69,10 @@ function priceVerifier(price){
 function decode(s){
   s=String(s||"").replace(/\s/g,"");
   if(!/^\d{13}$/.test(s))return {error:"A barcode must contain 13 digits."};
-  const code=PREFIX[s.slice(0,6)]||((s.startsWith("96")&&recipeConfig()&&[recipeConfig().issue,...recipeConfig().outputs].some(p=>s.slice(2,6)===p.code))?s.slice(2,6):null);
+  const recipe=recipeConfig();
+  const code=recipe?
+    (s.startsWith("96")&&[recipe.issue,...recipe.outputs].some(p=>s.slice(2,6)===p.code)?s.slice(2,6):null):
+    PREFIX[s.slice(0,6)];
   if(!code)return {error:"Barcode does not match the selected recipe products."};
   if(Number(s[12])!==checkDigit(s.slice(0,12)))return {error:"The barcode's final EAN-13 check digit is incorrect."};
   const price=Number(s.slice(7,12));
