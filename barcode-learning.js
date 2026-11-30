@@ -172,7 +172,7 @@ async function chooseProfile(id){
 function setUser(next){
   user=next||null;
   if(!user)closeSavedSamples();
-  $("learnLoginForm").hidden=!!user;
+  $("learnLoginPrompt").hidden=!!user;
   $("learnSignedIn").hidden=!user;
   $("learnUsername").textContent=user?.email||"";
   if(!user){
@@ -186,7 +186,7 @@ function setUser(next){
     for(const url of urls)URL.revokeObjectURL(url);
     pendingLabels=[];
     displayProfileList();renderPending();renderSamples();renderAnalysis();
-    msg("learnProfileInfo","Sign in to save and reuse your learning examples.");
+    msg("learnProfileInfo","Sign in using the separate tab to access your learning profiles.");
   }else{
     msg("learnProfileInfo","");
     void loadProfiles();
@@ -208,18 +208,6 @@ async function init(){
       setUser(session?.user||null);
     }
   });
-}
-async function login(e){
-  e.preventDefault();
-  if(!client){msg("learnAuthMessage","Database library unavailable.",true);return}
-  msg("learnAuthMessage","Signing in…");
-  const {data,error}=await client.auth.signInWithPassword({
-    email:$("learnEmail").value.trim(),password:$("learnPassword").value
-  });
-  $("learnPassword").value="";
-  if(error){msg("learnAuthMessage",error.message,true);return}
-  setUser(data.user);
-  msg("learnAuthMessage","Signed in. Your training examples are private.");
 }
 async function createProfile(e){
   e.preventDefault();
@@ -1018,7 +1006,6 @@ async function startCamera(){
     msg("learnSampleMessage","Camera unavailable: "+(err?.message||"Use manual entry."),true);
   }
 }
-$("learnLoginForm").addEventListener("submit",e=>void login(e));
 $("learnSignOut").addEventListener("click",async()=>{
   stopCamera();if(client)await client.auth.signOut();setUser(null);
 });
