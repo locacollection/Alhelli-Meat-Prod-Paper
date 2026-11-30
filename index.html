@@ -19,10 +19,19 @@
 <main class="container noprint">
   <div class="workgrid">
     <div class="maincol">
-  <section class="panel recipe-manager" aria-label="Recipe setup">
-    <div class="section-top"><div><h2>Production recipes</h2><p class="fineprint">Save the products you use together, then choose the recipe when you start.</p></div></div>
+  <section class="panel production-recipe-select" aria-label="Choose production recipe">
+    <div class="section-top"><div><h2>Choose product recipe</h2><p class="fineprint">Select the product you are making before scanning labels or creating its production paper.</p></div></div>
+    <label class="production-recipe-field">Product recipe<select id="recipeSaved"><option value="">Loading saved recipes…</option></select></label>
+    <div class="buttons recipe-actions">
+      <a class="btn btn-light" href="./barcode-learning.html">Create New Learning Profile</a>
+      <button id="recipeSetupToggle" class="btn" type="button" aria-expanded="false" aria-controls="recipeEditorPanel">Create New Recipe</button>
+    </div>
+    <p id="recipeSelectionHint" class="fineprint" role="status">Select a saved recipe to begin production.</p>
+  </section>
+
+  <section id="recipeEditorPanel" class="panel recipe-manager" aria-label="Create or edit product recipe" hidden>
+    <div class="section-top"><div><h2>Create product recipe</h2><p class="fineprint">Choose one input product and the finished products made from it.</p></div><button id="recipeSetupClose" class="mini" type="button">Close</button></div>
     <div class="recipe-manager-grid">
-      <label>Saved recipe<select id="recipeSaved"><option value="">New recipe</option></select></label>
       <label>Recipe name<input id="recipeName" maxlength="120" placeholder="e.g. Pakistani Beef Production"></label>
       <label>Recipe Issue (input product)<select id="recipeIssue"><option value="">Loading trained products…</option></select></label>
     </div>
@@ -130,9 +139,9 @@
       </section>
       <section class="panel extra-info">
         <h2>Additional information</h2>
-        <div class="extra-stat"><span>Finished weight (6780 + 6781)</span><strong id="extraWeight">0.000 kg</strong></div>
+        <div class="extra-stat"><span>Finished-product total weight</span><strong id="extraWeight">0.000 kg</strong></div>
         <div class="extra-stat"><span>Finished-product total price</span><strong id="extraPrice">0.000 BD</strong></div>
-        <p class="fineprint">Price adds only minced and boneless labels; original 6777 is excluded to avoid double counting.</p>
+        <p class="fineprint">Price includes selected recipe outputs only; the original input product is excluded to avoid double counting.</p>
       </section>
       <section class="panel saved-papers">
         <div class="section-top"><div><h2>Saved papers</h2><p class="fineprint">By production date · private to your account</p></div><button id="openSaveMenu" type="button" class="mini">Account</button></div>
@@ -156,7 +165,7 @@
   <p id="singleBarcodeStatus" class="live-barcode-status" role="status" aria-live="polite">Starting camera…</p>
   <div class="live-barcode-footer">
     <button id="singleBarcodeTorch" class="mini" type="button" hidden>Turn flashlight on</button>
-    <span>Recognizes 6777, 6780 or 6781, including old 6777 rates. Ambiguous labels require printed-value review.</span>
+    <span>Recognizes the selected recipe input and output PLUs. Ambiguous labels require printed-value review.</span>
   </div>
 </dialog>
 <dialog id="cropDialog" class="crop-dialog noprint" aria-labelledby="cropHeading">
@@ -222,9 +231,9 @@
   </table>
 </section>
 <script src="sheet-crop.js?v=rotate-multi-2"></script>
-<script src="scanner.js?v=weight-only-6777-price-variants-3"></script>
+<script src="scanner.js?v=recipe-aware-plu-1"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
-<script src="paper-store.js?v=saved-papers-19"></script>
+<script src="paper-store.js?v=recipe-aware-paper-1"></script>
 <script src="live-barcode.js?v=historical-6777-1"></script>
 <script src="recipe-manager.js?v=price-variant-products-5" onerror="document.getElementById('recipeStatus').textContent='Recipe manager script failed to load. Refresh the page and check the connection.'"></script>
 </body></html>

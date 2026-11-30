@@ -479,3 +479,12 @@ main.container{padding-top:16px}
   .maincol>.panel{padding:17px}
   .recipe-output-list{grid-template-columns:1fr}
 }
+
+/* Recipe selection is the only setup shown in the production workflow. */
+.production-recipe-select{background:#fbfdfb;border-color:#d2e1d5}
+.production-recipe-field{display:grid;gap:7px;max-width:560px;font-size:.92rem;font-weight:700}
+.production-recipe-field select{width:100%;min-height:44px}
+.recipe-actions{margin-top:14px;flex-wrap:wrap}
+.recipe-manager[hidden]{display:none!important}
+.recipe-manager-grid{grid-template-columns:1fr}
+@media(max-width:520px){.recipe-actions .btn{width:100%;justify-content:center}}

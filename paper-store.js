@@ -27,7 +27,10 @@ function assertValid(s){
   const components=["minced_weight_grams","boneless_weight_grams","wastage_weight_grams"];
   if(components.some(k=>!Number.isInteger(s[k])||s[k]<0||s[k]%5!==0))
     throw new Error("The Recipe GRN weights are invalid.");
-  if(s.issue_weight_grams!==s.minced_weight_grams+s.boneless_weight_grams+s.wastage_weight_grams)
+  const recipe=s.label_details?.[0]?.recipe;
+  const outputCodes=new Set((recipe?.outputs||[]).map(x=>String(x.code)));
+  const finished=recipe&&outputCodes.size?s.label_details.filter(x=>outputCodes.has(String(x.product_code))).reduce((n,x)=>n+x.weight_grams,0):s.minced_weight_grams+s.boneless_weight_grams;
+  if(s.issue_weight_grams!==finished+s.wastage_weight_grams)
     throw new Error("Recipe Issue does not match finished products and wastage.");
   if(!Array.isArray(s.label_details)||s.label_details.length!==s.label_count||!s.label_count)
     throw new Error("The scanned label count is incomplete.");
@@ -83,12 +86,21 @@ function renderPaper(s,fromSaved=false){
     meta.append(tr);
   }
   page.append(meta);
+  const recipe=s.label_details?.[0]?.recipe;
+  const issue=recipe?.issue||{code:"6777",name:"Pakistani Beef With Bone"};
   page.append(makePaperTable("Recipe Issue (Sub Contract PO)",[
-    ["6777","Pakistani Beef With Bone","kg",kg(s.issue_weight_grams)]
+    [issue.code,issue.name,"kg",kg(s.issue_weight_grams)]
   ],10));
   const grn=[];
-  if(s.minced_weight_grams)grn.push(["6780","Pakistani Beef Minced","kg",kg(s.minced_weight_grams)]);
-  if(s.boneless_weight_grams)grn.push(["6781","Pakistani Beef Without Bone","kg",kg(s.boneless_weight_grams)]);
+  if(recipe?.outputs?.length){
+    for(const output of recipe.outputs){
+      const weight=s.label_details.filter(x=>String(x.product_code)===String(output.code)).reduce((n,x)=>n+x.weight_grams,0);
+      if(weight)grn.push([output.code,output.name,"kg",kg(weight)]);
+    }
+  }else{
+    if(s.minced_weight_grams)grn.push(["6780","Pakistani Beef Minced","kg",kg(s.minced_weight_grams)]);
+    if(s.boneless_weight_grams)grn.push(["6781","Pakistani Beef Without Bone","kg",kg(s.boneless_weight_grams)]);
+  }
   if(s.wastage_weight_grams)grn.push(["","Wastage for Meat","kg",kg(s.wastage_weight_grams)]);
   page.append(makePaperTable("Recipe GRN (Bundling)",grn,9));
   const signatures=create("table","preview-meta preview-signatures");
@@ -212,12 +224,21 @@ async function downloadPdf(s){
   doc.line(13,59,197,59);
   doc.setFont("helvetica","bold");doc.setFontSize(12);
   doc.text("Recipe Issue (Sub Contract PO)",105,66,{align:"center"});
-  pdfRows(doc,70,[["6777","Pakistani Beef With Bone","kg",kg(s.issue_weight_grams)]],10);
+  const recipe=s.label_details?.[0]?.recipe;
+  const issue=recipe?.issue||{code:"6777",name:"Pakistani Beef With Bone"};
+  pdfRows(doc,70,[[issue.code,issue.name,"kg",kg(s.issue_weight_grams)]],10);
   doc.setFont("helvetica","bold");doc.setFontSize(12);
   doc.text("Recipe GRN (Bundling)",105,170,{align:"center"});
   const rows=[];
-  if(s.minced_weight_grams)rows.push(["6780","Pakistani Beef Minced","kg",kg(s.minced_weight_grams)]);
-  if(s.boneless_weight_grams)rows.push(["6781","Pakistani Beef Without Bone","kg",kg(s.boneless_weight_grams)]);
+  if(recipe?.outputs?.length){
+    for(const output of recipe.outputs){
+      const weight=s.label_details.filter(x=>String(x.product_code)===String(output.code)).reduce((n,x)=>n+x.weight_grams,0);
+      if(weight)rows.push([output.code,output.name,"kg",kg(weight)]);
+    }
+  }else{
+    if(s.minced_weight_grams)rows.push(["6780","Pakistani Beef Minced","kg",kg(s.minced_weight_grams)]);
+    if(s.boneless_weight_grams)rows.push(["6781","Pakistani Beef Without Bone","kg",kg(s.boneless_weight_grams)]);
+  }
   if(s.wastage_weight_grams)rows.push(["","Wastage for Meat","kg",kg(s.wastage_weight_grams)]);
   pdfRows(doc,175,rows,9);
   doc.setFontSize(10);doc.setFont("helvetica","normal");

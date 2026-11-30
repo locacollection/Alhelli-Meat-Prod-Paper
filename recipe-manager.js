@@ -34,20 +34,36 @@ function updateOutputOptions(){
  });
 }
 function renderRecipes(){
- const select=$("recipeSaved");select.replaceChildren(new Option("New recipe",""));
+ const select=$("recipeSaved");select.replaceChildren(new Option("Select a product recipe",""));
  for(const r of recipes)select.add(new Option(r.name,r.id));
 }
+function getConfig(){
+ if(!active)return null;
+ const issue=profiles.find(p=>p.id===active.issue_profile_id);
+ const outputs=(active.output_profile_ids||[]).map(id=>profiles.find(p=>p.id===id)).filter(Boolean);
+ if(!issue||!outputs.length)return null;
+ const profileRates=code=>[...new Set(profiles.filter(p=>String(p.item_code)===String(code)).map(p=>Number(p.unit_price_fils)).filter(n=>Number.isInteger(n)&&n>0))];
+ return {id:active.id,name:active.name,issue:{code:String(issue.item_code),name:issue.product_name,rate:Number(issue.unit_price_fils)||0},
+   outputs:outputs.map(p=>({code:String(p.item_code),name:p.product_name,rate:Number(p.unit_price_fils)||0})),
+   rates:Object.fromEntries([issue,...outputs].map(p=>[String(p.item_code),profileRates(p.item_code)]))};
+}
+function publishConfig(){
+ window.MeatRecipeManager={getConfig};
+ window.dispatchEvent(new CustomEvent("meat-recipe-changed",{detail:getConfig()}));
+}
 function selectRecipe(r){
- active=r||null;$("recipeName").value=r?.name||"";$("recipeIssue").value=r?.issue_profile_id||"";
+ active=r||null;publishConfig();$("recipeName").value=r?.name||"";$("recipeIssue").value=r?.issue_profile_id||"";
  const ids=new Set(r?.output_profile_ids||[]);
  document.querySelectorAll('input[name="recipeOutput"]').forEach(x=>x.checked=ids.has(x.value));
  updateOutputOptions();
  $("recipeSaved").value=r?.id||"";$("recipeDelete").hidden=!r;
+ $("recipeSelectionHint").textContent=r?"Selected: "+r.name+" · Ready to create a production paper.":"No product recipe selected. Choose a saved recipe before scanning.";
+ if(r){$("recipeEditorPanel").hidden=true;$("recipeSetupToggle").setAttribute("aria-expanded","false");}
  $("recipeSave").textContent=r?"Update recipe":"Save recipe";
 }
 async function loadProfiles(){
  const {data,error}=await db.from("barcode_learning_profiles").select("id,item_code,product_name,review_status,sample_count,archived_at,price_series_id,price_version,unit_price_fils").eq("owner_id",user.id).order("product_name");
- if(error)throw error;profiles=data||[];renderProfiles();
+ if(error)throw error;profiles=data||[];renderProfiles();publishConfig();
 }
 async function loadRecipes(){
  const {data,error}=await db.from("meat_production_recipes").select("id,name,issue_profile_id,output_profile_ids,notes,updated_at").order("updated_at",{ascending:false});
@@ -91,7 +107,8 @@ async function init(){
 async function refresh(){
  if(!db)return;
  if(!user){
-   profiles=[];recipes=[];renderProfiles();renderRecipes();
+   profiles=[];recipes=[];active=null;publishConfig();renderProfiles();renderRecipes();
+   $("recipeSelectionHint").textContent="Sign in to load saved recipes and product profiles.";
    $("recipeSave").disabled=true;
    status("Sign in on Barcode Learning to load your product profiles and create recipes.");
    return;
@@ -111,6 +128,8 @@ async function refresh(){
  }
 }
 $("recipeSaved").addEventListener("change",()=>selectRecipe(recipes.find(r=>r.id===$("recipeSaved").value)||null));
+$("recipeSetupToggle").addEventListener("click",()=>{selectRecipe(null);$("recipeEditorPanel").hidden=false;$("recipeSetupToggle").setAttribute("aria-expanded","true");$("recipeName").focus()});
+$("recipeSetupClose").addEventListener("click",()=>{$("recipeEditorPanel").hidden=true;$("recipeSetupToggle").setAttribute("aria-expanded","false")});
 $("recipeIssue").addEventListener("change",updateOutputOptions);
 $("recipeSave").addEventListener("click",save);$("recipeDelete").addEventListener("click",remove);
 $("recipeName").addEventListener("input",()=>{if(active)$("recipeSave").textContent="Update recipe"});
