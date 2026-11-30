@@ -131,18 +131,18 @@
 <dialog id="learnChangePriceDialog" class="learn-saved-dialog learn-price-dialog" aria-labelledby="learnChangePriceTitle">
   <div class="learn-camera-head"><h2 id="learnChangePriceTitle">Change item price</h2><button id="learnChangePriceClose" type="button" class="mini">Close</button></div>
   <p id="learnChangePriceAbout" class="fineprint"></p>
-  <p class="learn-price-warning">Changing the price creates a new training version. All old confirmed labels, original unit prices and previous pattern results stay in price history. The new price needs at least 4 different confirmed labels with 3 different weights and total prices before it can predict barcodes.</p>
+  <p class="learn-price-warning">Changing the price creates a separate training profile with the new unit price in its product name. All old confirmed labels, unit prices and pattern results stay with the previous price profile. The new price needs at least 4 different confirmed labels with 3 different weights and total prices before it can predict barcodes.</p>
   <form id="learnChangePriceForm" class="learn-form">
     <label class="learn-field">New price per kg (BD)
       <input id="learnNewPrice" type="number" inputmode="decimal" step="0.001" min="0.001" max="999.999" placeholder="e.g. 0.900" required>
     </label>
-    <button id="learnChangePriceSubmit" type="submit" class="btn">Start new price version</button>
+    <button id="learnChangePriceSubmit" type="submit" class="btn">Save new price profile</button>
   </form>
   <p id="learnChangePriceFeedback" class="learn-notice" hidden role="status" aria-live="polite"></p>
 </dialog>
 <dialog id="learnPriceHistoryDialog" class="learn-saved-dialog learn-price-dialog" aria-labelledby="learnPriceHistoryTitle">
   <div class="learn-camera-head"><h2 id="learnPriceHistoryTitle">Price and label history</h2><button id="learnPriceHistoryClose" type="button" class="mini">Close</button></div>
-  <p class="fineprint">Previous price versions and their confirmed labels are kept separately. Old labels are read-only and are never mixed into training for the current price.</p>
+  <p class="fineprint">Each unit price and its confirmed labels are kept separately under its price-specific product name. Old labels are read-only and are never mixed into training for the current price.</p>
   <p id="learnPriceHistoryFeedback" class="learn-notice" hidden role="status"></p>
   <div id="learnPriceHistoryList" class="learn-price-history-list"></div>
   <div id="learnPriceHistorySamples" class="learn-price-history-samples" hidden>
@@ -181,6 +181,6 @@
 <script src="sheet-crop.js?v=rotate-multi-2"></script>
 <script src="barcode-learning-scan.js?v=manual-sheet-crop-1"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
-<script src="barcode-learning.js?v=historical-profiles-visible-1"></script>
-<script src="barcode-learning-price.js?v=price-version-1"></script>
+<script src="barcode-learning.js?v=price-variant-names-2"></script>
+<script src="barcode-learning-price.js?v=price-variant-names-2"></script>
 </body></html>
