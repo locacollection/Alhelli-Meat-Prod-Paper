@@ -1,29 +1,395 @@
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable,
+  ScrollView, StyleSheet, Text, TextInput, View
+} from "react-native";
+import { CameraView, useCameraPermissions } from "expo-camera";
 import { Ionicons } from "@expo/vector-icons";
+import { supabase } from "../../lib/supabase";
+import { useAuth } from "../../providers/auth-provider";
+import {
+  calculateProduction, decodeBarcode, formatKg, formatMoney, verifyProductionLabel,
+  type LabelEntry, type ProductionRecipe, type RecipeProduct
+} from "../../lib/production-core";
 import { colors, radius, spacing } from "../../theme";
 
-export default function Screen() {
+type ProfileRow = {
+  id: string; item_code: string; product_name: string; unit_price_fils: number;
+};
+type RecipeRow = {
+  id: string; name: string; issue_profile_id: string; output_profile_ids: string[];
+};
+
+const field = (value: string) => value.trim();
+
+export default function ProductionScreen() {
+  const { configured, session } = useAuth();
+  const [permission, requestPermission] = useCameraPermissions();
+  const [loading, setLoading] = useState(false);
+  const [recipes, setRecipes] = useState<ProductionRecipe[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [message, setMessage] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [signingIn, setSigningIn] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [scanned, setScanned] = useState(false);
+  const [barcode, setBarcode] = useState("");
+  const [weight, setWeight] = useState("");
+  const [unit, setUnit] = useState("");
+  const [printed, setPrinted] = useState("");
+  const [entryKind, setEntryKind] = useState<"normal" | "input">("normal");
+  const [batchId, setBatchId] = useState("Input batch 1");
+  const [entries, setEntries] = useState<LabelEntry[]>([]);
+  const [nextId, setNextId] = useState(1);
+
+  const selectedRecipe = recipes.find(r => r.id === selectedId) ?? null;
+  const totals = useMemo(
+    () => selectedRecipe ? calculateProduction(entries, selectedRecipe) : null,
+    [entries, selectedRecipe]
+  );
+
+  const loadRecipes = useCallback(async () => {
+    if (!supabase || !session?.user) {
+      setRecipes([]);
+      setSelectedId("");
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setMessage("");
+    try {
+      const [profileResult, recipeResult] = await Promise.all([
+        supabase.from("barcode_learning_profiles")
+          .select("id,item_code,product_name,unit_price_fils")
+          .eq("owner_id", session.user.id)
+          .is("archived_at", null)
+          .order("product_name"),
+        supabase.from("meat_production_recipes")
+          .select("id,name,issue_profile_id,output_profile_ids")
+          .order("updated_at", { ascending: false })
+      ]);
+      if (profileResult.error) throw profileResult.error;
+      if (recipeResult.error) throw recipeResult.error;
+      const profiles = (profileResult.data ?? []) as ProfileRow[];
+      const profileById = new Map(profiles.map(p => [p.id, p]));
+      const built: ProductionRecipe[] = ((recipeResult.data ?? []) as RecipeRow[])
+        .map(row => {
+          const issueProfile = profileById.get(row.issue_profile_id);
+          const outputProfiles = (row.output_profile_ids ?? [])
+            .map(id => profileById.get(id)).filter((p): p is ProfileRow => Boolean(p));
+          if (!issueProfile || outputProfiles.length === 0) return null;
+          const products: RecipeProduct[] = [issueProfile, ...outputProfiles].map(p => ({
+            code: String(p.item_code), name: p.product_name, rate: Number(p.unit_price_fils)
+          }));
+          const rates: Record<string, number[]> = {};
+          for (const p of products) {
+            rates[p.code] = [...new Set(profiles
+              .filter(item => String(item.item_code) === p.code)
+              .map(item => Number(item.unit_price_fils))
+              .filter(n => Number.isInteger(n) && n > 0))];
+          }
+          return {
+            id: row.id, name: row.name,
+            issue: products[0], outputs: products.slice(1), rates
+          };
+        }).filter((r): r is ProductionRecipe => Boolean(r));
+      setRecipes(built);
+      if (!built.some(r => r.id === selectedId)) setSelectedId(built[0]?.id ?? "");
+      if (!built.length) setMessage("No usable recipes found. Sign in and create a recipe in Barcode Learning on the existing system.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not load production recipes.");
+    } finally {
+      setLoading(false);
+    }
+  }, [session?.user?.id, selectedId]);
+
+  useEffect(() => { void loadRecipes(); }, [loadRecipes]);
+
+  async function handleSignIn() {
+    if (!supabase) return;
+    setSigningIn(true);
+    setMessage("");
+    const { error } = await supabase.auth.signInWithPassword({ email: field(email), password });
+    setSigningIn(false);
+    if (error) setMessage(error.message);
+    else setPassword("");
+  }
+
+  async function openCamera() {
+    if (!permission?.granted) {
+      const result = await requestPermission();
+      if (!result.granted) {
+        Alert.alert("Camera permission needed", "Allow camera access to scan product barcodes.");
+        return;
+      }
+    }
+    setScanned(false);
+    setCameraOpen(true);
+  }
+
+  function handleBarcodeRead(result: { data: string }) {
+    if (scanned) return;
+    setScanned(true);
+    setBarcode(result.data.replace(/\s/g, ""));
+    setCameraOpen(false);
+  }
+
+  function addLabel() {
+    if (!selectedRecipe) return;
+    const decoded = decodeBarcode(barcode, selectedRecipe);
+    if ("error" in decoded) {
+      setMessage(decoded.error);
+      return;
+    }
+    const kind = decoded.code === selectedRecipe.issue.code ? "input" : entryKind;
+    const entry: LabelEntry = {
+      id: String(nextId),
+      barcode: decoded.barcode,
+      weight: field(weight),
+      unit: field(unit),
+      printed: field(printed),
+      kind,
+      sheetId: kind === "input" ? batchId.trim() || "Input batch 1" : "",
+      confirmed: false
+    };
+    const validation = verifyProductionLabel(entry, selectedRecipe);
+    if (!validation.ok) {
+      setMessage(validation.reason);
+      return;
+    }
+    setEntries(current => [...current, { ...entry, confirmed: true }]);
+    setNextId(n => n + 1);
+    setBarcode("");
+    setWeight("");
+    setUnit("");
+    setPrinted("");
+    setMessage("Label added and validated.");
+  }
+
+  function clearPaper() {
+    Alert.alert("Start a new production paper?", "All labels entered in this unsaved paper will be cleared.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Clear", style: "destructive", onPress: () => {
+        setEntries([]); setMessage(""); setNextId(1);
+      }}
+    ]);
+  }
+
+  const issueName = selectedRecipe?.issue.name ?? "Recipe input";
+  const finishedText = selectedRecipe
+    ? selectedRecipe.outputs.map(p => p.name + ": " + formatKg(totals?.outputGrams[p.code] ?? 0) + " kg").join("\n")
+    : "";
+
   return (
-    <ScrollView style={styles.page} contentContainerStyle={styles.content}>
-      <Text style={styles.eyebrow}>ALHELLI • MEAT PRODUCTION</Text>
-      <View style={styles.icon}><Ionicons name="scale-outline" size={25} color={colors.green} /></View>
-      <Text style={styles.title}>Production Paper</Text>
-      <Text style={styles.description}>Recipe selection, barcode-sheet scanning, label review, wastage calculation and printable production records will live here.</Text>
-      <View style={styles.panel}>
-        <Text style={styles.panelTitle}>Native app workspace</Text>
-        <Text style={styles.panelText}>This section is being rebuilt as a native Android experience. The existing website and database remain unchanged while each workflow is carefully migrated and tested.</Text>
-      </View>
-    </ScrollView>
+    <View style={styles.page}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <Text style={styles.eyebrow}>ALHELLI • MEAT PRODUCTION</Text>
+        <View style={styles.headingRow}>
+          <View style={styles.icon}><Ionicons name="scale-outline" size={24} color={colors.green} /></View>
+          <View style={styles.headingCopy}>
+            <Text style={styles.title}>Production Paper</Text>
+            <Text style={styles.description}>Scan labels, verify printed values and calculate finished weights.</Text>
+          </View>
+        </View>
+
+        {!configured ? (
+          <View style={styles.notice}>
+            <Text style={styles.noticeTitle}>Cloud connection not configured</Text>
+            <Text style={styles.body}>Add the Supabase project URL and publishable key to the Android app environment before using recipes.</Text>
+          </View>
+        ) : !session ? (
+          <View style={styles.panel}>
+            <Text style={styles.sectionTitle}>Staff sign-in</Text>
+            <Text style={styles.body}>Sign in with your existing Meat Production account to load saved recipes.</Text>
+            <TextInput style={styles.input} placeholder="Email address" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" value={email} onChangeText={setEmail} />
+            <TextInput style={styles.input} placeholder="Password" placeholderTextColor={colors.muted} secureTextEntry value={password} onChangeText={setPassword} />
+            <Pressable style={styles.primaryButton} onPress={handleSignIn} disabled={signingIn}>
+              {signingIn ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Sign in</Text>}
+            </Pressable>
+          </View>
+        ) : null}
+
+        {session && (
+          <>
+            <View style={styles.panel}>
+              <View style={styles.panelHeader}>
+                <Text style={styles.sectionTitle}>Choose Recipe</Text>
+                <Pressable onPress={() => void loadRecipes()} hitSlop={10}><Ionicons name="refresh" size={19} color={colors.green} /></Pressable>
+              </View>
+              {loading ? <ActivityIndicator color={colors.green} /> : recipes.length ? (
+                <View style={styles.recipeList}>
+                  {recipes.map(recipe => (
+                    <Pressable key={recipe.id} onPress={() => { setSelectedId(recipe.id); setEntries([]); setMessage(""); }}
+                      style={[styles.recipeOption, selectedId === recipe.id && styles.recipeSelected]}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.recipeName, selectedId === recipe.id && styles.selectedText]}>{recipe.name}</Text>
+                        <Text style={[styles.recipeMeta, selectedId === recipe.id && styles.selectedMeta]}>{recipe.issue.code} · {recipe.outputs.map(p => p.code).join(" / ")}</Text>
+                      </View>
+                      {selectedId === recipe.id && <Ionicons name="checkmark-circle" size={20} color="#fff" />}
+                    </Pressable>
+                  ))}
+                </View>
+              ) : <Text style={styles.body}>No recipes available for this account.</Text>}
+            </View>
+
+            {selectedRecipe && (
+              <>
+                <View style={styles.panel}>
+                  <Text style={styles.sectionTitle}>Add production label</Text>
+                  <Text style={styles.body}>Input: {issueName}. Finished labels must match one of the selected recipe outputs.</Text>
+                  <View style={styles.sourceRow}>
+                    <Pressable onPress={() => setEntryKind("normal")} style={[styles.sourceButton, entryKind === "normal" && styles.sourceActive]}>
+                      <Text style={[styles.sourceText, entryKind === "normal" && styles.sourceTextActive]}>Normal output</Text>
+                    </Pressable>
+                    <Pressable onPress={() => setEntryKind("input")} style={[styles.sourceButton, entryKind === "input" && styles.sourceActive]}>
+                      <Text style={[styles.sourceText, entryKind === "input" && styles.sourceTextActive]}>Input batch</Text>
+                    </Pressable>
+                  </View>
+                  {entryKind === "input" && (
+                    <TextInput style={styles.input} value={batchId} onChangeText={setBatchId} placeholder="Input batch reference" placeholderTextColor={colors.muted} />
+                  )}
+                  <View style={styles.barcodeRow}>
+                    <TextInput style={[styles.input, styles.barcodeInput]} value={barcode} onChangeText={setBarcode} keyboardType="number-pad" maxLength={13} placeholder="13-digit barcode" placeholderTextColor={colors.muted} />
+                    <Pressable style={styles.cameraButton} onPress={() => void openCamera()}>
+                      <Ionicons name="barcode-outline" size={20} color="#fff" />
+                      <Text style={styles.cameraText}>Scan</Text>
+                    </Pressable>
+                  </View>
+                  <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Printed weight (kg), e.g. 5.995" placeholderTextColor={colors.muted} />
+                  <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Unit price (BD/kg), outputs only" placeholderTextColor={colors.muted} />
+                  <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="Total price (BD), outputs only" placeholderTextColor={colors.muted} />
+                  <Pressable style={styles.primaryButton} onPress={addLabel}>
+                    <Ionicons name="add" size={18} color="#fff" />
+                    <Text style={styles.primaryText}>Add verified label</Text>
+                  </Pressable>
+                  <Text style={styles.helper}>The recipe input is weight-only. Its printed price does not affect production calculations.</Text>
+                </View>
+
+                <View style={styles.panel}>
+                  <View style={styles.panelHeader}>
+                    <Text style={styles.sectionTitle}>Production summary</Text>
+                    <Text style={styles.count}>{entries.length} labels</Text>
+                  </View>
+                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Recipe input / source weight</Text><Text style={styles.totalValue}>{formatKg(totals?.issueGrams ?? 0)} kg</Text></View>
+                  {selectedRecipe.outputs.map(output => (
+                    <View style={styles.totalRow} key={output.code}>
+                      <Text style={styles.totalLabel}>{output.name}</Text>
+                      <Text style={styles.totalValue}>{formatKg(totals?.outputGrams[output.code] ?? 0)} kg</Text>
+                    </View>
+                  ))}
+                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Wastage</Text><Text style={styles.totalValue}>{formatKg(totals?.wastageGrams ?? 0)} kg</Text></View>
+                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Finished product total</Text><Text style={styles.totalValue}>{formatKg(totals?.finishedGrams ?? 0)} kg</Text></View>
+                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Finished product value</Text><Text style={styles.totalValue}>{formatMoney(totals?.finishedValueFils ?? 0)} BD</Text></View>
+                  {totals?.errors.map((error, index) => <Text style={styles.errorText} key={index}>{error}</Text>)}
+                </View>
+
+                <View style={styles.panel}>
+                  <View style={styles.panelHeader}>
+                    <Text style={styles.sectionTitle}>Scanned labels</Text>
+                    <Pressable onPress={clearPaper}><Text style={styles.clearText}>New paper</Text></Pressable>
+                  </View>
+                  {entries.length === 0 ? <Text style={styles.emptyText}>No labels added yet. Scan or enter a barcode to begin.</Text> :
+                    entries.map((entry, index) => {
+                      const check = verifyProductionLabel(entry, selectedRecipe);
+                      const code = decodeBarcode(entry.barcode, selectedRecipe);
+                      const product = !("error" in code)
+                        ? [selectedRecipe.issue, ...selectedRecipe.outputs].find(p => p.code === code.code)
+                        : null;
+                      return (
+                        <View style={styles.labelRow} key={entry.id}>
+                          <View style={styles.labelNumber}><Text style={styles.labelNumberText}>{index + 1}</Text></View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.labelProduct}>{product?.name ?? "Unrecognized label"}</Text>
+                            <Text style={styles.labelMeta}>{entry.barcode} · {entry.weight} kg · {entry.kind === "input" ? "Input batch" : "Normal"}</Text>
+                            {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
+                          </View>
+                          <Pressable onPress={() => setEntries(current => current.filter(item => item.id !== entry.id))} hitSlop={10}>
+                            <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                </View>
+              </>
+            )}
+          </>
+        )}
+        {!!message && <Text style={styles.message}>{message}</Text>}
+      </ScrollView>
+
+      <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => setCameraOpen(false)}>
+        <View style={styles.cameraScreen}>
+          <View style={styles.cameraHeader}>
+            <Text style={styles.cameraHeading}>Scan product barcode</Text>
+            <Pressable onPress={() => setCameraOpen(false)}><Ionicons name="close" size={28} color="#fff" /></Pressable>
+          </View>
+          <CameraView style={styles.cameraPreview} facing="back" onBarcodeScanned={scanned ? undefined : handleBarcodeRead}
+            barcodeScannerSettings={{ barcodeTypes: ["ean13"] }} />
+          <View style={styles.cameraFooter}>
+            <Text style={styles.cameraInstruction}>Hold one EAN-13 product label inside the camera view.</Text>
+            <Pressable style={styles.cancelCamera} onPress={() => setCameraOpen(false)}><Text style={styles.cancelText}>Cancel scanning</Text></Pressable>
+          </View>
+        </View>
+      </Modal>
+    </View>
   );
 }
+
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingTop: 58 },
-  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginBottom: 26 },
-  icon: { width: 54, height: 54, borderRadius: 17, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 20 },
-  title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.5 },
-  description: { color: colors.muted, fontSize: 14, lineHeight: 22, marginTop: 10, marginBottom: 26 },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.lg, padding: 18 },
-  panelTitle: { color: colors.ink, fontSize: 15, fontWeight: "700", marginBottom: 8 },
-  panelText: { color: colors.muted, fontSize: 12, lineHeight: 19 }
+  content: { padding: spacing.lg, paddingTop: 48, paddingBottom: 44 },
+  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginBottom: 22 },
+  headingRow: { flexDirection: "row", alignItems: "center", marginBottom: 22, gap: 14 },
+  headingCopy: { flex: 1 },
+  icon: { width: 52, height: 52, borderRadius: 16, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
+  title: { color: colors.ink, fontSize: 25, lineHeight: 31, fontWeight: "700" },
+  description: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 3 },
+  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.lg, padding: 17, marginBottom: 14 },
+  panelHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 13 },
+  sectionTitle: { color: colors.ink, fontSize: 16, fontWeight: "700" },
+  body: { color: colors.muted, fontSize: 12, lineHeight: 19, marginTop: 7, marginBottom: 12 },
+  notice: { backgroundColor: colors.amberSoft, padding: 16, borderRadius: radius.lg },
+  noticeTitle: { color: colors.ink, fontWeight: "700", fontSize: 14 },
+  input: { minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 13, color: colors.ink, fontSize: 14, marginTop: 9, backgroundColor: "#fff" },
+  primaryButton: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, marginTop: 12 },
+  primaryText: { color: "#fff", fontWeight: "700", fontSize: 14 },
+  recipeList: { gap: 8 },
+  recipeOption: { flexDirection: "row", alignItems: "center", padding: 13, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
+  recipeSelected: { backgroundColor: colors.green, borderColor: colors.green },
+  recipeName: { color: colors.ink, fontSize: 13, fontWeight: "700" },
+  recipeMeta: { color: colors.muted, fontSize: 11, marginTop: 4 },
+  selectedText: { color: "#fff" },
+  selectedMeta: { color: "#DCE8E0" },
+  sourceRow: { flexDirection: "row", gap: 8, marginTop: 6 },
+  sourceButton: { flex: 1, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, padding: 11, alignItems: "center" },
+  sourceActive: { borderColor: colors.green, backgroundColor: colors.greenSoft },
+  sourceText: { color: colors.muted, fontSize: 12, fontWeight: "600" },
+  sourceTextActive: { color: colors.green },
+  barcodeRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  barcodeInput: { flex: 1 },
+  cameraButton: { marginTop: 9, backgroundColor: colors.green, minHeight: 48, paddingHorizontal: 14, borderRadius: radius.md, flexDirection: "row", alignItems: "center", gap: 6 },
+  cameraText: { color: "#fff", fontSize: 12, fontWeight: "700" },
+  helper: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 10 },
+  count: { color: colors.muted, fontSize: 11, fontWeight: "600" },
+  totalRow: { flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
+  totalLabel: { color: colors.muted, fontSize: 12, flex: 1 },
+  totalValue: { color: colors.ink, fontSize: 13, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  errorText: { color: colors.danger, fontSize: 11, lineHeight: 16, marginTop: 5 },
+  emptyText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
+  clearText: { color: colors.danger, fontSize: 12, fontWeight: "700" },
+  labelRow: { flexDirection: "row", gap: 10, alignItems: "center", paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.line },
+  labelNumber: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
+  labelNumberText: { color: colors.green, fontSize: 11, fontWeight: "700" },
+  labelProduct: { color: colors.ink, fontSize: 12, fontWeight: "700" },
+  labelMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  message: { color: colors.green, fontSize: 12, lineHeight: 18, paddingHorizontal: 3, marginBottom: 12 },
+  cameraScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
+  cameraHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 20, paddingBottom: 18 },
+  cameraHeading: { color: "#fff", fontSize: 18, fontWeight: "700" },
+  cameraPreview: { flex: 1 },
+  cameraFooter: { padding: 22, alignItems: "center" },
+  cameraInstruction: { color: "#E8EEE9", fontSize: 13, textAlign: "center", lineHeight: 20 },
+  cancelCamera: { paddingHorizontal: 20, paddingVertical: 12, borderRadius: 14, backgroundColor: "#263C31", marginTop: 16 },
+  cancelText: { color: "#fff", fontWeight: "700" }
 });
