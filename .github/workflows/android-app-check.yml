@@ -33,6 +33,7 @@ jobs:
       # Never put a secret/service_role key in EXPO_PUBLIC_* variables.
       EXPO_PUBLIC_SUPABASE_URL: https://tvaqcbzmzpyltbbelwbw.supabase.co
       EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
     defaults:
       run:
         working-directory: android-app
@@ -46,6 +47,10 @@ jobs:
           distribution: temurin
           java-version: "17"
       - run: npm install
+      - name: Link existing Expo project and configure OTA
+        run: |
+          npx eas-cli@latest init --account faizanexpos-team --force --non-interactive
+          npx eas-cli@latest update:configure --platform android --non-interactive
       - run: npx expo prebuild --platform android --no-install
       - name: Inspect Android autolinking
         run: npx expo-modules-autolinking resolve --platform android
