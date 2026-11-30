@@ -1,5 +1,6 @@
 import { ScrollView, StyleSheet, Text, View, Pressable } from "react-native";
 import { useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing } from "../../theme";
 
@@ -16,6 +17,14 @@ export default function Screen() {
         <View style={styles.historyText}>
           <Text style={styles.historyTitle}>Production history</Text>
           <Text style={styles.historySubtitle}>Review saved papers, weights, wastage, value and scanned labels.</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+      </Pressable>
+      <Pressable style={styles.historyCard} onPress={() => router.push("/recipe-manager")}>
+        <View style={styles.historyIcon}><Ionicons name="restaurant-outline" size={21} color={colors.green} /></View>
+        <View style={styles.historyText}>
+          <Text style={styles.historyTitle}>Recipe Manager</Text>
+          <Text style={styles.historySubtitle}>Create, edit and delete production recipes from your saved learning profiles.</Text>
         </View>
         <Ionicons name="chevron-forward" size={18} color={colors.muted} />
       </Pressable>
