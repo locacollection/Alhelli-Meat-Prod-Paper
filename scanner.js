@@ -6,9 +6,16 @@ const $=id=>document.getElementById(id);
 // be reviewed against all three printed fields without overwriting these.
 const RATE={ "6777":3500, "6780":4500, "6781":4500 };
 const PRICE_HISTORY={ "6777":[3190,3500], "6780":[4500], "6781":[4500] };
-function supportedRates(code){return [...new Set(PRICE_HISTORY[code]||[RATE[code]].filter(Number.isInteger))]}
+function supportedRates(code){const configured=recipeConfig()?.rates?.[String(code)]||[];return [...new Set(configured.length?configured:(PRICE_HISTORY[code]||[RATE[code]].filter(Number.isInteger)))];}
 const PRODUCT={ "6777":"Pakistani Beef With Bone", "6780":"Pakistani Beef Minced", "6781":"Pakistani Beef Without Bone" };
 const PREFIX={ "966777":"6777", "966780":"6780", "966781":"6781" };
+let selectedRecipe=null;
+function recipeConfig(){return selectedRecipe||window.MeatRecipeManager?.getConfig?.()||null}
+function issueCode(){return recipeConfig()?.issue?.code||"6777"}
+function outputItems(){return recipeConfig()?.outputs||[{code:"6780",name:PRODUCT["6780"]},{code:"6781",name:PRODUCT["6781"]}]}
+function productName(code){const c=recipeConfig();if(c){if(c.issue.code===String(code))return c.issue.name;const p=c.outputs.find(x=>x.code===String(code));if(p)return p.name}return PRODUCT[code]||("Product "+code)}
+function isIssueCode(code){return String(code)===issueCode()}
+function isOutputCode(code){return outputItems().some(x=>x.code===String(code))}
 const STORAGE="alhelli-label-scanner-v2";
 const photos=[];
 const scannedPhotoKeys=new Set();
@@ -62,8 +69,8 @@ function priceVerifier(price){
 function decode(s){
   s=String(s||"").replace(/\s/g,"");
   if(!/^\d{13}$/.test(s))return {error:"A barcode must contain 13 digits."};
-  const code=PREFIX[s.slice(0,6)];
-  if(!code)return {error:"Only 6777, 6780 and 6781 production barcodes are accepted."};
+  const code=PREFIX[s.slice(0,6)]||((s.startsWith("96")&&recipeConfig()&&[recipeConfig().issue,...recipeConfig().outputs].some(p=>s.slice(2,6)===p.code))?s.slice(2,6):null);
+  if(!code)return {error:"Barcode does not match the selected recipe products."};
   if(Number(s[12])!==checkDigit(s.slice(0,12)))return {error:"The barcode's final EAN-13 check digit is incorrect."};
   const price=Number(s.slice(7,12));
   if(priceVerifier(price)!==Number(s[6]))return {error:"The barcode's internal price-verification digit is incorrect."};
@@ -76,7 +83,7 @@ function roundedPrice(grams,unitFils){
 // Rebuild the FULL 13 digits independently using the printed weight and unit price.
 // This catches a valid-looking barcode whose encoded price is for another label.
 function encodeFromPrinted(item,grams,unitFils){
-  const prefix=({"6777":"966777","6780":"966780","6781":"966781"})[item];
+  const prefix=({"6777":"966777","6780":"966780","6781":"966781"})[item]||((recipeConfig()&&[recipeConfig().issue,...recipeConfig().outputs].some(p=>p.code===String(item)))?"96"+String(item):null);
   if(!prefix||!Number.isSafeInteger(grams)||grams<1||grams>10000||!Number.isSafeInteger(unitFils)||unitFils<=0)return null;
   const price=roundedPrice(grams,unitFils);
   if(price===null||price<0||price>99999)return null;
@@ -370,7 +377,7 @@ async function attachLabelFromFile(file,entry){
 function previewEntryCrop(entry){
   if(!entry.cropUrl)return;
   const dialog=$("cropDialog");
-  $("cropHeading").textContent=PRODUCT[decode(entry.barcode).code]||"Scanned label";
+  $("cropHeading").textContent=productName(decode(entry.barcode).code)||"Scanned label";
   $("cropImage").src=entry.cropUrl;
   $("cropImage").alt="Cropped sticker associated with barcode "+entry.barcode;
   $("cropDetails").textContent=entry.barcode+" · "+(entry.weight||"—")+" kg";
@@ -423,11 +430,11 @@ function buildRow(entry,i){
   const identity=document.createElement("div");identity.className="label-identity identity-"+(product||"unknown");
   const itemCode=document.createElement("strong");itemCode.className="label-item-code";itemCode.textContent=product||"????";
   const role=document.createElement("span");role.className="label-item-role";
-  role.textContent=product==="6777"?"ORIGINAL · WITH BONE":
+  role.textContent=isIssueCode(product)?"ORIGINAL · WITH BONE":
     product==="6780"?(sourceKind(entry)==="bone"?"OUTPUT · MINCED":"MINCED"):
     product==="6781"?(sourceKind(entry)==="bone"?"OUTPUT · BONELESS":"BONELESS"):"UNKNOWN PRODUCT";
   identity.append(itemCode,role);
-  const title=document.createElement("h3");title.textContent=product?PRODUCT[product]:"Unreadable barcode";
+  const title=document.createElement("h3");title.textContent=product?productName(product):"Unreadable barcode";
   headerText.append(sequence,identity,title);
   const statusLabel=chip(status.ok?(entry.confirmed?"Verified":"Ready to confirm"):"Needs review","status");
   head.append(headerText,statusLabel);box.append(head);
@@ -527,7 +534,7 @@ function buildRow(entry,i){
       }
       Object.assign(entry,candidate,{confirmed:true,source:"Manually confirmed printed label"});
       persist();render();
-      show("scanMsg",result.info.code==="6777"
+      show("scanMsg",isIssueCode(result.info.code)
         ?"Confirmed 6777 production weight: "+fmtKg(result.grams)+" kg. Unit price is ignored."
         :"Confirmed "+result.info.code+" at "+fmtMoney(result.unit)+
           " BD/kg · "+fmtKg(result.grams)+" kg.");
@@ -600,7 +607,7 @@ function buildRow(entry,i){
   return box;
 }
 function sourceKind(entry){return entry.kind==="bone"?"bone":"normal"}
-function finishedCode(code){return code==="6780"||code==="6781"}
+function finishedCode(code){return isOutputCode(code)}
 // Production Paper treats 6777 as weight-only so old (3.190) and new (3.500)
  // unit-price barcode versions can coexist. Learning/Barcode Tester still uses strict verify().
 function verifyProductionEntry(entry){
@@ -614,7 +621,7 @@ function verifyProductionEntry(entry){
   // 6777 is a weight-only production input. Its barcode must be valid and
   // its printed weight confirmed, but historical or current prices do not
   // block or change the production quantity.
-  if(info.code==="6777")return {ok:true,info,grams,unit:null,printed:null,priceIgnored:true};
+  if(isIssueCode(info.code))return {ok:true,info,grams,unit:null,printed:null,priceIgnored:true};
   return verify(entry);
 }
 function productionCalculation(records){
@@ -1523,6 +1530,7 @@ function paperSnapshot(){
 
 window.MeatProductionApp={paperSnapshot,preparePaper,paperState};
 window.MeatProductionChecks={decode,priceVerifier,checkDigit,roundedPrice,fixed3,verify,readUniqueDecimal,ocrFields,photoRegion,fieldRegion,shouldAutoConfirm,encodeFromPrinted,fillCatalogUnit,catalogFromBarcode,fromBarcode,matchPrintedOCR,addLabel,totals,paperState,preparePaper,padPaperRows,labelCropBounds,buildRow,keepLabelCrop,productionCalculation,insertManualEntry,groupBoneSheetRows,appendBoneReviewGroup,classifyPhotoBarcodes,classifyPhotoRows,trailingBonePairSuggestion,acceptReverseBonePair,addPhotos,scanTargetPercent,setScanTargets,setScanTargetState,beginScanStage,finishScanStage,scanStageHide};
+window.addEventListener("meat-recipe-changed",event=>{selectedRecipe=event.detail||null;render();});
 const now=new Date();$("date").value=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
 startBlankSheet();render();updatePhotoQueue();
 })();
