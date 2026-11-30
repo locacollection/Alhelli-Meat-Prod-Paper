@@ -426,8 +426,11 @@ main.container{padding-top:16px}
 .recipe-manager-grid input,.recipe-manager-grid select{width:100%;min-width:0}
 .recipe-output-head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;margin:16px 0 8px}
 .recipe-output-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}
-.recipe-output-option{display:flex;align-items:flex-start;gap:9px;padding:10px;border:1px solid var(--line,#ddd);border-radius:10px}
-.recipe-output-option input{margin-top:3px}
+.recipe-output-option{display:flex;align-items:flex-start;gap:9px;padding:10px;border:1px solid var(--line,#ddd);border-radius:10px;cursor:pointer;background:#fff}
+.recipe-output-option input{display:block!important;flex:0 0 auto;width:17px!important;height:17px;margin:3px 0 0;accent-color:#236746;cursor:pointer}
+.recipe-output-option:has(input:checked){border-color:#438765;background:#f0f7f1}
+.recipe-output-option.is-unavailable{opacity:.5;cursor:not-allowed}
+.recipe-output-option.is-unavailable input{cursor:not-allowed}
 .recipe-output-option span{display:grid;gap:3px}
 .recipe-output-option small{opacity:.7;font-weight:400}
 .recipe-manager .message:empty{display:none}
