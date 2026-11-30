@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { supabase } from "../../lib/supabase";
-import { useAuth } from "../../providers/auth-provider";
-import { colors, radius, spacing } from "../../theme";
+import { supabase } from "../lib/supabase";
+import { useAuth } from "../providers/auth-provider";
+import { colors, radius, spacing } from "../theme";
 
 type Paper = {
   id: string;
