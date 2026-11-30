@@ -111,9 +111,9 @@ export default function LearningScreen() {
   async function createProfile() {
     if (!supabase || !session?.user || creating) return;
     const code = newCode.trim();
-    const baseName = newName.trim().replace(/\\s+\\(\\d+\\.\\d{3} BD\\)$/, "");
+    const baseName = newName.trim().replace(/\s+\(\d+\.\d{3} BD\)$/, "");
     const unitPriceFils = Math.round(Number(newRate) * 1000);
-    if (!/^[\\w -]{1,32}$/.test(code)) { setError("Enter an item/PLU code (up to 32 characters)."); return; }
+    if (!/^[\w -]{1,32}$/.test(code)) { setError("Enter an item/PLU code (up to 32 characters)."); return; }
     if (!baseName || baseName.length > 120) { setError("Enter an item name (up to 120 characters)."); return; }
     if (![1, 2, 5, 10].includes(newStep)) { setError("Choose a valid weight increment."); return; }
     if (!Number.isInteger(unitPriceFils) || unitPriceFils < 1 || unitPriceFils > 999999) { setError("Enter a unit price between 0.001 and 999.999 BD/kg."); return; }
