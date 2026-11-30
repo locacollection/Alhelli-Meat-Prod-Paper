@@ -41,9 +41,14 @@ input:focus,select:focus{outline:2px solid #93b9a9;border-color:#426d5b}input::p
 @media(max-width:400px){.fields{grid-template-columns:1fr}.photo-row{grid-template-columns:1fr}}
 @media print{body{background:white}.no-print,.top,main{display:none!important}.print-only{display:block!important}.paper{padding:4mm}@page{size:A4;margin:14mm} }
 </style>
-</head>
+<link rel="stylesheet" href="scanner.css">\n</head>
 <body>
-<header class="top no-print"><div class="wrap"><div class="brand"><div class="mark">MP</div><div><strong>Meat Production</strong><small>PORTION CONVERSION WORKSHEET</small></div></div><span class="tag">Local records · No automatic uploads</span></div></header>
+<header class="site-head noprint"><div class="container header-row"><div class="brand"><div class="brandmark">MW</div><div><strong>Manual Worksheet</strong><small>Portion Conversion Worksheet</small></div></div><nav class="app-nav" aria-label="Main navigation">
+  <div class="nav-group nav-production"><span class="nav-group-label">Production Paper</span><div class="nav-sub-links"><a href="./index.html">Meat</a><a href="./fish-production.html">Fish</a></div></div>
+  <a class="nav-main-link" href="./barcode-learning.html">Barcode Learning</a>
+  <a class="nav-main-link" href="./custom-barcodes.html">Barcode Manager</a>
+  <details class="nav-more"><summary>More tools</summary><div class="nav-tools"><a href="./weight-price-checker.html">Weight &amp; Price Checker</a><a href="./barcode-tester.html">Barcode Tester</a><a href="./barcode-predictor.html">Barcode Predictor</a><a href="./barcode-catalog.html" aria-current="page">Barcode Catalog</a><a href="./manual-worksheet.html">Manual Worksheet</a></div></details>
+</nav></div></header>
 <main class="wrap">
 <div class="note no-print" style="margin:0 0 18px"><strong>Barcode Catalog:</strong> Look up the stored 13-digit price barcode for Pakistani beef 6777, minced 6780, or boneless 6781, from 5 g to 10 kg. <a href="./barcode-catalog.html" style="font-weight:800;color:#155b45">Open authenticated barcode lookup</a>.</div>
 <section class="hero"><div><div class="eyebrow">MEAT SECTION · RECIPE ISSUE / RECIPE GRN</div><h1>Prepare your production paper</h1><p>Record the original 6777 label before preparing minced (6780) or boneless beef (6781). Record the finished weights and calculate bones/trimming automatically.</p></div></section>
