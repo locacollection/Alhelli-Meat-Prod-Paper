@@ -1,0 +1,120 @@
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { supabase } from "../../lib/supabase";
+import { useAuth } from "../../providers/auth-provider";
+import { colors, radius, spacing } from "../../theme";
+
+type Paper = {
+  id: string;
+  production_date: string;
+  plant: string;
+  staff_name: string;
+  paper_reference: string;
+  issue_weight_grams: number;
+  minced_weight_grams: number;
+  boneless_weight_grams: number;
+  wastage_weight_grams: number;
+  finished_value_fils: number;
+  label_count: number;
+  label_details: Array<{ barcode: string; product_name: string; weight_grams: number; source: string }>;
+  created_at: string;
+};
+
+const kg = (grams: number) => (grams / 1000).toFixed(3);
+const money = (fils: number) => (fils / 1000).toFixed(3) + " BD";
+
+export default function ProductionHistoryScreen() {
+  const router = useRouter();
+  const { user } = useAuth();
+  const [papers, setPapers] = useState<Paper[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async (refresh = false) => {
+    if (!supabase || !user) {
+      setPapers([]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+    if (refresh) setRefreshing(true); else setLoading(true);
+    setError("");
+    try {
+      const { data, error } = await supabase
+        .from("meat_production_papers")
+        .select("id,production_date,plant,staff_name,paper_reference,issue_weight_grams,minced_weight_grams,boneless_weight_grams,wastage_weight_grams,finished_value_fils,label_count,label_details,created_at")
+        .order("production_date", { ascending: false })
+        .limit(100);
+      if (error) throw error;
+      setPapers((data ?? []) as Paper[]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load production history.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [user]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  return (
+    <ScrollView style={styles.page} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.green} />}>
+      <Pressable style={styles.back} onPress={() => router.back()}>
+        <Ionicons name="arrow-back" size={19} color={colors.ink} /><Text style={styles.backText}>Back</Text>
+      </Pressable>
+      <Text style={styles.eyebrow}>ALHELLI • MEAT PRODUCTION</Text>
+      <Text style={styles.title}>Production history</Text>
+      <Text style={styles.subtitle}>Saved papers from your staff account. Pull down to refresh.</Text>
+      {loading ? <View style={styles.loading}><ActivityIndicator color={colors.green} /><Text style={styles.muted}>Loading papers…</Text></View> : null}
+      {!!error && <View style={styles.error}><Text style={styles.errorText}>{error}</Text><Pressable onPress={() => void load()}><Text style={styles.retry}>Try again</Text></Pressable></View>}
+      {!loading && !error && papers.length === 0 && <View style={styles.empty}><Ionicons name="document-text-outline" size={34} color={colors.muted} /><Text style={styles.emptyTitle}>No saved production papers</Text><Text style={styles.muted}>Once a completed paper is saved, it will appear here.</Text></View>}
+      {papers.map(paper => {
+        const open = expanded === paper.id;
+        return <View key={paper.id} style={styles.card}>
+          <Pressable style={styles.cardHeader} onPress={() => setExpanded(open ? null : paper.id)}>
+            <View style={styles.dateIcon}><Ionicons name="calendar-outline" size={19} color={colors.green} /></View>
+            <View style={styles.cardTitleArea}><Text style={styles.date}>{paper.production_date}</Text><Text style={styles.plant}>{paper.plant}</Text>{paper.paper_reference ? <Text style={styles.reference}>Ref: {paper.paper_reference}</Text> : null}</View>
+            <Ionicons name={open ? "chevron-up" : "chevron-down"} size={19} color={colors.muted} />
+          </Pressable>
+          <View style={styles.stats}>
+            <View style={styles.stat}><Text style={styles.statLabel}>Input</Text><Text style={styles.statValue}>{kg(paper.issue_weight_grams)} kg</Text></View>
+            <View style={styles.stat}><Text style={styles.statLabel}>Finished</Text><Text style={styles.statValue}>{kg(paper.minced_weight_grams + paper.boneless_weight_grams)} kg</Text></View>
+            <View style={styles.stat}><Text style={styles.statLabel}>Wastage</Text><Text style={styles.statValue}>{kg(paper.wastage_weight_grams)} kg</Text></View>
+          </View>
+          <View style={styles.valueRow}><Text style={styles.valueLabel}>Finished value</Text><Text style={styles.value}>{money(paper.finished_value_fils)}</Text></View>
+          {open && <View style={styles.details}>
+            <Text style={styles.detailHeading}>Paper details</Text>
+            <Text style={styles.detailLine}>Staff: {paper.staff_name || "Not specified"}</Text>
+            <Text style={styles.detailLine}>Labels: {paper.label_count}</Text>
+            <Text style={styles.detailLine}>Minced: {kg(paper.minced_weight_grams)} kg</Text>
+            <Text style={styles.detailLine}>Boneless: {kg(paper.boneless_weight_grams)} kg</Text>
+            <Text style={styles.detailHeading}>Labels ({paper.label_details?.length ?? 0})</Text>
+            {(paper.label_details ?? []).map((label, index) => <View style={styles.label} key={index}>
+              <Text style={styles.labelName}>{label.product_name}</Text><Text style={styles.labelMeta}>{label.barcode} · {kg(label.weight_grams)} kg · {label.source === "bone" ? "Input batch" : "Output"}</Text>
+            </View>)}
+          </View>}
+        </View>;
+      })}
+    </ScrollView>
+  );
+}
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.canvas }, content: { padding: spacing.lg, paddingTop: 45, paddingBottom: 40 },
+  back: { flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 24 }, backText: { color: colors.ink, fontSize: 13, fontWeight: "600" },
+  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.3, marginBottom: 12 },
+  title: { color: colors.ink, fontSize: 27, fontWeight: "700", letterSpacing: -0.5 }, subtitle: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 8, marginBottom: 22 },
+  loading: { alignItems: "center", gap: 10, padding: 35 }, muted: { color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: "center" },
+  empty: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 25, alignItems: "center", gap: 10 },
+  emptyTitle: { color: colors.ink, fontSize: 15, fontWeight: "700" }, error: { padding: 15, backgroundColor: colors.surface, borderRadius: radius.md, gap: 8 }, errorText: { color: colors.danger }, retry: { color: colors.green, fontWeight: "700" },
+  card: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 15, marginBottom: 12 },
+  cardHeader: { flexDirection: "row", alignItems: "center", gap: 10 }, dateIcon: { width: 38, height: 38, backgroundColor: colors.greenSoft, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  cardTitleArea: { flex: 1 }, date: { color: colors.ink, fontSize: 15, fontWeight: "700" }, plant: { color: colors.muted, fontSize: 12, marginTop: 3 }, reference: { color: colors.muted, fontSize: 10, marginTop: 2 },
+  stats: { flexDirection: "row", gap: 5, marginTop: 15 }, stat: { flex: 1, backgroundColor: colors.canvas, borderRadius: radius.md, padding: 9 }, statLabel: { color: colors.muted, fontSize: 10 }, statValue: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 3 },
+  valueRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.line }, valueLabel: { color: colors.muted, fontSize: 12 }, value: { color: colors.green, fontSize: 15, fontWeight: "800" },
+  details: { marginTop: 14, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12 }, detailHeading: { color: colors.ink, fontWeight: "700", fontSize: 12, marginTop: 9, marginBottom: 6 }, detailLine: { color: colors.muted, fontSize: 12, marginBottom: 4 },
+  label: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line }, labelName: { color: colors.ink, fontSize: 12, fontWeight: "600" }, labelMeta: { color: colors.muted, fontSize: 10, marginTop: 3 }
+});
