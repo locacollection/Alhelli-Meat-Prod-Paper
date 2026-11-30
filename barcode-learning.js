@@ -9,6 +9,13 @@ const PUBLIC_KEY="sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr";
 const PROFILES="barcode_learning_profiles",EXAMPLES="barcode_learning_examples";
 let client=null,user=null,profiles=[],active=null,samples=[],analysis=null,busy=false;
 let profileToken=0,sampleToken=0,pendingCodes=[],pendingLabels=[],readingPhotos=false,pendingId=0;
+function setProfileView(view){
+ const chooser=$("profileChooser"),creator=$("learnCreatePanel"),workspace=$("learningWorkspace");
+ if(chooser)chooser.hidden=view==="create";
+ if(creator)creator.hidden=view!=="create";
+ if(workspace)workspace.hidden=view!=="workspace";
+ document.body.dataset.profileView=view;
+}
 let linkedPriceProfile=String(window.location?.search||"").match(/[?&]profile=([a-f0-9-]{36})(?:&|$)/i)?.[1]||"";
 let camStream=null,camReader=null,camDetector=null,camToken=0,camTimer=null,camActive=false,ZXingLoader=null;
 function msg(id,text,error=false){
@@ -1007,7 +1014,10 @@ $("learnSignOut").addEventListener("click",async()=>{
   stopCamera();if(client)await client.auth.signOut();setUser(null);
 });
 $("learnProfileForm").addEventListener("submit",e=>void createProfile(e));
-$("learnProfiles").addEventListener("change",e=>void chooseProfile(e.target.value));
+$("learnProfiles").addEventListener("change",e=>{setProfileView(e.target.value?"workspace":"choose");void chooseProfile(e.target.value)});
+$("learnCreateProfileOpen").addEventListener("click",()=>{$("learnNewProfile").open=true;setProfileView("create");$("learnItemCode").focus()});
+$("learnCreateProfileCancel").addEventListener("click",()=>setProfileView("choose"));
+setProfileView("choose");
 $("learnDeleteProfile").addEventListener("click",()=>void deleteProfile());
 $("learnSampleForm").addEventListener("submit",e=>void saveExample(e));
 $("learnViewSamples").addEventListener("click",openSavedSamples);
