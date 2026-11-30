@@ -778,7 +778,7 @@ function refreshSummary(){
     const v=verify(e);
     if(e.confirmed&&v.ok&&finishedCode(v.info.code))finishedValue+=v.printed;
   }
-  $("extraWeight").textContent=fmtKg(t.m+t.b)+" kg";
+  $("extraWeight").textContent=fmtKg(t.allOutputs||t.m+t.b)+" kg";
   $("extraPrice").textContent=fmtMoney(finishedValue)+" BD";
   show("paperWarning",t.error||"",t.error?"warn":"");
   // Attach original scanned-sheet previews to production calculation errors.
@@ -1506,7 +1506,7 @@ function paperSnapshot(){
   const labels=entries.map(e=>{
     const v=verifyProductionEntry(e);
     if(!e.confirmed||!v.ok)throw new Error("An unverified barcode remains.");
-    return {barcode:e.barcode,product_code:v.info.code,
+    return {barcode:e.barcode,product_code:v.info.code,product_name:productName(v.info.code),
       weight_grams:v.grams,unit_price_fils:v.unit,price_fils:v.printed,
       source:sourceKind(e),sheet_id:String(e.sheetId||"").slice(0,100)};
   });
@@ -1517,7 +1517,7 @@ function paperSnapshot(){
     issue_weight_grams:state.original,minced_weight_grams:state.m,
     boneless_weight_grams:state.b,wastage_weight_grams:state.waste,
     finished_value_fils:finishedValue,label_count:labels.length,
-    label_details:labels
+    label_details:labels.map(label=>({...label,recipe:{issue:recipeConfig()?.issue||{code:"6777",name:"Pakistani Beef With Bone"},outputs:outputItems()}}))
   };
 }
 
