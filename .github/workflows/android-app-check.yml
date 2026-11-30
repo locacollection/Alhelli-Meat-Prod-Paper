@@ -1,6 +1,7 @@
 name: Android app checks
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - android-native-app
