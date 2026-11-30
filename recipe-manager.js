@@ -27,9 +27,9 @@ function renderProfiles(){
 }
 function updateOutputOptions(){
  const issue=$("recipeIssue");if(!issue)return;const issueId=issue.value;
- const issue=profiles.find(p=>p.id===issueId);
+ const issueProfile=profiles.find(p=>p.id===issueId);
  document.querySelectorAll('input[name="recipeOutput"]').forEach(cb=>{
-   const same=!!issue&&cb.dataset.itemCode===String(issue.item_code);
+   const same=!!issueProfile&&cb.dataset.itemCode===String(issueProfile.item_code);
    if(same)cb.checked=false;
    cb.disabled=same;
    cb.closest(".recipe-output-option")?.classList.toggle("is-unavailable",same);
@@ -124,7 +124,7 @@ async function refresh(){
    await Promise.all([loadProfiles(),loadRecipes()]);
    if($("recipeSave"))$("recipeSave").disabled=!profiles.length;
    if(!profiles.length)status("No product profiles found for this account. Create them in Barcode Learning.");
-   else status("Product profiles loaded. Select one input and one or more different outputs.");
+   else status(isCreatePage?"Choose one input product and its finished outputs.":"Choose a saved recipe to start production.");
  }
  catch(e){
    if($("recipeIssue"))$("recipeIssue").replaceChildren(new Option("Could not load products",""));
