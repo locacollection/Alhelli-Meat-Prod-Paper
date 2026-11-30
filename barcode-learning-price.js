@@ -76,7 +76,7 @@ async function changePrice(event){
 
   changing=true;refresh();
   $("learnChangePriceSubmit").disabled=true;
-  message("learnChangePriceFeedback","Creating a new price version…");
+  message("learnChangePriceFeedback","Saving the new price profile…");
   let newId=null;
   try{
     const {data,error}=await api.getClient().rpc("start_barcode_learning_price_version",{
@@ -97,7 +97,7 @@ async function changePrice(event){
   }catch(err){
     message("learnChangePriceFeedback",
       "Could not complete the price change: "+(err?.message||err)+
-      (newId?" A new price version may have been created. Check the active profile and price history before retrying.":""),true);
+      (newId?" A new price profile may have been created. Check the active profile and price history before retrying.":""),true);
   }finally{
     changing=false;$("learnChangePriceSubmit").disabled=false;refresh();
   }
@@ -162,7 +162,7 @@ async function openHistory(){
       button.addEventListener("click",()=>void showHistoricalLabels(version,series));
       card.append(details,button);holder.append(card);
     }
-    if(!data?.length)holder.append(node("p","fineprint","No price versions found."));
+    if(!data?.length)holder.append(node("p","fineprint","No saved price entries found."));
   }catch(err){if(token===historyToken)message("learnPriceHistoryFeedback","Cannot load price history: "+err.message,true)}
 }
 $("learnChangePriceOpen").addEventListener("click",openChange);
