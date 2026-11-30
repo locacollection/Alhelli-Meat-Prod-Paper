@@ -1,0 +1,28 @@
+# Alhelli Meat Production for Android
+
+This is the native Android companion app. It is intentionally kept under `android-app/` on the separate `android-native-app` branch. The existing website and its deployment branch are not replaced by this app.
+
+## Setup
+
+1. Install Node.js 22 and npm.
+2. Copy `.env.example` to `.env`.
+3. Set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+4. Run `npm install`.
+5. Run `npx expo prebuild --platform android` and build a development or release APK/AAB.
+
+The ML Kit still-image barcode scanner uses native Android code. Expo Go is not sufficient; use a development build or an EAS/native build. Never put a Supabase service-role or secret key in the app.
+
+## Production scanning
+
+- Individual EAN-13 scanning is available in the live camera view.
+- A sheet photo can be taken or selected from the gallery. ML Kit scans multiple EAN-13 barcodes from the still image on-device.
+- Photo scanning currently accepts normal output labels only. If a recipe-input barcode is found, the entire photo is rejected so an input/output pair cannot be calculated in the wrong order.
+- Detected output labels are added as unconfirmed entries. A unique weight and unit-price combination may be inferred from the saved recipe's historical rates and the barcode's encoded total. Ambiguous values remain blank for manual correction.
+- Staff must compare each label with its physical sticker and explicitly confirm it. Only confirmed labels contribute to production totals.
+- Input-to-output batch sheets must still be scanned one sticker at a time so the physical pairing order is preserved.
+
+## Current limitations
+
+- The photo scanner does not yet provide manual region selection, label OCR, or ordered input/output pairing.
+- Production paper PDF preview/export and saving completed papers to Supabase are not implemented yet.
+- A successful TypeScript workflow check does not replace an Android native build or physical-device test. Those remain required before operational use.
