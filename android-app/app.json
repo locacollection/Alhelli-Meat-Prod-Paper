@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Alhelli Meat Production",
-    "slug": "alhelli-meat-production",
+    "slug": "faizan-2",
     "scheme": "alhellimeat",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -39,6 +39,7 @@
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "owner": "faizanexpos-team"
   }
 }
