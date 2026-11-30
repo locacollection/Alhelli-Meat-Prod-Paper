@@ -28,6 +28,7 @@ jobs:
 
   android-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     env:
       # Supabase publishable keys are designed for use in public client apps.
       # Never put a secret/service_role key in EXPO_PUBLIC_* variables.
@@ -46,23 +47,29 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - run: npm install
+      - name: Install JavaScript dependencies
+        run: npm install
       - name: Link existing Expo project and configure OTA
         run: |
           npx eas-cli@latest init --account faizanexpos-team --force --non-interactive
           npx eas-cli@latest update:configure --platform android --non-interactive
-      - run: npx expo prebuild --platform android --no-install
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --no-install
       - name: Inspect Android autolinking
         run: npx expo-modules-autolinking resolve --platform android
-      - name: Build debug and standalone release APKs
-        run: cd android && chmod +x gradlew && ./gradlew assembleDebug assembleRelease
-      - uses: actions/upload-artifact@v4
+      - name: Build debug APK (diagnostic logs)
+        run: cd android && chmod +x gradlew && ./gradlew --no-daemon --console=plain --stacktrace --info assembleDebug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
         with:
           name: alhelli-meat-production-debug-apk
           path: android-app/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - name: Build standalone release APK (diagnostic logs)
+        run: cd android && ./gradlew --no-daemon --console=plain --stacktrace --info assembleRelease
+      - name: Upload standalone release APK
+        uses: actions/upload-artifact@v4
         with:
           name: alhelli-meat-production-standalone-release-apk
           path: android-app/android/app/build/outputs/apk/release/app-release.apk
