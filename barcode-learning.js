@@ -107,7 +107,7 @@ function updateControls(){
   $("learnCreate").disabled=!user||busy;
   $("learnDeleteProfile").hidden=!user||!active||archived;
   $("learnProfiles").disabled=!user||busy;
-  if(archived)msg("learnProfileInfo","This is a historical barcode version. You can review and test it, but cannot add training labels to it.",false);
+  if(archived)msg("learnProfileInfo","This is a previous price profile. You can review and test it, but cannot add training labels to it.",false);
   else if(active)msg("learnProfileInfo","");
   window.BarcodeLearningPriceUI?.refresh?.();
 }
