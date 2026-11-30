@@ -446,6 +446,8 @@ main.container{padding-top:16px}
 .site-head .app-nav .nav-more summary{list-style:none;cursor:pointer;padding:9px 12px;border:1px solid #ffffff45;border-radius:9px;white-space:nowrap}
 .site-head .app-nav .nav-more summary::-webkit-details-marker{display:none}
 .site-head .app-nav .nav-more summary:after{content:' ▾';opacity:.75}
+.site-head .app-nav .nav-more summary.is-current{background:#e2c088;color:#143b31;border-color:#e2c088}
+.site-head .app-nav .nav-more[open] summary{background:#ffffff16}
 .site-head .app-nav .nav-tools{position:absolute;right:0;top:calc(100% + 7px);min-width:210px;z-index:50;background:#fff;color:#214a38;border:1px solid #d7e4db;border-radius:12px;padding:6px;box-shadow:0 10px 26px #102b201f;display:grid;gap:2px}
 .site-head .app-nav .nav-tools a{display:block;padding:10px;border-radius:8px;color:#214a38;font-size:13px;font-weight:650}
 .site-head .app-nav .nav-tools a:hover{background:#eef5ef}
