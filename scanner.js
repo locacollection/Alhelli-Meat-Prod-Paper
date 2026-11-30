@@ -582,12 +582,6 @@ function buildRow(entry,i){
     });
     actions.append(keep);
   }
-  if(status.ok&&!entry.confirmed){
-    const confirm=document.createElement("button");confirm.type="button";confirm.className="mini";
-    confirm.textContent="Confirm barcode";confirm.dataset.confirm="1";
-    confirm.addEventListener("click",()=>{entry.confirmed=true;entry.autoConfirmed=false;persist();render()});
-    actions.append(confirm);
-  }
   const closeup=document.createElement("label");closeup.className="mini closeup-upload";
   closeup.textContent="Re-read photo";
   const choose=document.createElement("input");choose.type="file";choose.accept="image/*";choose.hidden=true;
