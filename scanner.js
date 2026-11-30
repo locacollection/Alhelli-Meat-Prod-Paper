@@ -411,7 +411,7 @@ function createLabelValue(title,value,unit,className){
   return item;
 }
 function buildRow(entry,i){
-  const status=verify(entry);
+  const status=verifyProductionEntry(entry);
   if(!status.ok)entry.confirmed=false;
   const product=decode(entry.barcode).code;
   const box=document.createElement("article");
@@ -483,11 +483,12 @@ function buildRow(entry,i){
     const form=document.createElement("form");
     form.className="label-printed-form";
     const inputs={};
-    for(const [field,title,existing] of [
-      ["weight","Weight printed (kg)",entry.weight],
-      ["unit","Unit price printed (BD/kg)",entry.unit],
-      ["printed","Total printed (BD)",entry.printed]
-    ]){
+    const printedFields=product==="6777"
+      ? [["weight","Weight printed (kg)",entry.weight]]
+      : [["weight","Weight printed (kg)",entry.weight],
+         ["unit","Unit price printed (BD/kg)",entry.unit],
+         ["printed","Total printed (BD)",entry.printed]];
+    for(const [field,title,existing] of printedFields){
       const label=document.createElement("label");
       label.textContent=title;
       const input=document.createElement("input");
@@ -503,17 +504,22 @@ function buildRow(entry,i){
     const confirm=document.createElement("button");
     confirm.type="submit";confirm.className="btn";confirm.textContent="Confirm values from this sticker";
     const note=document.createElement("p");note.className="label-printed-note";
-    note.textContent="Read all three numbers from the SAME sticker. The price and weight must reconstruct this exact EAN-13 barcode.";
+    note.textContent=product==="6777"?
+      "Enter and confirm the weight printed on this 6777 sticker. Unit price and total price do not affect production weight.":
+      "Read all three numbers from the SAME sticker. The price and weight must reconstruct this exact EAN-13 barcode.";
     form.append(note,confirm);
     form.addEventListener("submit",event=>{
       event.preventDefault();
       const candidate={...entry,
-        weight:inputs.weight.value,unit:inputs.unit.value,
-        printed:inputs.printed.value,
-        weightSource:"manual-checked",unitSource:"manual-checked",
-        printedSource:"label",ocrConflict:"",ocrWarning:"",
-        ocrProduct:null,ocrChecked:true,autoConfirmed:false,confirmed:false};
-      const result=verify(candidate);
+        weight:inputs.weight.value,
+        unit:inputs.unit?.value??entry.unit,
+        printed:inputs.printed?.value??entry.printed,
+        weightSource:"manual-checked",
+        unitSource:inputs.unit?"manual-checked":entry.unitSource,
+        printedSource:inputs.printed?"label":entry.printedSource,
+        ocrConflict:"",ocrWarning:entry.ocrWarning||"",
+        ocrChecked:true,autoConfirmed:false,confirmed:false};
+      const result=verifyProductionEntry(candidate);
       if(!result.ok){
         note.textContent=result.reason;
         note.className="label-printed-note is-error";
@@ -521,9 +527,10 @@ function buildRow(entry,i){
       }
       Object.assign(entry,candidate,{confirmed:true,source:"Manually confirmed printed label"});
       persist();render();
-      show("scanMsg","Confirmed "+result.info.code+" at "+
-        fmtMoney(result.unit)+" BD/kg · "+fmtKg(result.grams)+
-        " kg. Other stickers can have different prices.");
+      show("scanMsg",result.info.code==="6777"
+        ?"Confirmed 6777 production weight: "+fmtKg(result.grams)+" kg. Unit price is ignored."
+        :"Confirmed "+result.info.code+" at "+fmtMoney(result.unit)+
+          " BD/kg · "+fmtKg(result.grams)+" kg.");
     });
     review.append(form);box.append(review);
   }
@@ -558,6 +565,15 @@ function buildRow(entry,i){
     show("scanMsg","Barcode corrected. Verify the cropped sticker matches "+barcode+".");
   });
   actions.append(fix);
+  if(status.ok&&!entry.confirmed){
+    const confirm=document.createElement("button");confirm.type="button";confirm.className="mini";
+    confirm.textContent=product==="6777"?"Confirm production weight":"Confirm barcode";
+    confirm.addEventListener("click",()=>{
+      entry.confirmed=true;entry.autoConfirmed=false;persist();render();
+      show("scanMsg",product==="6777"?"Confirmed 6777 weight "+entry.weight+" kg. Price is not used in production.":"Barcode confirmed.");
+    });
+    actions.append(confirm);
+  }
   if(entry.ocrConflict&&catalogFromBarcode(entry.barcode).ok){
     const keep=document.createElement("button");keep.type="button";keep.className="mini";
     keep.textContent="Use barcode values";keep.addEventListener("click",()=>{
@@ -594,14 +610,17 @@ function finishedCode(code){return code==="6780"||code==="6781"}
 // Production Paper treats 6777 as weight-only so old (3.190) and new (3.500)
  // unit-price barcode versions can coexist. Learning/Barcode Tester still uses strict verify().
 function verifyProductionEntry(entry){
-  if(entry.ocrConflict)return {ok:false,reason:entry.ocrConflict};
   const info=decode(entry.barcode);
   if(info.error)return {ok:false,reason:info.error};
   const grams=fixed3(entry.weight);
   if(grams===null||grams<1||grams>10000)return {ok:false,reason:"Printed weight must be between 0.001 and 10.000 kg."};
   if(grams%5!==0)return {ok:false,reason:"Only 0.005 kg increments are valid in the production barcode format."};
   if(entry.ocrProduct&&entry.ocrProduct!==info.code)return {ok:false,reason:"Printed product name differs from the barcode. Review the label."};
+  // 6777 is a weight-only production input. Its barcode must be valid and
+  // its printed weight confirmed, but historical or current prices do not
+  // block or change the production quantity.
   if(info.code==="6777")return {ok:true,info,grams,unit:null,printed:null,priceIgnored:true};
+  if(entry.ocrConflict)return {ok:false,reason:entry.ocrConflict};
   return verify(entry);
 }
 function productionCalculation(records){
@@ -730,7 +749,7 @@ function render(){
     const normal=[],boneSheets=new Map(),needsReview=[];
     entries.forEach((entry,index)=>{
       const row={entry,index};
-      if(!entry.confirmed||!verify(entry).ok){needsReview.push(row);return}
+      if(!entry.confirmed||!verifyProductionEntry(entry).ok){needsReview.push(row);return}
       if(sourceKind(entry)==="normal")normal.push(row);
       else{
         const key=entry.sheetId||"Unassigned bone-in sheet";
