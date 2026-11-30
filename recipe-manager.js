@@ -2,7 +2,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const URL="https://tvaqcbzmzpyltbbelwbw.supabase.co";
-const KEY="sb_publishable_yqrAl20jwQlW4J8furYn3Q_";
+const KEY="sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr";
 let db=null,user=null,profiles=[],recipes=[],active=null,busy=false;
 const status=(s,bad=false)=>{const el=$("recipeStatus");el.textContent=s;el.className="message"+(bad?" warn":"")};
 const sayName=p=>p.product_name+" ("+p.item_code+")";
@@ -21,7 +21,7 @@ function renderProfiles(){
  const span=document.createElement("span");const strong=document.createElement("strong");strong.textContent=sayName(p);
  const small=document.createElement("small");small.textContent=p.review_status+" · "+p.sample_count+" samples"+(p.archived_at?" · historical version":"");
  span.append(strong,small);label.append(cb,span);out.append(label)}
- if(!products.length)out.textContent="No trained barcode profiles found.";
+ if(!products.length)out.textContent="No barcode profiles yet. Train an item first.";
 }
 function renderRecipes(){
  const select=$("recipeSaved");select.replaceChildren(new Option("New recipe",""));
@@ -77,8 +77,8 @@ async function init(){
 }
 async function refresh(){
  if(!db)return;
- if(!user){$("recipeSave").disabled=true;status("Sign in through Save Paper to manage your private recipes.");return}
- try{await Promise.all([loadProfiles(),loadRecipes()]);$("recipeSave").disabled=false;status("Loaded "+profiles.length+" trained profile versions.");}
+ if(!user){$("recipeSave").disabled=true;status("Sign in to save and manage recipes.");return}
+ try{await Promise.all([loadProfiles(),loadRecipes()]);$("recipeSave").disabled=!profiles.length;if(!profiles.length)status("No barcode profiles yet. Train an item first.");else status("Recipes and barcode profiles loaded.");}
  catch(e){status(e.message||"Could not load recipes or trained profiles.",true)}
 }
 $("recipeSaved").addEventListener("change",()=>selectRecipe(recipes.find(r=>r.id===$("recipeSaved").value)||null));
