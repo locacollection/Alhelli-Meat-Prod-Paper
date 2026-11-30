@@ -125,7 +125,7 @@ export default function LearningScreen() {
         </Pressable>
       </View>
       <Text style={styles.title}>Learning Profiles</Text>
-      <Text style={styles.description}>Your saved barcode patterns and the real label samples used to train each profile.</Text>
+      <Text style={styles.description}>Your saved barcode patterns and the real label samples used to train each profile. OTA test 01.</Text>
 
       {!session?.user ? (
         <View style={styles.panel}>
