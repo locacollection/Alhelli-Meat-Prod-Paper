@@ -5,7 +5,7 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
-import BarcodeScanning, { BarcodeFormat } from "@react-native-ml-kit/barcode-scanning";
+import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
@@ -176,7 +176,7 @@ export default function ProductionScreen() {
       setMessage("Reading EAN-13 barcodes from the photo…");
       const detected = await BarcodeScanning.scan(result.assets[0].uri);
       const values = [...new Set(detected
-        .filter(item => item.format === BarcodeFormat.EAN_13)
+        .filter(item => item.format === 32) // ML Kit EAN_13 format
         .map(item => String(item.rawValue || item.value || "").replace(/\s/g, ""))
         .filter(value => /^\d{13}$/.test(value)))];
       const decoded = values.map(value => ({ value, result: decodeBarcode(value, selectedRecipe) }));
