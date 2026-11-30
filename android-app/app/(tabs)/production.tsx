@@ -213,7 +213,7 @@ export default function ProductionScreen() {
       }));
       if (!additions.length) {
         setMessage(values.length
-          ? "No new valid recipe output barcodes were found. Existing labels were left unchanged."
+          ? "No valid recipe output barcodes were found in this photo."
           : "No EAN-13 barcodes were detected. Try a sharper, well-lit photo with the full labels in view.");
         return;
       }
@@ -424,10 +424,10 @@ export default function ProductionScreen() {
               <>
                 <View style={styles.panel}>
                   <Text style={styles.sectionTitle}>Production paper details</Text>
-                  <TextInput style={styles.input} value={paperDate} onChangeText={setPaperDate} placeholder="Production date (YYYY-MM-DD)" placeholderTextColor={colors.muted} />
-                  <TextInput style={styles.input} value={paperPlant} onChangeText={setPaperPlant} placeholder="Plant / location" placeholderTextColor={colors.muted} />
-                  <TextInput style={styles.input} value={paperStaff} onChangeText={setPaperStaff} placeholder="Staff name" placeholderTextColor={colors.muted} />
-                  <TextInput style={styles.input} value={paperReference} onChangeText={setPaperReference} placeholder="Document reference (optional)" placeholderTextColor={colors.muted} />
+                  <TextInput style={styles.input} value={paperDate} onChangeText={value => { setPaperDate(value); setSavedPaperId(null); }} placeholder="Production date (YYYY-MM-DD)" placeholderTextColor={colors.muted} />
+                  <TextInput style={styles.input} value={paperPlant} onChangeText={value => { setPaperPlant(value); setSavedPaperId(null); }} placeholder="Plant / location" placeholderTextColor={colors.muted} />
+                  <TextInput style={styles.input} value={paperStaff} onChangeText={value => { setPaperStaff(value); setSavedPaperId(null); }} placeholder="Staff name" placeholderTextColor={colors.muted} />
+                  <TextInput style={styles.input} value={paperReference} onChangeText={value => { setPaperReference(value); setSavedPaperId(null); }} placeholder="Document reference (optional)" placeholderTextColor={colors.muted} />
                 </View>
 
                 <View style={styles.panel}>
