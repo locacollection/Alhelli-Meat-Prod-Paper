@@ -86,6 +86,31 @@ export function encodeFromPrinted(code: string, grams: number, unitFils: number)
   return first12 + String(checkDigit(first12));
 }
 
+export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
+  const decoded = decodeBarcode(barcode, recipe);
+  if ("error" in decoded || decoded.code === recipe.issue.code) {
+    return { weight: "", unit: "", printed: "" };
+  }
+  const rates = [...new Set(recipe.rates[decoded.code] ?? [])]
+    .filter(rate => Number.isInteger(rate) && rate > 0);
+  const candidates: Array<{ grams: number; rate: number }> = [];
+  for (const rate of rates) {
+    for (let grams = 5; grams <= 10000; grams += 5) {
+      if (roundedPrice(grams, rate) === decoded.price &&
+          encodeFromPrinted(decoded.code, grams, rate) === decoded.barcode) {
+        candidates.push({ grams, rate });
+        if (candidates.length > 1) return { weight: "", unit: "", printed: "" };
+      }
+    }
+  }
+  if (candidates.length !== 1) return { weight: "", unit: "", printed: "" };
+  return {
+    weight: formatKg(candidates[0].grams),
+    unit: formatMoney(candidates[0].rate),
+    printed: formatMoney(decoded.price)
+  };
+}
+
 export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecipe) {
   const decoded = decodeBarcode(entry.barcode, recipe);
   if ("error" in decoded) return { ok: false as const, reason: decoded.error };
