@@ -27,7 +27,35 @@ jobs:
       - run: npm install
       - run: npm run typecheck
 
+  native-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      native: ${{ steps.filter.outputs.native }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect native build changes
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            native:
+              - 'android-app/app.json'
+              - 'android-app/app.config.*'
+              - 'android-app/eas.json'
+              - 'android-app/package.json'
+              - 'android-app/package-lock.json'
+              - 'android-app/babel.config.*'
+              - 'android-app/metro.config.*'
+              - 'android-app/plugins/**'
+              - 'android-app/android/**'
+              - 'android-app/assets/icon*'
+              - 'android-app/assets/adaptive-icon*'
+              - 'android-app/assets/splash*'
+
   android-build:
+    needs: native-changes
+    if: github.event_name == 'workflow_dispatch' || needs.native-changes.outputs.native == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
