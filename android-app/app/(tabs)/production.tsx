@@ -177,7 +177,7 @@ export default function ProductionScreen() {
       const detected = await BarcodeScanning.scan(result.assets[0].uri);
       const values = [...new Set(detected
         .filter(item => item.format === 32) // ML Kit EAN_13 format
-        .map(item => String(item.rawValue || item.value || "").replace(/\s/g, ""))
+        .map(item => String(item.value || "").replace(/\s/g, ""))
         .filter(value => /^\d{13}$/.test(value)))];
       const decoded = values.map(value => ({ value, result: decodeBarcode(value, selectedRecipe) }));
       const containsInput = decoded.some(item =>
