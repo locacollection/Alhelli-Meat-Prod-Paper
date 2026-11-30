@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#183c32"><title>Create Recipe | Meat Production</title><link rel="stylesheet" href="scanner.css?v=separate-workflows-1"></head>
+<body data-page="recipe-create">
+<header class="site-head noprint"><div class="container header-row"><div class="brand"><div class="brandmark">MP</div><div><strong>Meat Production</strong><small>Create Recipe</small></div></div><nav class="app-nav"><a class="nav-main-link" href="./index.html">Production Paper</a><a class="nav-main-link" href="./barcode-learning.html">Barcode Learning</a></nav></div></header>
+<main class="container recipe-create-page"><section class="panel recipe-manager" aria-label="Create product recipe">
+<div class="section-top"><div><h1>Create New Recipe</h1><p class="fineprint">Choose one input product and the finished products made from it.</p></div><a class="btn btn-light" href="./index.html">Back to Production Paper</a></div>
+<input id="recipeSaved" type="hidden" value=""><label class="recipe-create-name">Recipe name<input id="recipeName" maxlength="120" placeholder="e.g. Arabic Beef Production"></label>
+<label class="recipe-create-name">Recipe Issue (input product)<select id="recipeIssue"><option value="">Loading trained products…</option></select></label>
+<div class="recipe-output-head"><strong>Recipe GRN (output products)</strong><span class="fineprint">Choose the products you make</span></div>
+<div id="recipeOutputs" class="recipe-output-list"><p class="fineprint">Sign in to load your trained barcode products.</p></div>
+<div class="buttons"><button id="recipeSave" class="btn" type="button" disabled>Save Recipe</button><button id="recipeDelete" class="btn btn-outline" type="button" hidden>Delete recipe</button></div>
+<p id="recipeStatus" class="message" role="status" aria-live="polite">Your existing account session is used. If needed, sign in from Barcode Learning first.</p>
+</section></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script><script src="recipe-manager.js?v=separate-workflows-1"></script></body></html>
