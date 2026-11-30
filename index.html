@@ -19,10 +19,19 @@
 <main class="container noprint">
   <div class="workgrid">
     <div class="maincol">
-  <section class="panel recipe-manager" aria-label="Recipe setup">
-    <div class="section-top"><div><h2>Production recipes</h2><p class="fineprint">Save the products you use together, then choose the recipe when you start.</p></div></div>
+  <section class="panel production-recipe-select" aria-label="Choose production recipe">
+    <div class="section-top"><div><h2>Choose product recipe</h2><p class="fineprint">Select the product you are making before scanning labels or creating its production paper.</p></div></div>
+    <label class="production-recipe-field">Product recipe<select id="recipeSaved"><option value="">Loading saved recipes…</option></select></label>
+    <div class="buttons recipe-actions">
+      <a class="btn btn-light" href="./barcode-learning.html">Create New Learning Profile</a>
+      <button id="recipeSetupToggle" class="btn" type="button" aria-expanded="false" aria-controls="recipeEditorPanel">Create New Recipe</button>
+    </div>
+    <p id="recipeSelectionHint" class="fineprint" role="status">Select a saved recipe to begin production.</p>
+  </section>
+
+  <section id="recipeEditorPanel" class="panel recipe-manager" aria-label="Create or edit product recipe" hidden>
+    <div class="section-top"><div><h2>Create product recipe</h2><p class="fineprint">Choose one input product and the finished products made from it.</p></div><button id="recipeSetupClose" class="mini" type="button">Close</button></div>
     <div class="recipe-manager-grid">
-      <label>Saved recipe<select id="recipeSaved"><option value="">New recipe</option></select></label>
       <label>Recipe name<input id="recipeName" maxlength="120" placeholder="e.g. Pakistani Beef Production"></label>
       <label>Recipe Issue (input product)<select id="recipeIssue"><option value="">Loading trained products…</option></select></label>
     </div>
