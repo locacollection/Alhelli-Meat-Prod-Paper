@@ -1057,6 +1057,12 @@ $("verifiedProfilesList").addEventListener("click",e=>{
 });
 $("learnCreateProfileOpen").addEventListener("click",()=>{$("learnNewProfile").open=true;setProfileView("create");$("learnItemCode").focus()});
 $("learnCreateProfileCancel").addEventListener("click",()=>setProfileView("choose"));
+$("learnBackToProfiles").addEventListener("click",()=>{
+  stopCamera();
+  setProfileView("choose");
+  displayProfileList();
+  window.scrollTo({top:0,behavior:"smooth"});
+});
 setProfileView("choose");
 $("learnDeleteProfile").addEventListener("click",()=>void deleteProfile());
 $("learnSampleForm").addEventListener("submit",e=>void saveExample(e));
