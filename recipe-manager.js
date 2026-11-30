@@ -6,7 +6,7 @@ const KEY="sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr";
 let db=null,user=null,profiles=[],recipes=[],active=null,busy=false;
 const status=(s,bad=false)=>{const el=$("recipeStatus");el.textContent=s;el.className="message"+(bad?" warn":"")};
 const sayName=p=>{
- const base=String(p.product_name||"").replace(/\\s+\\(\\d+\\.\\d{3} BD\\)$/,"");
+ const base=String(p.product_name||"").replace(/\s+\(\d+\.\d{3} BD\)$/,"");
  const rate=(Number(p.unit_price_fils||0)/1000).toFixed(3);
  return base+" ("+rate+" BD)";
 };
@@ -18,7 +18,7 @@ function renderProfiles(){
  for(const p of products){const label=document.createElement("label");label.className="recipe-output-option";
  const cb=document.createElement("input");cb.type="checkbox";cb.value=p.id;cb.name="recipeOutput";cb.dataset.itemCode=p.item_code;
  const span=document.createElement("span");const strong=document.createElement("strong");strong.textContent=sayName(p);
- const small=document.createElement("small");small.textContent=p.review_status+" · "+p.sample_count+" samples"+(p.archived_at?" · historical version":"");
+ const small=document.createElement("small");small.textContent=p.review_status+" · "+p.sample_count+" samples"+(p.archived_at?" · previous price":"");
  span.append(strong,small);label.append(cb,span);out.append(label)}
  if(!products.length)out.textContent="No profiles available. Sign in and create product profiles in Barcode Learning.";
  updateOutputOptions();
