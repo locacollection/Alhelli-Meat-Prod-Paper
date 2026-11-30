@@ -430,7 +430,7 @@ function buildRow(entry,i){
   const identity=document.createElement("div");identity.className="label-identity identity-"+(product||"unknown");
   const itemCode=document.createElement("strong");itemCode.className="label-item-code";itemCode.textContent=product||"????";
   const role=document.createElement("span");role.className="label-item-role";
-  role.textContent=isIssueCode(product)?"ORIGINAL · WITH BONE":
+  role.textContent=isIssueCode(product)?"RECIPE INPUT":
     isOutputCode(product)?(sourceKind(entry)==="bone"?"OUTPUT":"FINISHED PRODUCT"):"UNKNOWN PRODUCT";
   identity.append(itemCode,role);
   const title=document.createElement("h3");title.textContent=product?productName(product):"Unreadable barcode";
@@ -511,7 +511,7 @@ function buildRow(entry,i){
     confirm.type="submit";confirm.className="btn";confirm.textContent="Confirm values from this sticker";
     const note=document.createElement("p");note.className="label-printed-note";
     note.textContent=isIssueCode(product)?
-      "Enter and confirm the weight printed on this 6777 sticker. Unit price and total price do not affect production weight.":
+      "Enter and confirm the weight printed on this recipe input sticker. Unit price and total price do not affect production weight.":
       "Read all three numbers from the SAME sticker. The price and weight must reconstruct this exact EAN-13 barcode.";
     form.append(note,confirm);
     form.addEventListener("submit",event=>{
@@ -716,7 +716,7 @@ function appendReviewGroup(container,title,rows,open=false,description=""){
 function appendBoneReviewGroup(container,sheetId,rows){
   if(!rows.length)return;
   const section=document.createElement("details");section.className="auto-verified production-review-group bone-review-group";
-  const title=document.createElement("summary");title.textContent="Bone-in sheet · "+rows.length+" labels";
+  const title=document.createElement("summary");title.textContent="Recipe input sheet · "+rows.length+" labels";
   section.append(title);
   for(const group of groupBoneSheetRows(rows)){
     const wrapper=document.createElement("div");
@@ -725,8 +725,8 @@ function appendBoneReviewGroup(container,sheetId,rows){
     const name=document.createElement("strong");
     name.textContent=group.unpaired?"UNPAIRED OUTPUT":"PORTION "+group.number;
     const count=document.createElement("span");
-    count.textContent=group.unpaired?"Original 6777 needed":
-      "6777 ORIGINAL → "+group.rows.slice(1).map(r=>decode(r.entry.barcode).code).join(" + ").replace(/^$/,"Awaiting output");
+    count.textContent=group.unpaired?"Recipe input needed":
+      "RECIPE INPUT → "+group.rows.slice(1).map(r=>decode(r.entry.barcode).code).join(" + ").replace(/^$/,"Awaiting output");
     header.append(name,count);wrapper.append(header);
     for(const row of group.rows)wrapper.append(buildRow(row.entry,row.index));
     section.append(wrapper);
@@ -811,7 +811,7 @@ function refreshSummary(){
       $("reversePairText").textContent=
         "Possible reversed label order: "+fmtKg(pair.finishedWeight)+" kg of "+
         decode(pair.previous.barcode).code+" is just above the "+fmtKg(pair.originalWeight)+
-        " kg 6777 sticker. Pair them only if they came from the same piece.";
+        " kg recipe input sticker. Pair them only if they came from the same piece.";
     }
   }
 }
@@ -1040,7 +1040,7 @@ function acceptReverseBonePair(){
   const pair=trailingBonePairSuggestion(entries);
   if(!pair)return false;
   const message="Confirm these two stickers belong to the SAME piece of bone-in beef?\n"+
-    "Original 6777: "+fmtKg(pair.originalWeight)+" kg\n"+
+    "Recipe input: "+fmtKg(pair.originalWeight)+" kg\n"+
     "Finished "+decode(pair.previous.barcode).code+": "+fmtKg(pair.finishedWeight)+" kg\n"+
     "Bones / trimming: "+fmtKg(pair.wastage)+" kg\n"+
     "The other labels on this sheet will remain normal production.";
