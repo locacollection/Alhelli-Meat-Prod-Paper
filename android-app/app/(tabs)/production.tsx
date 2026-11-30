@@ -6,6 +6,8 @@ import {
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
+import * as Print from "expo-print";
+import * as Sharing from "expo-sharing";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
@@ -14,6 +16,7 @@ import {
   type LabelEntry, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import { colors, radius, spacing } from "../../theme";
+import { buildProductionPaperHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
 
 type ProfileRow = {
   id: string; item_code: string; product_name: string; unit_price_fils: number;
@@ -23,6 +26,10 @@ type RecipeRow = {
 };
 
 const field = (value: string) => value.trim();
+const todayDate = () => {
+  const now = new Date();
+  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
+};
 
 export default function ProductionScreen() {
   const { configured, session } = useAuth();
@@ -46,6 +53,12 @@ export default function ProductionScreen() {
   const [entries, setEntries] = useState<LabelEntry[]>([]);
   const [nextId, setNextId] = useState(1);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [paperDate, setPaperDate] = useState(todayDate());
+  const [paperPlant, setPaperPlant] = useState("Seef Arad / Meat");
+  const [paperStaff, setPaperStaff] = useState("");
+  const [paperReference, setPaperReference] = useState("");
+  const [savingPaper, setSavingPaper] = useState(false);
+  const [savedPaperId, setSavedPaperId] = useState<string | null>(null);
 
   const selectedRecipe = recipes.find(r => r.id === selectedId) ?? null;
   const totals = useMemo(
@@ -206,6 +219,7 @@ export default function ProductionScreen() {
       }
       setEntries(current => [...current, ...additions]);
       setNextId(id);
+      setSavedPaperId(null);
       const needsEditing = additions.filter(item => !item.weight || !item.unit || !item.printed).length;
       setMessage(
         additions.length + " label(s) added for review." +
@@ -251,6 +265,7 @@ export default function ProductionScreen() {
       setMessage(validation.reason);
       return;
     }
+    setSavedPaperId(null);
     if (editingId) {
       setEntries(current => current.map(item => item.id === editingId ? entry : item));
       setMessage("Corrections saved. Review the sticker and confirm it before using the totals.");
@@ -263,6 +278,7 @@ export default function ProductionScreen() {
   }
 
   function editLabel(entry: LabelEntry) {
+    setSavedPaperId(null);
     setBarcode(entry.barcode);
     setWeight(entry.weight);
     setUnit(entry.unit);
@@ -281,6 +297,7 @@ export default function ProductionScreen() {
       return;
     }
     setEntries(current => current.map(item => item.id === entry.id ? { ...item, confirmed: true } : item));
+    setSavedPaperId(null);
     setMessage("Label confirmed and included in the production totals.");
   }
 
@@ -288,9 +305,62 @@ export default function ProductionScreen() {
     Alert.alert("Start a new production paper?", "All labels entered in this unsaved paper will be cleared.", [
       { text: "Cancel", style: "cancel" },
       { text: "Clear", style: "destructive", onPress: () => {
-        setEntries([]); setMessage(""); setNextId(1);
+        setEntries([]); setMessage(""); setNextId(1); setSavedPaperId(null);
       }}
     ]);
+  }
+
+  const paperDetails: ProductionPaperDetails = {
+    productionDate: paperDate,
+    plant: paperPlant,
+    staffName: paperStaff,
+    reference: paperReference
+  };
+  const canFinalize = Boolean(
+    selectedRecipe && totals && entries.length > 0 &&
+    totals.pending === 0 && totals.errors.length === 0 &&
+    totals.issueGrams > 0 && totals.finishedGrams > 0
+  );
+
+  async function saveProductionPaper() {
+    if (!selectedRecipe || !totals || !session?.user || !supabase || savingPaper || savedPaperId) return;
+    setSavingPaper(true);
+    setMessage("Saving production paper to your staff account…");
+    try {
+      const payload = buildProductionPaperPayload(entries, selectedRecipe, totals, paperDetails, session.user.id);
+      const { data, error } = await supabase
+        .from("meat_production_papers")
+        .insert(payload)
+        .select("id")
+        .single();
+      if (error) throw error;
+      setSavedPaperId(data.id);
+      setMessage("Production paper saved successfully to your account.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save the production paper.");
+    } finally {
+      setSavingPaper(false);
+    }
+  }
+
+  async function exportProductionPdf() {
+    if (!selectedRecipe || !totals || !session?.user || !canFinalize) return;
+    try {
+      buildProductionPaperPayload(entries, selectedRecipe, totals, paperDetails, session.user.id);
+      const html = buildProductionPaperHtml(selectedRecipe, totals, paperDetails);
+      const file = await Print.printToFileAsync({ html });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(file.uri, {
+          mimeType: "application/pdf",
+          dialogTitle: "Share production paper"
+        });
+        setMessage("Production paper PDF is ready to share.");
+      } else {
+        setMessage("PDF created at " + file.uri);
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? "PDF export failed: " + error.message : "PDF export failed.");
+    }
   }
 
   const issueName = selectedRecipe?.issue.name ?? "Recipe input";
@@ -337,7 +407,7 @@ export default function ProductionScreen() {
               {loading ? <ActivityIndicator color={colors.green} /> : recipes.length ? (
                 <View style={styles.recipeList}>
                   {recipes.map(recipe => (
-                    <Pressable key={recipe.id} onPress={() => { setSelectedId(recipe.id); setEntries([]); setMessage(""); }}
+                    <Pressable key={recipe.id} onPress={() => { setSelectedId(recipe.id); setEntries([]); setMessage(""); setSavedPaperId(null); }}
                       style={[styles.recipeOption, selectedId === recipe.id && styles.recipeSelected]}>
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.recipeName, selectedId === recipe.id && styles.selectedText]}>{recipe.name}</Text>
@@ -352,6 +422,14 @@ export default function ProductionScreen() {
 
             {selectedRecipe && (
               <>
+                <View style={styles.panel}>
+                  <Text style={styles.sectionTitle}>Production paper details</Text>
+                  <TextInput style={styles.input} value={paperDate} onChangeText={setPaperDate} placeholder="Production date (YYYY-MM-DD)" placeholderTextColor={colors.muted} />
+                  <TextInput style={styles.input} value={paperPlant} onChangeText={setPaperPlant} placeholder="Plant / location" placeholderTextColor={colors.muted} />
+                  <TextInput style={styles.input} value={paperStaff} onChangeText={setPaperStaff} placeholder="Staff name" placeholderTextColor={colors.muted} />
+                  <TextInput style={styles.input} value={paperReference} onChangeText={setPaperReference} placeholder="Document reference (optional)" placeholderTextColor={colors.muted} />
+                </View>
+
                 <View style={styles.panel}>
                   <Text style={styles.sectionTitle}>Add production label</Text>
                   <Text style={styles.body}>Input: {issueName}. Finished labels must match one of the selected recipe outputs.</Text>
@@ -410,6 +488,17 @@ export default function ProductionScreen() {
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Finished product total</Text><Text style={styles.totalValue}>{formatKg(totals?.finishedGrams ?? 0)} kg</Text></View>
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Finished product value</Text><Text style={styles.totalValue}>{formatMoney(totals?.finishedValueFils ?? 0)} BD</Text></View>
                   {totals?.errors.map((error, index) => <Text style={styles.errorText} key={index}>{error}</Text>)}
+                  <View style={styles.paperActions}>
+                    <Pressable style={[styles.paperActionPrimary, (!canFinalize || savingPaper || !!savedPaperId) && styles.actionDisabled]} onPress={() => void saveProductionPaper()} disabled={!canFinalize || savingPaper || !!savedPaperId}>
+                      {savingPaper ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="cloud-upload-outline" size={17} color="#fff" />}
+                      <Text style={styles.paperActionPrimaryText}>{savedPaperId ? "Saved to cloud" : "Save paper"}</Text>
+                    </Pressable>
+                    <Pressable style={[styles.paperActionSecondary, !canFinalize && styles.actionDisabled]} onPress={() => void exportProductionPdf()} disabled={!canFinalize}>
+                      <Ionicons name="document-text-outline" size={17} color={colors.green} />
+                      <Text style={styles.paperActionSecondaryText}>Export PDF</Text>
+                    </Pressable>
+                  </View>
+                  {!canFinalize && <Text style={styles.helper}>Confirm every label and resolve all pairing errors before saving or exporting.</Text>}
                 </View>
 
                 <View style={styles.panel}>
@@ -440,7 +529,7 @@ export default function ProductionScreen() {
                               <Pressable onPress={() => editLabel(entry)}><Text style={styles.editText}>Edit</Text></Pressable>
                             </View>
                           </View>
-                          <Pressable onPress={() => setEntries(current => current.filter(item => item.id !== entry.id))} hitSlop={10}>
+                          <Pressable onPress={() => { setEntries(current => current.filter(item => item.id !== entry.id)); setSavedPaperId(null); }} hitSlop={10}>
                             <Ionicons name="trash-outline" size={18} color={colors.danger} />
                           </Pressable>
                         </View>
@@ -512,6 +601,12 @@ const styles = StyleSheet.create({
   cameraText: { color: "#fff", fontSize: 12, fontWeight: "700" },
   helper: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 10 },
   count: { color: colors.muted, fontSize: 11, fontWeight: "600" },
+  paperActions: { flexDirection: "row", gap: 8, marginTop: 15 },
+  paperActionPrimary: { flex: 1, minHeight: 46, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 10 },
+  paperActionPrimaryText: { color: "#fff", fontSize: 12, fontWeight: "700" },
+  paperActionSecondary: { flex: 1, minHeight: 46, borderRadius: radius.md, backgroundColor: colors.greenSoft, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 10 },
+  paperActionSecondaryText: { color: colors.green, fontSize: 12, fontWeight: "700" },
+  actionDisabled: { opacity: 0.45 },
   totalRow: { flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
   totalLabel: { color: colors.muted, fontSize: 12, flex: 1 },
   totalValue: { color: colors.ink, fontSize: 13, fontWeight: "700", fontVariant: ["tabular-nums"] },
