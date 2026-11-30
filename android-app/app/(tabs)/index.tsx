@@ -10,6 +10,7 @@ const actions = [
 ] as const;
 
 export default function HomeScreen() {
+  const router = useRouter();
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
       <View style={styles.topline}>
