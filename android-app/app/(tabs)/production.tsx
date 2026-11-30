@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable,
+  ActivityIndicator, Alert, Modal, Platform, Pressable,
   ScrollView, StyleSheet, Text, TextInput, View
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -63,7 +63,6 @@ export default function ProductionScreen() {
         supabase.from("barcode_learning_profiles")
           .select("id,item_code,product_name,unit_price_fils")
           .eq("owner_id", session.user.id)
-          .is("archived_at", null)
           .order("product_name"),
         supabase.from("meat_production_recipes")
           .select("id,name,issue_profile_id,output_profile_ids")
@@ -95,14 +94,14 @@ export default function ProductionScreen() {
           };
         }).filter((r): r is ProductionRecipe => Boolean(r));
       setRecipes(built);
-      if (!built.some(r => r.id === selectedId)) setSelectedId(built[0]?.id ?? "");
+      setSelectedId(current => built.some(r => r.id === current) ? current : built[0]?.id ?? "");
       if (!built.length) setMessage("No usable recipes found. Sign in and create a recipe in Barcode Learning on the existing system.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load production recipes.");
     } finally {
       setLoading(false);
     }
-  }, [session?.user?.id, selectedId]);
+  }, [session?.user?.id]);
 
   useEffect(() => { void loadRecipes(); }, [loadRecipes]);
 
