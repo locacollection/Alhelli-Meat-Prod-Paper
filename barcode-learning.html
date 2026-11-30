@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="scanner.css?v=shared-nav-2">
 </head><body>
 <header class="site-head noprint"><div class="container header-row"><div class="brand"><div class="brandmark">BL</div><nav class="app-nav" aria-label="Main navigation">
-  <details class="nav-more nav-production"><summary>Production Paper</summary><div class="nav-tools"><a href="./index.html">Meat</a><a href="./fish-production.html">Fish</a></div></details>
+  <a class="nav-main-link" href="./index.html">Production Paper</a><details class="nav-more nav-production"><summary>Sections</summary><div class="nav-tools"><a href="./index.html">Meat</a><a href="./fish-production.html">Fish</a></div></details>
   <a class="nav-main-link is-current" href="./barcode-learning.html" aria-current="page">Barcode Learning</a>
   <a class="nav-main-link " href="./custom-barcodes.html">Barcode Manager</a>
   <details class="nav-more"><summary>More tools</summary><div class="nav-tools"><a href="./weight-price-checker.html">Weight &amp; Price Checker</a><a href="./barcode-tester.html">Barcode Tester</a><a href="./barcode-predictor.html">Barcode Predictor</a><a href="./barcode-catalog.html">Barcode Catalog</a><a href="./manual-worksheet.html">Manual Worksheet</a></div></details>
@@ -39,6 +39,7 @@
 <div class="buttons"><button id="learnCreateProfileOpen" class="btn" type="button" disabled>Create New Profile +</button></div>
 <p id="learnProfileInfo" class="learn-notice" hidden role="status"></p><button id="learnDeleteProfile" class="mini is-danger" type="button" hidden>Delete selected profile</button>
 </section>
+<p id="learnProfileInfo" class="learn-notice" hidden role="status"></p>
 <section id="learnCreatePanel" class="panel learner-panel" hidden>
 <div class="learn-panel-head"><div><h2>Create New Learning Profile</h2><p class="fineprint">Enter product details to start learning its barcode pattern.</p></div><button id="learnCreateProfileCancel" class="mini" type="button">Back</button></div>
   <details id="learnNewProfile" class="learn-details" open>
