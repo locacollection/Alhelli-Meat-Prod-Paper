@@ -4,11 +4,13 @@ import {
   ScrollView, StyleSheet, Text, TextInput, View
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
+import * as ImagePicker from "expo-image-picker";
+import BarcodeScanning, { BarcodeFormat } from "@react-native-ml-kit/barcode-scanning";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import {
-  calculateProduction, decodeBarcode, formatKg, formatMoney, verifyProductionLabel,
+  calculateProduction, decodeBarcode, formatKg, formatMoney, inferOutputValues, verifyProductionLabel,
   type LabelEntry, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import { colors, radius, spacing } from "../../theme";
@@ -34,6 +36,7 @@ export default function ProductionScreen() {
   const [signingIn, setSigningIn] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [scanned, setScanned] = useState(false);
+  const [sheetScanning, setSheetScanning] = useState(false);
   const [barcode, setBarcode] = useState("");
   const [weight, setWeight] = useState("");
   const [unit, setUnit] = useState("");
@@ -133,6 +136,89 @@ export default function ProductionScreen() {
     setScanned(true);
     setBarcode(result.data.replace(/\s/g, ""));
     setCameraOpen(false);
+  }
+
+  async function scanSheetPhoto(source: "camera" | "library") {
+    if (!selectedRecipe || sheetScanning) return;
+    if (entryKind === "input") {
+      Alert.alert(
+        "Input batch photo scanning",
+        "For input-to-output batches, scan each sticker individually for now. The photo scanner does not yet preserve the physical order of labels."
+      );
+      return;
+    }
+    if (editingId) {
+      Alert.alert("Finish label correction", "Save or cancel the current label correction before scanning a sheet.");
+      return;
+    }
+    setSheetScanning(true);
+    setMessage("Opening image…");
+    try {
+      let result: ImagePicker.ImagePickerResult;
+      if (source === "camera") {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          Alert.alert("Camera permission needed", "Allow camera access to photograph a production sheet.");
+          return;
+        }
+        result = await ImagePicker.launchCameraAsync({
+          mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: false
+        });
+      } else {
+        result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: false
+        });
+      }
+      if (result.canceled || !result.assets[0]) {
+        setMessage("");
+        return;
+      }
+      setMessage("Reading EAN-13 barcodes from the photo…");
+      const detected = await BarcodeScanning.scan(result.assets[0].uri);
+      const values = [...new Set(detected
+        .filter(item => item.format === BarcodeFormat.EAN_13)
+        .map(item => String(item.rawValue || item.value || "").replace(/\\s/g, ""))
+        .filter(value => /^\\d{13}$/.test(value)))];
+      const decoded = values.map(value => ({ value, result: decodeBarcode(value, selectedRecipe) }));
+      const containsInput = decoded.some(item =>
+        !("error" in item.result) && item.result.code === selectedRecipe.issue.code
+      );
+      if (containsInput) {
+        setMessage("This photo contains a recipe-input barcode. No labels were added. Use individual scanning for input-to-output batches so pairing stays correct.");
+        return;
+      }
+      const valid = decoded.filter(item => !("error" in item.result));
+      const existing = new Set(entries.map(item => item.barcode));
+      const unique = valid.filter(item => !existing.has(item.value));
+      let id = nextId;
+      const additions: LabelEntry[] = unique.map(item => ({
+        id: String(id++),
+        barcode: item.value,
+        ...inferOutputValues(item.value, selectedRecipe),
+        kind: "normal",
+        sheetId: "",
+        confirmed: false
+      }));
+      if (!additions.length) {
+        setMessage(values.length
+          ? "No new valid recipe output barcodes were found. Existing labels were left unchanged."
+          : "No EAN-13 barcodes were detected. Try a sharper, well-lit photo with the full labels in view.");
+        return;
+      }
+      setEntries(current => [...current, ...additions]);
+      setNextId(id);
+      const needsEditing = additions.filter(item => !item.weight || !item.unit || !item.printed).length;
+      setMessage(
+        additions.length + " label(s) added for review." +
+        (needsEditing ? " " + needsEditing + " need printed values entered manually." : " Check each printed sticker and confirm it before totals are used.")
+      );
+    } catch (error) {
+      setMessage(error instanceof Error
+        ? "Photo scan failed: " + error.message
+        : "Photo scan failed. Use the individual barcode scanner instead.");
+    } finally {
+      setSheetScanning(false);
+    }
   }
 
   function resetLabelFields() {
@@ -288,6 +374,17 @@ export default function ProductionScreen() {
                       <Text style={styles.cameraText}>Scan</Text>
                     </Pressable>
                   </View>
+                  <View style={styles.photoRow}>
+                    <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("camera")} disabled={sheetScanning}>
+                      {sheetScanning ? <ActivityIndicator color={colors.green} size="small" /> : <Ionicons name="camera-outline" size={18} color={colors.green} />}
+                      <Text style={styles.photoButtonText}>{sheetScanning ? "Scanning photo…" : "Take sheet photo"}</Text>
+                    </Pressable>
+                    <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("library")} disabled={sheetScanning}>
+                      <Ionicons name="images-outline" size={18} color={colors.green} />
+                      <Text style={styles.photoButtonText}>Choose photo</Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.helper}>Photo scanning currently supports normal output labels. Input/output batch order must be scanned individually.</Text>
                   <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Printed weight (kg), e.g. 5.995" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Unit price (BD/kg), outputs only" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="Total price (BD), outputs only" placeholderTextColor={colors.muted} />
@@ -408,6 +505,10 @@ const styles = StyleSheet.create({
   sourceTextActive: { color: colors.green },
   barcodeRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   barcodeInput: { flex: 1 },
+  photoRow: { flexDirection: "row", gap: 8, marginTop: 10 },
+  photoButton: { flex: 1, minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 8 },
+  photoButtonDisabled: { opacity: 0.6 },
+  photoButtonText: { color: colors.green, fontSize: 11, fontWeight: "700" },
   cameraButton: { marginTop: 9, backgroundColor: colors.green, minHeight: 48, paddingHorizontal: 14, borderRadius: radius.md, flexDirection: "row", alignItems: "center", gap: 6 },
   cameraText: { color: "#fff", fontSize: 12, fontWeight: "700" },
   helper: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 10 },
