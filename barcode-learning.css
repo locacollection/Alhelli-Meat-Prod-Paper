@@ -216,3 +216,10 @@
 .verified-profile-button small{font-size:11px;opacity:.8}
 .verified-profile-button.is-selected{border-color:#198653;background:#edf8f0;color:#155a36}
 @media(max-width:600px){.verified-profiles{padding:17px}}
+
+
+/* Return from an active training workspace to the profile chooser. */
+.learning-workspace-actions{max-width:1200px;margin:18px auto 0;display:flex;justify-content:flex-start}
+#learnBackToProfiles{min-height:42px;font-weight:750;border:1px solid #9bb9a4;color:#214a38;background:#f4f8f4}
+#learnBackToProfiles:hover{background:#e7f1e8;border-color:#6f9b7b}
+@media(max-width:600px){.learning-workspace-actions{margin:12px auto 0}}
