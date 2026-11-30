@@ -431,8 +431,7 @@ function buildRow(entry,i){
   const itemCode=document.createElement("strong");itemCode.className="label-item-code";itemCode.textContent=product||"????";
   const role=document.createElement("span");role.className="label-item-role";
   role.textContent=isIssueCode(product)?"ORIGINAL · WITH BONE":
-    product==="6780"?(sourceKind(entry)==="bone"?"OUTPUT · MINCED":"MINCED"):
-    product==="6781"?(sourceKind(entry)==="bone"?"OUTPUT · BONELESS":"BONELESS"):"UNKNOWN PRODUCT";
+    isOutputCode(product)?(sourceKind(entry)==="bone"?"OUTPUT":"FINISHED PRODUCT"):"UNKNOWN PRODUCT";
   identity.append(itemCode,role);
   const title=document.createElement("h3");title.textContent=product?productName(product):"Unreadable barcode";
   headerText.append(sequence,identity,title);
@@ -490,7 +489,7 @@ function buildRow(entry,i){
     const form=document.createElement("form");
     form.className="label-printed-form";
     const inputs={};
-    const printedFields=product==="6777"
+    const printedFields=isIssueCode(product)
       ? [["weight","Weight printed (kg)",entry.weight]]
       : [["weight","Weight printed (kg)",entry.weight],
          ["unit","Unit price printed (BD/kg)",entry.unit],
@@ -511,7 +510,7 @@ function buildRow(entry,i){
     const confirm=document.createElement("button");
     confirm.type="submit";confirm.className="btn";confirm.textContent="Confirm values from this sticker";
     const note=document.createElement("p");note.className="label-printed-note";
-    note.textContent=product==="6777"?
+    note.textContent=isIssueCode(product)?
       "Enter and confirm the weight printed on this 6777 sticker. Unit price and total price do not affect production weight.":
       "Read all three numbers from the SAME sticker. The price and weight must reconstruct this exact EAN-13 barcode.";
     form.append(note,confirm);
@@ -535,7 +534,7 @@ function buildRow(entry,i){
       Object.assign(entry,candidate,{confirmed:true,source:"Manually confirmed printed label"});
       persist();render();
       show("scanMsg",isIssueCode(result.info.code)
-        ?"Confirmed 6777 production weight: "+fmtKg(result.grams)+" kg. Unit price is ignored."
+        ?"Confirmed recipe input weight: "+fmtKg(result.grams)+" kg. Unit price is ignored."
         :"Confirmed "+result.info.code+" at "+fmtMoney(result.unit)+
           " BD/kg · "+fmtKg(result.grams)+" kg.");
     });
@@ -574,10 +573,10 @@ function buildRow(entry,i){
   actions.append(fix);
   if(status.ok&&!entry.confirmed){
     const confirm=document.createElement("button");confirm.type="button";confirm.className="mini";
-    confirm.textContent=product==="6777"?"Confirm production weight":"Confirm barcode";
+    confirm.textContent=isIssueCode(product)?"Confirm input weight":"Confirm barcode";
     confirm.addEventListener("click",()=>{
       entry.confirmed=true;entry.autoConfirmed=false;persist();render();
-      show("scanMsg",product==="6777"?"Confirmed 6777 weight "+entry.weight+" kg. Price is not used in production.":"Barcode confirmed.");
+      show("scanMsg",isIssueCode(product)?"Confirmed input weight "+entry.weight+" kg. Price is not used in production.":"Barcode confirmed.");
     });
     actions.append(confirm);
   }
@@ -1448,7 +1447,7 @@ function preparePaper(){
 function exportCsv(){
   const p=paperState();if(p.error)return;
   const table=[["item","barcode","weight_kg","unit_BD_per_kg","total_BD","source","sheet"]];
-  for(const e of entries){const v=verify(e);table.push([v.info.code,e.barcode,fmtKg(v.grams),fmtMoney(v.unit),fmtMoney(v.printed),sourceKind(e),e.sheetId||""])}
+  for(const e of entries){const v=verifyProductionEntry(e);table.push([v.info.code,e.barcode,fmtKg(v.grams),v.unit===null?"":fmtMoney(v.unit),v.printed===null?"":fmtMoney(v.printed),sourceKind(e),e.sheetId||""])}
   table.push(["Recipe Issue "+issueCode(),"",fmtKg(p.original),"","","combined",""]);
   table.push(["Wastage","",fmtKg(p.waste),"","","input-output",""]);
   const csv=table.map(row=>row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\r\n");
@@ -1505,7 +1504,7 @@ function paperSnapshot(){
   const date=$("date").value;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error("Select a production date.");
   const labels=entries.map(e=>{
-    const v=verify(e);
+    const v=verifyProductionEntry(e);
     if(!e.confirmed||!v.ok)throw new Error("An unverified barcode remains.");
     return {barcode:e.barcode,product_code:v.info.code,
       weight_grams:v.grams,unit_price_fils:v.unit,price_fils:v.printed,
