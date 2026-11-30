@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#143b31">
+<title>Sign in | Barcode Learning</title>
+<link rel="stylesheet" href="barcode-learning.css?v=auth-tab-1">
+<style>
+body{background:#f2f6f2;color:#203e30}.auth-page{width:min(460px,calc(100% - 28px));margin:8vh auto}.auth-card{background:#fff;border:1px solid #dce8df;border-radius:18px;padding:26px;box-shadow:0 12px 35px #153d2510}.auth-card h1{margin:0 0 7px;font-size:25px}.auth-card p{color:#63786b;font-size:13px;line-height:1.6}.auth-form{display:grid;gap:13px;margin-top:20px}.auth-form label{display:grid;gap:6px;font-size:13px;font-weight:750;color:#38604b}.auth-form input{width:100%;min-height:46px;padding:12px;border:1px solid #c5d4c8;border-radius:10px;font:inherit}.auth-form button{min-height:46px}.auth-message{padding:11px 12px;border-radius:10px;background:#eaf7ee;border:1px solid #bcdcc3;color:#2e6541;font-size:13px;line-height:1.5}.auth-message.error{background:#fff1e9;border-color:#e3b9a1;color:#89422d}.auth-message[hidden]{display:none}.back-link{display:inline-block;margin-top:17px;color:#236247;font-size:13px;font-weight:750}
+</style>
+</head>
+<body>
+<main class="auth-page">
+<section class="auth-card">
+<h1>Barcode Learning sign in</h1>
+<p>Sign in here in this separate tab. Your main Barcode Learning tab will update automatically after a successful sign-in.</p>
+<form id="authForm" class="auth-form">
+<label>Email<input id="email" type="email" autocomplete="username" required></label>
+<label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+<button id="submit" class="btn" type="submit">Sign in</button>
+</form>
+<p id="message" class="auth-message" role="status" hidden></p>
+<a class="back-link" href="./barcode-learning.html">Return to Barcode Learning</a>
+</section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script>
+(()=>{
+"use strict";
+const client=window.supabase.createClient("https://tvaqcbzmzpyltbbelwbw.supabase.co","sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr");
+const form=document.getElementById("authForm"),message=document.getElementById("message"),button=document.getElementById("submit");
+form.addEventListener("submit",async event=>{
+ event.preventDefault();button.disabled=true;message.hidden=false;message.classList.remove("error");message.textContent="Signing in…";
+ const {data,error}=await client.auth.signInWithPassword({email:document.getElementById("email").value.trim(),password:document.getElementById("password").value});
+ document.getElementById("password").value="";
+ button.disabled=false;
+ if(error){message.classList.add("error");message.textContent=error.message;return;}
+ message.textContent="Signed in successfully. Return to the Barcode Learning tab. It should now show your profiles.";
+});
+client.auth.getSession().then(({data})=>{if(data.session?.user){message.hidden=false;message.textContent="You are already signed in. Return to the Barcode Learning tab."; }});
+})();
+</script>
+</body></html>
