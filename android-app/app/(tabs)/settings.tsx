@@ -25,7 +25,7 @@ export default function Screen() {
       <View style={styles.panel}>
         <View style={styles.panelHeading}>
           <Text style={styles.panelTitle}>Cloud connection</Text>
-          <View style={[styles.statusDot, { backgroundColor: configured ? colors.green : colors.warning }]} />
+          <View style={[styles.statusDot, { backgroundColor: configured ? colors.green : colors.amber }]} />
         </View>
         <Text style={styles.panelText}>
           {configured ? "Supabase credentials are configured for this app." : "Supabase is not configured yet. Add the project URL and publishable key to the local environment file."}
