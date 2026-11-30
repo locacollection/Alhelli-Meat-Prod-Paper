@@ -18,9 +18,11 @@ function setProfileView(view){
  if(workspace)workspace.hidden=false;
  if(chooser)chooser.hidden=view!=="choose";
  if(creator)creator.hidden=view!=="create";
+ const verifiedSection=$("verifiedProfilesSection");
+ if(verifiedSection)verifiedSection.hidden=view!=="choose";
  if(firstColumn){
    for(const child of firstColumn.children){
-     if(child===chooser||child===creator||child.id==="learnProfileInfo")continue;
+     if(child===chooser||child===creator||child.id==="learnProfileInfo"||child===verifiedSection)continue;
      child.hidden=view!=="workspace";
    }
  }
@@ -125,6 +127,8 @@ function updateControls(){
   $("learnAddSample").classList.toggle("is-ready",!!user&&!busy&&manual.ok);
   for(const pending of pendingLabels)syncConfirmation(pending);
   $("learnCreate").disabled=!user||busy;
+  $("learnCreateProfileOpen").disabled=!user||busy;
+  $("learnCreateProfileOpen").classList.toggle("is-ready",!!user&&!busy);
   $("learnDeleteProfile").hidden=!user||!active||archived;
   $("learnProfiles").disabled=!user||busy;
   if(archived)msg("learnProfileInfo","This is a previous price profile. You can review and test it, but cannot add training labels to it.",false);
@@ -144,15 +148,33 @@ function configFromForm(){
   });
 }
 function displayProfileList(){
-  const select=$("learnProfiles"),selected=active?.id||"";
+  const select=$("learnProfiles"),selected=active?.review_status==="validated"?"":active?.id||"";
   select.replaceChildren();
-  select.append(make("option","","Create or select an item"));
-  select.children[0].value="";
-  for(const p of profiles){
+  const placeholder=make("option","","Choose an untrained saved profile");
+  placeholder.value="";select.append(placeholder);
+  const untrained=profiles.filter(p=>p.review_status!=="validated");
+  for(const p of untrained){
     const opt=make("option","",p.item_code+" · "+p.product_name+(p.archived_at?" · previous price":" · active price"));
     opt.value=p.id;select.append(opt);
   }
   select.value=selected;
+  const section=$("verifiedProfilesSection"),holder=$("verifiedProfilesList");
+  if(!holder)return;
+  holder.replaceChildren();
+  const verified=profiles.filter(p=>p.review_status==="validated");
+  if(section)section.hidden=document.body.dataset.profileView!=="choose"||verified.length===0;
+  if(!verified.length){
+    holder.append(make("p","fineprint","No verified trained profiles yet."));
+    return;
+  }
+  for(const p of verified){
+    const button=make("button","btn btn-light verified-profile-button");
+    button.type="button";button.dataset.profileId=p.id;
+    button.classList.toggle("is-selected",active?.id===p.id);
+    const name=make("strong","",p.item_code+" · "+p.product_name);
+    const meta=make("small","",(p.sample_count||0)+" confirmed labels"+(p.archived_at?" · previous price":" · active price"));
+    button.append(name,meta);holder.append(button);
+  }
 }
 async function loadProfiles(preferred=null){
   if(!client||!user)return;
@@ -234,6 +256,7 @@ async function createProfile(e){
       .insert({...config,owner_id:user.id}).select("*").single();
     if(error)throw error;
     await loadProfiles(data.id);
+    setProfileView("workspace");
     $("learnNewProfile").open=false;
     msg("learnProfileInfo","Created "+data.item_code+". Add at least 4 confirmed labels.");
   }catch(err){msg("learnProfileInfo","Could not create: "+err.message,true)}
@@ -1025,6 +1048,12 @@ $("learnSignOut").addEventListener("click",async()=>{
 });
 $("learnProfileForm").addEventListener("submit",e=>void createProfile(e));
 $("learnProfiles").addEventListener("change",e=>{setProfileView(e.target.value?"workspace":"choose");void chooseProfile(e.target.value)});
+$("verifiedProfilesList").addEventListener("click",e=>{
+  const button=e.target.closest("button[data-profile-id]");
+  if(!button)return;
+  setProfileView("workspace");
+  void chooseProfile(button.dataset.profileId);
+});
 $("learnCreateProfileOpen").addEventListener("click",()=>{$("learnNewProfile").open=true;setProfileView("create");$("learnItemCode").focus()});
 $("learnCreateProfileCancel").addEventListener("click",()=>setProfileView("choose"));
 setProfileView("choose");
