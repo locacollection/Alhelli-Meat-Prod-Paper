@@ -11,27 +11,21 @@
 </head>
 <body>
 <header class="site-head noprint"><div class="container header-row"><div class="brand"><div class="brandmark">MP</div><div><strong>Meat Production</strong><small>Production Paper</small></div></div><nav class="app-nav" aria-label="Main navigation">
-  <details class="nav-more nav-production"><summary class="is-current">Production Paper</summary><div class="nav-tools"><a href="./index.html" aria-current="page">Meat</a><a href="./fish-production.html">Fish</a></div></details>
+  <a class="nav-main-link is-current" href="./index.html" aria-current="page">Production Paper</a><details class="nav-more nav-production"><summary>Sections</summary><div class="nav-tools"><a href="./index.html">Meat</a><a href="./fish-production.html">Fish</a></div></details>
   <a class="nav-main-link " href="./barcode-learning.html">Barcode Learning</a>
   <a class="nav-main-link " href="./custom-barcodes.html">Barcode Manager</a>
   <details class="nav-more"><summary>More tools</summary><div class="nav-tools"><a href="./weight-price-checker.html">Weight &amp; Price Checker</a><a href="./barcode-tester.html">Barcode Tester</a><a href="./barcode-predictor.html">Barcode Predictor</a><a href="./barcode-catalog.html">Barcode Catalog</a><a href="./manual-worksheet.html">Manual Worksheet</a></div></details>
 </nav></div></header>
 <main class="container noprint">
+  <section class="panel recipe-chooser" aria-label="Choose production recipe">
+    <div class="section-top"><div><h1>Choose Recipe</h1><p class="fineprint">Select a saved recipe to open the production scanner.</p></div></div>
+    <label class="recipe-chooser-field">Saved product recipe<select id="recipeSaved"><option value="">Loading saved recipes…</option></select></label>
+    <div class="buttons"><a class="btn" href="./recipe-create.html">Create New Recipe +</a></div>
+    <p id="recipeStatus" class="fineprint" role="status">Sign in through Barcode Learning to load your saved recipes.</p>
+  </section>
+  <div id="productionWorkspace" hidden>
   <div class="workgrid">
     <div class="maincol">
-  <section class="panel recipe-manager" aria-label="Recipe setup">
-    <div class="section-top"><div><h2>Production recipes</h2><p class="fineprint">Save the products you use together, then choose the recipe when you start.</p></div></div>
-    <div class="recipe-manager-grid">
-      <label>Saved recipe<select id="recipeSaved"><option value="">Loading saved recipes…</option></select></label>
-      <label>Recipe name<input id="recipeName" maxlength="120" placeholder="e.g. Pakistani Beef Production"></label>
-      <label>Recipe Issue (input product)<select id="recipeIssue"><option value="">Loading trained products…</option></select></label>
-    </div>
-    <div class="recipe-output-head"><strong>Recipe GRN (output products)</strong><span class="fineprint">Choose the products you make</span></div>
-    <div id="recipeOutputs" class="recipe-output-list"><p class="fineprint">Sign in to load your trained barcode products.</p></div>
-    <div class="buttons"><button id="recipeSave" class="btn" type="button" disabled>Save recipe</button><button id="recipeDelete" class="btn btn-outline" type="button" hidden>Delete recipe</button></div>
-    <p id="recipeStatus" class="message" role="status" aria-live="polite"></p>
-  </section>
-
       <section class="panel">
         <div class="section-top"><div><h2>Scan sheets</h2></div></div>
         <div class="buttons unified-scan">
@@ -143,6 +137,7 @@
       </section>
     </aside>
   </div>
+  </div>
 </main>
 <dialog id="singleBarcodeDialog" class="live-barcode-dialog noprint" aria-labelledby="singleBarcodeHeading">
   <div class="live-barcode-header">
@@ -226,5 +221,5 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="paper-store.js?v=recipe-aware-paper-1"></script>
 <script src="live-barcode.js?v=historical-6777-1"></script>
-<script src="recipe-manager.js?v=price-variant-products-5" onerror="document.getElementById('recipeStatus').textContent='Recipe manager script failed to load. Refresh the page and check the connection.'"></script>
+<script src="recipe-manager.js?v=separate-workflows-1" onerror="document.getElementById('recipeStatus').textContent='Could not load saved recipes. Refresh the page and check the connection.'"></script>
 </body></html>
