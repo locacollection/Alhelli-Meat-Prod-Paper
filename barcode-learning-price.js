@@ -42,18 +42,15 @@ function refresh(){
   $("learnChangePriceOpen").disabled=!user||!profile||changing;
   $("learnPriceHistoryOpen").disabled=!user||!profile||changing;
   $("learnCurrentPrice").textContent=profile?
-    "Current: "+core.formatAmount(profile.unit_price_fils)+" BD/kg · Version "+
-      (profile.price_version||1)+" · "+(profile.sample_count||0)+
+    "Current: "+profile.product_name+" · "+(profile.sample_count||0)+
       " confirmed label(s) for this price.":
-    "Select an item to see its active price and training version.";
+    "Select an item to see its saved product name and price.";
   if(!user){closeChange();closeHistory()}
 }
 function openChange(){
   const profile=api.getActive();
   if(changing||!api.getUser()||!profile)return;
-  $("learnChangePriceAbout").textContent=profile.item_code+" · "+profile.product_name+
-    " · Current price: "+core.formatAmount(profile.unit_price_fils)+
-    " BD/kg (version "+(profile.price_version||1)+")";
+  $("learnChangePriceAbout").textContent=profile.item_code+" · "+profile.product_name;
   $("learnNewPrice").value="";
   message("learnChangePriceFeedback","");
   openDialog($("learnChangePriceDialog"));
@@ -74,8 +71,7 @@ async function changePrice(event){
   if(price===profile.unit_price_fils)
     return message("learnChangePriceFeedback","The new price must be different from the current price.",true);
   if(!window.confirm("Change "+profile.item_code+" · "+profile.product_name+
-    " from "+core.formatAmount(profile.unit_price_fils)+" to "+core.formatAmount(price)+
-    " BD/kg?\n\nYour old price, learned pattern and all its labels will remain in Price History. "+
+    " to "+core.formatAmount(price)+" BD/kg?\n\nYour old price, learned pattern and all its labels will remain in Price History. "+
     "The new price needs at least 4 different confirmed labels (3 different weights and totals) before predictions are validated."))return;
 
   changing=true;refresh();
@@ -95,8 +91,7 @@ async function changePrice(event){
     api.clearPendingLabels();
     closeChange();closeHistory();
     await api.refreshProfiles(newId);
-    message("learnProfileInfo","Price updated to "+core.formatAmount(price)+
-      " BD/kg. Version "+(api.getActive()?.price_version||"new")+
+    message("learnProfileInfo","Price updated. The new profile "+api.getActive()?.product_name+
       " starts with no confirmed labels. Add at least 4 varied REAL labels to revalidate the barcode pattern. "+
       "All older prices and labels remain in View price history.");
   }catch(err){
@@ -113,8 +108,8 @@ async function showHistoricalLabels(version,series){
   const token=historyToken,owner=user.id;
   const holder=$("learnPriceHistorySamplesList");
   $("learnPriceHistorySamples").hidden=false;
-  $("learnPriceHistorySamplesTitle").textContent="Version "+version.price_version+
-    " · "+core.formatAmount(version.unit_price_fils)+" BD/kg · Saved labels";
+  $("learnPriceHistorySamplesTitle").textContent=version.product_name+
+    " · Saved labels";
   holder.replaceChildren(node("p","fineprint","Loading labels…"));
   try{
     const {data,error}=await api.getClient().from("barcode_learning_examples")
@@ -156,8 +151,9 @@ async function openHistory(){
     holder.replaceChildren();
     for(const version of data||[]){
       const card=node("article","learn-price-history-row"),details=node("div","");
-      details.append(node("strong","",core.formatAmount(version.unit_price_fils)+
-        " BD/kg · Version "+version.price_version+(version.archived_at?" · Previous":" · Active")));
+      details.append(node("strong","",version.product_name||
+        core.formatAmount(version.unit_price_fils)+" BD"+
+        (version.archived_at?" · Previous price":" · Active price")));
       details.append(node("small","",(version.sample_count||0)+
         " label(s) · "+(version.review_status==="validated"?"Pattern validated":"Pattern "+version.review_status)+
         (version.barcode_prefix?" · Prefix "+version.barcode_prefix:"")));
