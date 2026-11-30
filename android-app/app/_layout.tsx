@@ -1,10 +1,11 @@
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { AuthProvider } from "../providers/auth-provider";
 import { colors } from "../theme";
 
 export default function RootLayout() {
   return (
-    <>
+    <AuthProvider>
       <StatusBar style="dark" backgroundColor={colors.canvas} />
       <Stack screenOptions={{
         headerShown: false,
@@ -13,6 +14,6 @@ export default function RootLayout() {
       }}>
         <Stack.Screen name="(tabs)" />
       </Stack>
-    </>
+    </AuthProvider>
   );
 }
