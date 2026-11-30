@@ -74,11 +74,12 @@ export default function RecipeManagerScreen() {
     finally { setSaving(false); }
   }
   function remove() {
-    if (!supabase || !activeId) return;
+    const db = supabase;
+    if (!db || !activeId) return;
     Alert.alert("Delete recipe?", "This removes the recipe configuration. Saved production papers are not deleted.", [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: async () => {
-        const { error } = await supabase.from("meat_production_recipes").delete().eq("id", activeId);
+        const { error } = await db.from("meat_production_recipes").delete().eq("id", activeId);
         if (error) { setMessage(error.message); return; }
         await load(); startNew(); setMessage("Recipe deleted.");
       }}
