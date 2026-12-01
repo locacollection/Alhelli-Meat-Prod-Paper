@@ -4,7 +4,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
+import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import { colors, radius, spacing } from "../../theme";
@@ -165,12 +165,8 @@ export default function LearningScreen() {
       for (let i=0;i<result.assets.length;i++) {
         const asset=result.assets[i];
         setSampleMessage("Scanning training photo "+(i+1)+" of "+result.assets.length+"…");
-        const detected=await BarcodeScanning.scan(asset.uri);
-        for(const item of detected){
-          if(item.format!==32) continue;
-          const barcode=String(item.value || "").replace(/\s/g,"");
-          if(/^\d{13}$/.test(barcode) && !candidates.some(x=>x.barcode===barcode && x.photoUri===asset.uri)) candidates.push({barcode,photoUri:asset.uri});
-        }
+        const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height);
+        for (const item of detected) candidates.push({ barcode: item.barcode, photoUri: item.photoUri });
       }
       setTrainingCodes(candidates);
       setSampleBarcode(candidates[0]?.barcode ?? "");

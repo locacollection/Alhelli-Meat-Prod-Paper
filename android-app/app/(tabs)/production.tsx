@@ -5,8 +5,7 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
-import * as ImageManipulator from "expo-image-manipulator";
-import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
+import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
@@ -34,50 +33,7 @@ const todayDate = () => {
   return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
 };
 
-async function scanSheetBarcodes(uri: string, imageWidth: number, imageHeight: number): Promise<string[]> {
-  const collect = (items: Array<{ format: number; rawValue?: string; displayValue?: string; value?: string }>) => {
-    const counts = new Map<string, number>();
-    for (const item of items) {
-      if (item.format !== 32) continue;
-      const code = String(item.rawValue || item.displayValue || item.value || "").replace(/\s/g, "");
-      if (/^\d{13}$/.test(code)) counts.set(code, (counts.get(code) || 0) + 1);
-    }
-    return counts;
-  };
-  const passes: Map<string, number>[] = [];
-  passes.push(collect(await BarcodeScanning.scan(uri)));
-  if (imageWidth > 0 && imageHeight > 0) {
-    for (const grid of [2, 3]) {
-      const counts = new Map<string, number>();
-      for (let row = 0; row < grid; row++) {
-        for (let column = 0; column < grid; column++) {
-          const originX = Math.floor(column * imageWidth / grid);
-          const originY = Math.floor(row * imageHeight / grid);
-          const width = Math.max(1, Math.ceil((column + 1) * imageWidth / grid) - originX);
-          const height = Math.max(1, Math.ceil((row + 1) * imageHeight / grid) - originY);
-          try {
-            const crop = await ImageManipulator.manipulateAsync(uri, [{
-              crop: { originX, originY, width, height }
-            }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
-            const found = collect(await BarcodeScanning.scan(crop.uri));
-            for (const [code, count] of found) counts.set(code, (counts.get(code) || 0) + count);
-          } catch {
-            // Continue scanning the remaining tiles if one crop cannot be read.
-          }
-        }
-      }
-      passes.push(counts);
-    }
-  }
-  // The same physical sticker can be seen in the full image and tile passes.
-  // Use the largest occurrence count from any one pass to avoid counting it
-  // multiple times, while preserving repeated identical stickers in a sheet.
-  const maximum = new Map<string, number>();
-  for (const pass of passes) {
-    for (const [code, count] of pass) maximum.set(code, Math.max(maximum.get(code) || 0, count));
-  }
-  return [...maximum.entries()].flatMap(([code, count]) => Array.from({ length: count }, () => code));
-}
+// Individual sticker crops are produced by the shared geometry-aware scanner.
 
 export default function ProductionScreen() {
   const { configured, session } = useAuth();
@@ -256,20 +212,20 @@ export default function ProductionScreen() {
         const asset = assets[index];
         setSheetScanProgress({ current: index + 1, total: assets.length });
         setMessage("Scanning photo " + (index + 1) + " of " + assets.length + " for barcodes…");
-        const detected = await scanSheetBarcodes(asset.uri, asset.width, asset.height);
-        const decoded = detected.map(value => ({ value, result: decodeBarcode(value, selectedRecipe) }));
+        const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height);
+        const decoded = detected.map(item => ({ ...item, result: decodeBarcode(item.barcode, selectedRecipe) }));
         imageBarcodeCount += detected.length;
         if (decoded.some(item => !("error" in item.result) && item.result.code === selectedRecipe.issue.code)) continue;
         const valid = decoded.filter(item => !("error" in item.result));
         for (const item of valid) {
           additions.push({
             id: String(id++),
-            barcode: item.value,
+            barcode: item.barcode,
             ...inferOutputValues(item.value, selectedRecipe),
             kind: "normal",
             sheetId: "",
             confirmed: false,
-            photoUri: asset.uri
+            photoUri: item.photoUri
           });
         }
       }
