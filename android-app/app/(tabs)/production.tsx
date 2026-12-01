@@ -6,7 +6,7 @@ import {
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
-import TextRecognition from "@react-native-ml-kit/text-recognition";
+
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Ionicons } from "@expo/vector-icons";
@@ -25,6 +25,11 @@ type ProfileRow = {
 type RecipeRow = {
   id: string; name: string; issue_profile_id: string; output_profile_ids: string[];
 };
+
+const TextRecognition: { recognize(uri: string): Promise<{ text: string }> } | null = (() => {
+  try { return require("@react-native-ml-kit/text-recognition").default; }
+  catch { return null; }
+})();
 
 const field = (value: string) => value.trim();
 const todayDate = () => {
@@ -204,7 +209,7 @@ export default function ProductionScreen() {
       const imageUri = result.assets[0].uri;
       const [detected, recognized] = await Promise.all([
         BarcodeScanning.scan(imageUri),
-        TextRecognition.recognize(imageUri).catch(() => null)
+        TextRecognition ? TextRecognition.recognize(imageUri).catch(() => null) : Promise.resolve(null)
       ]);
       const recognizedText = String(recognized?.text ?? "").trim();
       setSheetOcrText(recognizedText);
@@ -244,7 +249,7 @@ export default function ProductionScreen() {
       setMessage(
         additions.length + " label(s) added for review." +
         (needsEditing ? " " + needsEditing + " need printed values entered manually." : " Check each printed sticker and confirm it before totals are used.") +
-        (recognizedText ? " OCR also read printed text below. Match values to each physical sticker before confirming." : " Printed text could not be read clearly, so enter values manually.")
+        (recognizedText ? " OCR also read printed text below. Match values to each physical sticker before confirming." : TextRecognition ? " Printed text could not be read clearly, so enter values manually." : " Install the updated app build to enable on-device OCR; enter printed values manually for now.")
       );
     } catch (error) {
       setMessage(error instanceof Error
