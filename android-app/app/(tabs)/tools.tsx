@@ -19,6 +19,14 @@ export default function Screen() {
         </View>
         <Ionicons name="chevron-forward" size={18} color={colors.muted} />
       </Pressable>
+      <Pressable style={styles.historyCard} onPress={() => router.push("/barcode-catalog" as any)}>
+        <View style={styles.historyIcon}><Ionicons name="barcode-outline" size={21} color={colors.green} /></View>
+        <View style={styles.historyText}>
+          <Text style={styles.historyTitle}>Barcode Catalog</Text>
+          <Text style={styles.historySubtitle}>Find a saved EAN-13 barcode using a product and exact weight.</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+      </Pressable>
       <Pressable style={styles.historyCard} onPress={() => router.push("/recipe-manager" as any)}>
         <View style={styles.historyIcon}><Ionicons name="restaurant-outline" size={21} color={colors.green} /></View>
         <View style={styles.historyText}>
