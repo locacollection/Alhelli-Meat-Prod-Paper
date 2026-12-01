@@ -18,6 +18,7 @@ import {
 } from "../../lib/production-core";
 import { colors, radius, spacing } from "../../theme";
 import { buildProductionPaperHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
+import { parseProductionOcr, type OcrLabelCandidate } from "../../lib/production-ocr";
 
 type ProfileRow = {
   id: string; item_code: string; product_name: string; unit_price_fils: number;
@@ -52,6 +53,7 @@ export default function ProductionScreen() {
   const [scanned, setScanned] = useState(false);
   const [sheetScanning, setSheetScanning] = useState(false);
   const [sheetOcrText, setSheetOcrText] = useState("");
+  const [sheetOcrLabels, setSheetOcrLabels] = useState<OcrLabelCandidate[]>([]);
   const [barcode, setBarcode] = useState("");
   const [weight, setWeight] = useState("");
   const [unit, setUnit] = useState("");
@@ -184,6 +186,7 @@ export default function ProductionScreen() {
     }
     setSheetScanning(true);
     setSheetOcrText("");
+    setSheetOcrLabels([]);
     setMessage("Opening image…");
     try {
       let result: ImagePicker.ImagePickerResult;
@@ -213,6 +216,7 @@ export default function ProductionScreen() {
       ]);
       const recognizedText = String(recognized?.text ?? "").trim();
       setSheetOcrText(recognizedText);
+      setSheetOcrLabels(parseProductionOcr(recognizedText));
       // Keep repeated values: two physical stickers can legitimately encode the same EAN-13.
       const values = detected
         .filter(item => item.format === 32) // ML Kit EAN_13 format
@@ -488,7 +492,27 @@ export default function ProductionScreen() {
                     </Pressable>
                   </View>
                   <Text style={styles.helper}>Crop the photo to the sticker sheet before scanning. The app detects EAN-13 labels and reads visible text on-device. Match OCR text to each sticker manually before confirming. Input/output batch order must still be scanned individually.</Text>
-                  {!!sheetOcrText && <View style={styles.ocrPanel}><Text style={styles.ocrTitle}>Text detected on sheet</Text><Text selectable style={styles.ocrBody}>{sheetOcrText}</Text></View>}
+                  {!!sheetOcrLabels.length && (
+                    <View style={styles.ocrPanel}>
+                      <Text style={styles.ocrTitle}>OCR label groups · manual matching required</Text>
+                      {sheetOcrLabels.map(label => (
+                        <View key={label.index} style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 9, marginTop: 9 }}>
+                          <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700", marginBottom: 5 }}>Label {label.index}: {label.product}</Text>
+                          <Text style={styles.ocrBody}>
+                            Weight: {label.weightKg ?? "Not read"} kg · Unit: {label.unitPriceBd ?? "Not read"} BD/kg
+                            {"\n"}Total: {label.totalBd ?? "Not read"} BD
+                            {"\n"}Packed: {label.packedDate ?? "Not read"} · Use by: {label.useByDate ?? "Not read"}
+                          </Text>
+                          <Text style={{ color: label.arithmetic === "matches" ? colors.green : label.arithmetic === "mismatch" ? colors.danger : colors.muted, fontSize: 10, fontWeight: "700", marginTop: 5 }}>
+                            {label.arithmetic === "matches" ? "Arithmetic matches at 5-fils rounding" : label.arithmetic === "mismatch" ? "Arithmetic mismatch, check values" : "Arithmetic could not be checked"}
+                          </Text>
+                          {!!label.notes.length && <Text style={{ color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 4 }}>{label.notes.join(" ")}</Text>}
+                        </View>
+                      ))}
+                      <Text style={styles.helper}>Groups are split by recognized product headings, not barcode position. Match each group to its physical sticker yourself. Nothing is copied into production totals automatically.</Text>
+                    </View>
+                  )}
+                  {!!sheetOcrText && <View style={styles.ocrPanel}><Text style={styles.ocrTitle}>Full OCR text</Text><Text selectable style={styles.ocrBody}>{sheetOcrText}</Text></View>}
                   <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Printed weight (kg), e.g. 5.995" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Unit price (BD/kg), outputs only" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="Total price (BD), outputs only" placeholderTextColor={colors.muted} />
