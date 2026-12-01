@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View
+  ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
+import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import { colors, radius, spacing } from "../../theme";
@@ -65,6 +67,9 @@ export default function LearningScreen() {
   const [sampleTotal, setSampleTotal] = useState("");
   const [savingSample, setSavingSample] = useState(false);
   const [sampleMessage, setSampleMessage] = useState("");
+  const [trainingPhotos, setTrainingPhotos] = useState<string[]>([]);
+  const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string }>>([]);
+  const [trainingScanBusy, setTrainingScanBusy] = useState(false);
 
   const loadProfiles = useCallback(async (manual = false) => {
     if (!supabase || !session?.user?.id) {
@@ -147,6 +152,31 @@ export default function LearningScreen() {
     const [whole, fraction = ""] = raw.split(".");
     const result = Number(whole) * 1000 + Number(fraction.padEnd(3, "0"));
     return Number.isSafeInteger(result) ? result : null;
+  }
+
+  async function scanTrainingPhotos() {
+    if (trainingScanBusy) return;
+    setTrainingScanBusy(true); setSampleMessage("Select label photographs…");
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, allowsMultipleSelection: true, selectionLimit: 20 });
+      if (result.canceled || !result.assets?.length) { setSampleMessage(""); return; }
+      setTrainingPhotos(result.assets.map(asset => asset.uri));
+      const candidates: Array<{ barcode: string; photoUri: string }> = [];
+      for (let i=0;i<result.assets.length;i++) {
+        const asset=result.assets[i];
+        setSampleMessage("Scanning training photo "+(i+1)+" of "+result.assets.length+"…");
+        const detected=await BarcodeScanning.scan(asset.uri);
+        for(const item of detected){
+          if(item.format!==32) continue;
+          const barcode=String(item.rawValue || item.displayValue || item.value || "").replace(/\\s/g,"");
+          if(/^\\d{13}$/.test(barcode) && !candidates.some(x=>x.barcode===barcode && x.photoUri===asset.uri)) candidates.push({barcode,photoUri:asset.uri});
+        }
+      }
+      setTrainingCodes(candidates);
+      setSampleBarcode(candidates[0]?.barcode ?? "");
+      setSampleMessage(candidates.length ? candidates.length+" barcode(s) found. Select one, then enter its printed weight and total price to save a confirmed training sample." : "No EAN-13 barcodes found in those photos.");
+    } catch(e) { setSampleMessage(e instanceof Error ? e.message : "Photo scan failed."); }
+    finally { setTrainingScanBusy(false); }
   }
 
   async function saveTrainingExample() {
@@ -343,6 +373,9 @@ export default function LearningScreen() {
                         </View>
                         <Text style={styles.examplesTitle}>Add a confirmed training label</Text>
                         <Text style={styles.panelText}>Read the barcode, weight and total from one physical sticker. The saved profile price is checked before the example is accepted.</Text>
+                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select & scan label photos</Text>}</Pressable>
+                        {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
+                        {!!trainingCodes.length && <View style={styles.panel}><Text style={styles.panelTitle}>Detected barcode labels</Text>{trainingCodes.map((item,index)=><Pressable key={item.barcode+index} onPress={()=>{setSampleBarcode(item.barcode);setSampleMessage("Selected "+item.barcode+". Enter the printed weight and total price below.");}} style={{padding:10,borderWidth:1,borderColor:colors.line,borderRadius:8,marginTop:6,flexDirection:"row",alignItems:"center"}}><Image source={{uri:item.photoUri}} style={{width:58,height:70,borderRadius:6,marginRight:10}} resizeMode="cover"/><View style={{flex:1}}><Text style={styles.panelText}>Label {index+1}</Text><Text style={styles.panelTitle}>{item.barcode}</Text></View><Ionicons name={sampleBarcode===item.barcode?"checkmark-circle":"chevron-forward"} size={20} color={colors.green}/></Pressable>)}</View>
                         <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
                         <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Printed weight (kg), e.g. 0.690" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
                         <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Printed total (BD), e.g. 3.105" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
