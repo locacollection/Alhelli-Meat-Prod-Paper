@@ -17,7 +17,7 @@
     },
     "android": {
       "package": "com.alhelli.meatproduction",
-      "versionCode": 2,
+      "versionCode": 3,
       "permissions": [
         "CAMERA"
       ],
