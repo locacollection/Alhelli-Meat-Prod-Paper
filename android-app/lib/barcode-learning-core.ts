@@ -1,0 +1,157 @@
+export type LearningProfileConfig = {
+  item_code: string;
+  product_name: string;
+  weight_step_grams: number;
+  unit_price_fils: number;
+  rounding_fils: number;
+  sample_price_tolerance_fils?: number;
+};
+export type LearningSample = { barcode: string; weight_grams: number; total_price_fils: number };
+export type LearningAnalysis = {
+  status: "collecting" | "ambiguous" | "proposed" | "validated";
+  error: string;
+  mode: string;
+  candidates: string[];
+  barcode_prefix: string;
+  sample_count: number;
+  holdout_count: number;
+  distinct_weights: number;
+  distinct_prices: number;
+};
+export const LEARNING_MODES: Record<string, string> = {
+  price5_verified: "5-digit price + verified internal check digit",
+  price5_unverified: "5-digit price; internal digit unknown",
+  price6: "6-digit encoded total price",
+  weight5: "5-digit encoded grams",
+  weight6: "6-digit encoded grams"
+};
+const EXPERIMENTAL = new Set(["price5_unverified"]);
+const KNOWN_MEAT_PREFIXES = new Set(["966777", "966780", "966781"]);
+const cleanBarcode = (value: string) => String(value || "").replace(/[\s-]/g, "");
+const distinct = (values: unknown[]) => new Set(values).size;
+
+export function validLearningBarcode(value: string): boolean {
+  const barcode = cleanBarcode(value);
+  if (!/^\d{13}$/.test(barcode)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(barcode[i]) * (i % 2 ? 3 : 1);
+  return Number(barcode[12]) === (10 - sum % 10) % 10;
+}
+
+export function learningPriceVerifier(fils: number): number | null {
+  if (!Number.isSafeInteger(fils) || fils < 0 || fils > 99999) return null;
+  const digits = String(fils).padStart(5, "0");
+  const fivePlus = [0,5,1,6,2,7,3,8,4,9], twoMinus = [0,2,4,6,8,9,1,3,5,7];
+  const fiveMinus = [0,5,9,4,8,3,7,2,6,1], inverse = [0,9,7,5,3,1,8,6,4,2];
+  const maps = [fivePlus,twoMinus,fiveMinus,fivePlus,twoMinus];
+  let sum = 0;
+  for (let i = 0; i < 5; i++) sum += maps[i][Number(digits[i])];
+  return inverse[(10 - sum % 10) % 10];
+}
+
+export function roundedLearningPrice(grams: number, rate: number, rounding = 5): number {
+  if (!Number.isSafeInteger(grams) || !Number.isSafeInteger(rate) || ![1,5].includes(rounding)) return NaN;
+  return Math.floor((grams * rate + rounding * 500) / (rounding * 1000)) * rounding;
+}
+
+export function checkLearningSample(sample: LearningSample, profile: LearningProfileConfig):
+  { ok: true; barcode: string; weight: number; price: number; prefix: string } |
+  { ok: false; reason: string } {
+  const barcode = cleanBarcode(sample.barcode);
+  if (!validLearningBarcode(barcode)) return { ok: false, reason: "Invalid barcode or EAN-13 check digit." };
+  const expectedPrefix = "96" + String(profile.item_code);
+  if (KNOWN_MEAT_PREFIXES.has(expectedPrefix) && barcode.slice(0,6) !== expectedPrefix)
+    return { ok: false, reason: "Barcode prefix " + barcode.slice(0,6) + " is not the " + expectedPrefix + " prefix for this item." };
+  const weight = Number(sample.weight_grams), price = Number(sample.total_price_fils);
+  if (!Number.isSafeInteger(weight) || weight < 1 || weight > 100000 || weight % profile.weight_step_grams !== 0)
+    return { ok: false, reason: "Weight must be a multiple of " + profile.weight_step_grams + " grams (max 100 kg)." };
+  if (!Number.isSafeInteger(price) || price < 0 || price > 999999)
+    return { ok: false, reason: "Enter the total price printed on this exact label." };
+  const expected = roundedLearningPrice(weight, profile.unit_price_fils, profile.rounding_fils);
+  const fishCodes = new Set(["6376","6668","7144"]);
+  const tolerance = fishCodes.has(String(profile.item_code)) ? 5 : Number(profile.sample_price_tolerance_fils || 0);
+  if (Math.abs(expected - price) > tolerance)
+    return { ok: false, reason: (weight / 1000).toFixed(3) + " kg × " + (profile.unit_price_fils / 1000).toFixed(3) +
+      " BD/kg gives " + (expected / 1000).toFixed(3) + " BD, not " + (price / 1000).toFixed(3) + " BD." };
+  return { ok: true, barcode, weight, price, prefix: barcode.slice(0,6) };
+}
+
+function candidateMatches(mode: string, sample: LearningSample): boolean {
+  const barcode = sample.barcode, weight = sample.weight_grams, price = sample.total_price_fils;
+  if (mode === "price5_verified")
+    return price <= 99999 && Number(barcode.slice(7,12)) === price && Number(barcode[6]) === learningPriceVerifier(price);
+  if (mode === "price5_unverified") return price <= 99999 && Number(barcode.slice(7,12)) === price;
+  if (mode === "price6") return price <= 999999 && Number(barcode.slice(6,12)) === price;
+  if (mode === "weight5") return weight <= 99999 && Number(barcode.slice(7,12)) === weight;
+  if (mode === "weight6") return weight <= 999999 && Number(barcode.slice(6,12)) === weight;
+  return false;
+}
+function candidateList(samples: LearningSample[]): string[] {
+  return Object.keys(LEARNING_MODES).filter(mode => samples.every(sample => candidateMatches(mode, sample)));
+}
+
+export function analyzeLearning(samples: LearningSample[], profile: LearningProfileConfig): LearningAnalysis {
+  const checks = samples.map((sample, index) => ({ ...checkLearningSample(sample, profile), index: index + 1 }));
+  const bad = checks.find(check => !check.ok);
+  if (bad && !bad.ok) return {
+    status: "collecting", error: "Sample " + bad.index + ": " + bad.reason,
+    mode: "unknown", candidates: [], barcode_prefix: "", sample_count: samples.length,
+    holdout_count: 0, distinct_weights: 0, distinct_prices: 0
+  };
+  const examples = checks.map(check => {
+    if (!check.ok) throw new Error("Invalid sample.");
+    return { barcode: check.barcode, weight_grams: check.weight, total_price_fils: check.price };
+  });
+  const prefix = examples[0]?.barcode.slice(0,6) || "";
+  if (examples.some(sample => sample.barcode.slice(0,6) !== prefix)) return {
+    status: "ambiguous", error: "These labels do not share the same first 6 digits. Train each barcode family separately.",
+    mode: "unknown", candidates: [], barcode_prefix: "", sample_count: examples.length,
+    holdout_count: 0, distinct_weights: distinct(examples.map(x=>x.weight_grams)),
+    distinct_prices: distinct(examples.map(x=>x.total_price_fils))
+  };
+  const repeated = new Map<string, {weight_grams:number;total_price_fils:number}>();
+  for (const sample of examples) {
+    const old = repeated.get(sample.barcode);
+    if (old && (old.weight_grams !== sample.weight_grams || old.total_price_fils !== sample.total_price_fils)) return {
+      status: "ambiguous", error: "The same barcode appears with different weights or prices. A barcode alone cannot uniquely recover the printed weight.",
+      mode: "unknown", candidates: [], barcode_prefix: prefix, sample_count: examples.length,
+      holdout_count: 0, distinct_weights: distinct(examples.map(x=>x.weight_grams)),
+      distinct_prices: distinct(examples.map(x=>x.total_price_fils))
+    };
+    repeated.set(sample.barcode, sample);
+  }
+  const distinctWeights = distinct(examples.map(x=>x.weight_grams));
+  const distinctPrices = distinct(examples.map(x=>x.total_price_fils));
+  const result: LearningAnalysis = {
+    status: "collecting", error: "", mode: "unknown", candidates: [], barcode_prefix: prefix,
+    sample_count: examples.length, holdout_count: 0, distinct_weights: distinctWeights, distinct_prices: distinctPrices
+  };
+  if (examples.length < 4 || repeated.size < 4 || distinctWeights < 3 || distinctPrices < 3) {
+    result.error = "Add at least 4 different barcodes, with 3 distinct weights and totals.";
+    result.candidates = candidateList(examples);
+    return result;
+  }
+  const train = examples.slice(0,3), holdout = examples.slice(3);
+  const trained = candidateList(train);
+  const tested = trained.filter(mode => holdout.every(sample => candidateMatches(mode, sample)));
+  const strong = tested.filter(mode => mode !== "price5_unverified");
+  const meaningful = strong.includes("price5_verified")
+    ? strong.filter(mode => mode !== "price6" || train.some(sample => Number(sample.barcode[6]) !== 0))
+    : strong;
+  const filtered = meaningful.includes("price5_verified")
+    ? meaningful.filter(mode => mode !== "price5_unverified") : meaningful;
+  result.candidates = filtered.length ? filtered : tested;
+  result.holdout_count = holdout.length;
+  if (result.candidates.length === 1) {
+    result.mode = result.candidates[0];
+    result.status = EXPERIMENTAL.has(result.mode) ? "proposed" : "validated";
+    if (result.status === "proposed") result.error = "Price suffix fits, but its internal verifier is unknown. This is only a proposal.";
+  } else if (result.candidates.length > 1) {
+    result.status = "ambiguous";
+    result.error = "Multiple barcode formats match these labels. Scan more different weights or prices.";
+  } else {
+    result.status = "ambiguous";
+    result.error = "No tested price or weight pattern explains all confirmed examples.";
+  }
+  return result;
+}
