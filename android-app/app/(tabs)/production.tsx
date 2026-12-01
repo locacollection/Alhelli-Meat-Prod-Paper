@@ -221,7 +221,7 @@ export default function ProductionScreen() {
           additions.push({
             id: String(id++),
             barcode: item.barcode,
-            ...inferOutputValues(item.value, selectedRecipe),
+            ...inferOutputValues(item.barcode, selectedRecipe),
             kind: "normal",
             sheetId: "",
             confirmed: false,
