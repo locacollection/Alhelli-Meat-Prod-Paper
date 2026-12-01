@@ -18,7 +18,6 @@ import {
 } from "../../lib/production-core";
 import { colors, radius, spacing } from "../../theme";
 import { buildProductionPaperHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
-import { parseProductionOcr, type OcrLabelCandidate } from "../../lib/production-ocr";
 
 type ProfileRow = {
   id: string; item_code: string; product_name: string; unit_price_fils: number;
@@ -27,16 +26,57 @@ type RecipeRow = {
   id: string; name: string; issue_profile_id: string; output_profile_ids: string[];
 };
 
-const TextRecognition: { recognize(uri: string): Promise<{ text: string }> } | null = (() => {
-  try { return require("@react-native-ml-kit/text-recognition").default; }
-  catch { return null; }
-})();
 
 const field = (value: string) => value.trim();
 const todayDate = () => {
   const now = new Date();
   return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
 };
+
+async function scanSheetBarcodes(uri: string, imageWidth: number, imageHeight: number): Promise<string[]> {
+  const collect = (items: Array<{ format: number; rawValue?: string; displayValue?: string; value?: string }>) => {
+    const counts = new Map<string, number>();
+    for (const item of items) {
+      if (item.format !== 32) continue;
+      const code = String(item.rawValue || item.displayValue || item.value || "").replace(/\\s/g, "");
+      if (/^\\d{13}$/.test(code)) counts.set(code, (counts.get(code) || 0) + 1);
+    }
+    return counts;
+  };
+  const passes: Map<string, number>[] = [];
+  passes.push(collect(await BarcodeScanning.scan(uri)));
+  if (imageWidth > 0 && imageHeight > 0) {
+    for (const grid of [2, 3]) {
+      const counts = new Map<string, number>();
+      for (let row = 0; row < grid; row++) {
+        for (let column = 0; column < grid; column++) {
+          const originX = Math.floor(column * imageWidth / grid);
+          const originY = Math.floor(row * imageHeight / grid);
+          const width = Math.max(1, Math.ceil((column + 1) * imageWidth / grid) - originX);
+          const height = Math.max(1, Math.ceil((row + 1) * imageHeight / grid) - originY);
+          try {
+            const crop = await ImageManipulator.manipulateAsync(uri, [{
+              crop: { originX, originY, width, height }
+            }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
+            const found = collect(await BarcodeScanning.scan(crop.uri));
+            for (const [code, count] of found) counts.set(code, (counts.get(code) || 0) + count);
+          } catch {
+            // Continue scanning the remaining tiles if one crop cannot be read.
+          }
+        }
+      }
+      passes.push(counts);
+    }
+  }
+  // The same physical sticker can be seen in the full image and tile passes.
+  // Use the largest occurrence count from any one pass to avoid counting it
+  // multiple times, while preserving repeated identical stickers in a sheet.
+  const maximum = new Map<string, number>();
+  for (const pass of passes) {
+    for (const [code, count] of pass) maximum.set(code, Math.max(maximum.get(code) || 0, count));
+  }
+  return [...maximum.entries()].flatMap(([code, count]) => Array.from({ length: count }, () => code));
+}
 
 export default function ProductionScreen() {
   const { configured, session } = useAuth();
@@ -52,8 +92,6 @@ export default function ProductionScreen() {
   const scanLineY = useRef(new Animated.Value(0)).current;
   const [scanned, setScanned] = useState(false);
   const [sheetScanning, setSheetScanning] = useState(false);
-  const [sheetOcrText, setSheetOcrText] = useState("");
-  const [sheetOcrLabels, setSheetOcrLabels] = useState<OcrLabelCandidate[]>([]);
   const [barcode, setBarcode] = useState("");
   const [weight, setWeight] = useState("");
   const [unit, setUnit] = useState("");
@@ -185,8 +223,6 @@ export default function ProductionScreen() {
       return;
     }
     setSheetScanning(true);
-    setSheetOcrText("");
-    setSheetOcrLabels([]);
     setMessage("Opening image…");
     try {
       let result: ImagePicker.ImagePickerResult;
@@ -208,20 +244,12 @@ export default function ProductionScreen() {
         setMessage("");
         return;
       }
-      setMessage("Reading barcodes and printed sticker text…");
-      const imageUri = result.assets[0].uri;
-      const [detected, recognized] = await Promise.all([
-        BarcodeScanning.scan(imageUri),
-        TextRecognition ? TextRecognition.recognize(imageUri).catch(() => null) : Promise.resolve(null)
-      ]);
-      const recognizedText = String(recognized?.text ?? "").trim();
-      setSheetOcrText(recognizedText);
-      setSheetOcrLabels(parseProductionOcr(recognizedText));
-      // Keep repeated values: two physical stickers can legitimately encode the same EAN-13.
-      const values = detected
-        .filter(item => item.format === 32) // ML Kit EAN_13 format
-        .map(item => String(item.value || "").replace(/\s/g, ""))
-        .filter(value => /^\d{13}$/.test(value));
+      setMessage("Locating and decoding EAN-13 barcodes across the sheet…");
+      const asset = result.assets[0];
+      const detected = await scanSheetBarcodes(asset.uri, asset.width, asset.height);
+      // Keep repeated stickers: the scanner merges overlapping scan passes by
+      // per-barcode occurrence count, rather than collapsing to unique values.
+      const values = detected;
       const decoded = values.map(value => ({ value, result: decodeBarcode(value, selectedRecipe) }));
       const containsInput = decoded.some(item =>
         !("error" in item.result) && item.result.code === selectedRecipe.issue.code
@@ -251,9 +279,8 @@ export default function ProductionScreen() {
       setSavedPaperId(null);
       const needsEditing = additions.filter(item => !item.weight || !item.unit || !item.printed).length;
       setMessage(
-        additions.length + " label(s) added for review." +
-        (needsEditing ? " " + needsEditing + " need printed values entered manually." : " Check each printed sticker and confirm it before totals are used.") +
-        (recognizedText ? " OCR also read printed text below. Match values to each physical sticker before confirming." : TextRecognition ? " Printed text could not be read clearly, so enter values manually." : " Install the updated app build to enable on-device OCR; enter printed values manually for now.")
+        additions.length + " label(s) detected from barcode data." +
+        (needsEditing ? " " + needsEditing + " have an ambiguous barcode-to-weight match and need manual review." : " Weight and price were derived from the barcode and saved rate history. Review each label before finalizing.")
       );
     } catch (error) {
       setMessage(error instanceof Error
@@ -506,28 +533,7 @@ export default function ProductionScreen() {
                       <Text style={styles.photoButtonText}>Choose photo</Text>
                     </Pressable>
                   </View>
-                  <Text style={styles.helper}>Crop the photo to the sticker sheet before scanning. The app detects EAN-13 labels and reads visible text on-device. Match OCR text to each sticker manually before confirming. Input/output batch order must still be scanned individually.</Text>
-                  {!!sheetOcrLabels.length && (
-                    <View style={styles.ocrPanel}>
-                      <Text style={styles.ocrTitle}>OCR label groups · manual matching required</Text>
-                      {sheetOcrLabels.map(label => (
-                        <View key={label.index} style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 9, marginTop: 9 }}>
-                          <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700", marginBottom: 5 }}>Label {label.index}: {label.product}</Text>
-                          <Text style={styles.ocrBody}>
-                            Weight: {label.weightKg ?? "Not read"} kg · Unit: {label.unitPriceBd ?? "Not read"} BD/kg
-                            {"\n"}Total: {label.totalBd ?? "Not read"} BD
-                            {"\n"}Packed: {label.packedDate ?? "Not read"} · Use by: {label.useByDate ?? "Not read"}
-                          </Text>
-                          <Text style={{ color: label.arithmetic === "matches" ? colors.green : label.arithmetic === "mismatch" ? colors.danger : colors.muted, fontSize: 10, fontWeight: "700", marginTop: 5 }}>
-                            {label.arithmetic === "matches" ? "Arithmetic matches at 5-fils rounding" : label.arithmetic === "mismatch" ? "Arithmetic mismatch, check values" : "Arithmetic could not be checked"}
-                          </Text>
-                          {!!label.notes.length && <Text style={{ color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 4 }}>{label.notes.join(" ")}</Text>}
-                        </View>
-                      ))}
-                      <Text style={styles.helper}>Groups are split by recognized product headings, not barcode position. Match each group to its physical sticker yourself. Nothing is copied into production totals automatically.</Text>
-                    </View>
-                  )}
-                  {!!sheetOcrText && <View style={styles.ocrPanel}><Text style={styles.ocrTitle}>Full OCR text</Text><Text selectable style={styles.ocrBody}>{sheetOcrText}</Text></View>}
+                  <Text style={styles.helper}>The app scans EAN-13 barcodes across the full sheet and multiple image sections. Weight and price are derived from barcode data and saved rate history. Input/output batch order must still be scanned individually.</Text>
                   <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Printed weight (kg), e.g. 5.995" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Unit price (BD/kg), outputs only" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="Total price (BD), outputs only" placeholderTextColor={colors.muted} />
@@ -717,7 +723,4 @@ const styles = StyleSheet.create({
   cameraInstruction: { color: "#E8EEE9", fontSize: 13, textAlign: "center", lineHeight: 20 },
   cancelCamera: { paddingHorizontal: 20, paddingVertical: 12, borderRadius: 14, backgroundColor: "#263C31", marginTop: 16 },
   cancelText: { color: "#fff", fontWeight: "700" },
-  ocrPanel: { marginTop: 10, padding: 12, borderRadius: radius.md, backgroundColor: colors.greenSoft, borderWidth: 1, borderColor: colors.line },
-  ocrTitle: { color: colors.green, fontSize: 12, fontWeight: "800", marginBottom: 6 },
-  ocrBody: { color: colors.ink, fontSize: 12, lineHeight: 18 }
 });
