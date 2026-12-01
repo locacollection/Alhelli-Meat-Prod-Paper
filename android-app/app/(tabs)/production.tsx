@@ -201,7 +201,7 @@ export default function ProductionScreen() {
         });
       } else {
         result = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: false
+          mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false
         });
       }
       if (result.canceled || !result.assets[0]) {
