@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, Modal, Pressable, ScrollView, Share, StyleSheet,
+  ActivityIndicator, Alert, Animated, Modal, Pressable, ScrollView, Share, StyleSheet,
   Text, TextInput, View
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -68,6 +68,7 @@ function decodeProfile(barcode: string, profile: Profile): { weight: number | nu
 export default function BarcodeTesterScreen() {
   const { session } = useAuth();
   const [permission, requestPermission] = useCameraPermissions();
+  const scanLineY = useRef(new Animated.Value(0)).current;
   const [barcode, setBarcode] = useState("");
   const [checking, setChecking] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -192,6 +193,17 @@ export default function BarcodeTesterScreen() {
   }, [session?.user?.id, checking]);
 
   useEffect(() => { setMatches([]); setNotes([]); setResultBarcode(""); }, [session?.user?.id]);
+  useEffect(() => {
+    if (!cameraOpen) { scanLineY.stopAnimation(); scanLineY.setValue(0); return; }
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(scanLineY, { toValue: 88, duration: 1250, useNativeDriver: true }),
+      Animated.timing(scanLineY, { toValue: 0, duration: 1250, useNativeDriver: true })
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [cameraOpen, scanLineY]);
+
+
 
   async function openCamera() {
     if (!permission?.granted) {
@@ -271,7 +283,7 @@ export default function BarcodeTesterScreen() {
           <View style={styles.cameraHeader}><Text style={styles.cameraTitle}>Scan a barcode</Text><Pressable onPress={() => setCameraOpen(false)}><Ionicons name="close" size={27} color="#fff" /></Pressable></View>
           <View style={styles.cameraStage}>
             <CameraView style={StyleSheet.absoluteFill} facing="back" onBarcodeScanned={scanned ? undefined : onBarcode} barcodeScannerSettings={{ barcodeTypes: ["ean13"] }} />
-            <View pointerEvents="none" style={styles.scanFrame}><View style={styles.scanLaser} /></View>
+            <View pointerEvents="none" style={styles.scanFrame}><Animated.View style={[styles.scanLaser, { transform: [{ translateY: scanLineY }] }]} /></View>
           </View>
           <Text style={styles.cameraHelp}>Hold one complete EAN-13 barcode inside the frame.</Text>
           <Pressable onPress={() => setCameraOpen(false)} style={styles.cancel}><Text style={styles.cancelText}>Cancel scanning</Text></Pressable>
