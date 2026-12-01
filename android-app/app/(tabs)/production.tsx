@@ -673,5 +673,8 @@ const styles = StyleSheet.create({
   cameraFooter: { padding: 22, alignItems: "center" },
   cameraInstruction: { color: "#E8EEE9", fontSize: 13, textAlign: "center", lineHeight: 20 },
   cancelCamera: { paddingHorizontal: 20, paddingVertical: 12, borderRadius: 14, backgroundColor: "#263C31", marginTop: 16 },
-  cancelText: { color: "#fff", fontWeight: "700" }
+  cancelText: { color: "#fff", fontWeight: "700" },
+  ocrPanel: { marginTop: 10, padding: 12, borderRadius: radius.md, backgroundColor: colors.greenSoft, borderWidth: 1, borderColor: colors.line },
+  ocrTitle: { color: colors.green, fontSize: 12, fontWeight: "800", marginBottom: 6 },
+  ocrBody: { color: colors.ink, fontSize: 12, lineHeight: 18 }
 });
