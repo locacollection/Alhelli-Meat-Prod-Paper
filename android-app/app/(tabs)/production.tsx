@@ -93,6 +93,7 @@ export default function ProductionScreen() {
   const scanLineY = useRef(new Animated.Value(0)).current;
   const [scanned, setScanned] = useState(false);
   const [sheetScanning, setSheetScanning] = useState(false);
+  const [sheetScanProgress, setSheetScanProgress] = useState({ current: 0, total: 0 });
   const [barcode, setBarcode] = useState("");
   const [weight, setWeight] = useState("");
   const [unit, setUnit] = useState("");
@@ -213,10 +214,7 @@ export default function ProductionScreen() {
   async function scanSheetPhoto(source: "camera" | "library") {
     if (!selectedRecipe || sheetScanning) return;
     if (entryKind === "input") {
-      Alert.alert(
-        "Input batch photo scanning",
-        "For input-to-output batches, scan each sticker individually for now. The photo scanner does not yet preserve the physical order of labels."
-      );
+      Alert.alert("Input batch photo scanning", "For input-to-output batches, scan each sticker individually for now. The photo scanner does not yet preserve the physical order of labels.");
       return;
     }
     if (editingId) {
@@ -224,7 +222,8 @@ export default function ProductionScreen() {
       return;
     }
     setSheetScanning(true);
-    setMessage("Opening image…");
+    setSheetScanProgress({ current: 0, total: 0 });
+    setMessage("Opening image selection…");
     try {
       let result: ImagePicker.ImagePickerResult;
       if (source === "camera") {
@@ -233,130 +232,55 @@ export default function ProductionScreen() {
           Alert.alert("Camera permission needed", "Allow camera access to photograph a production sheet.");
           return;
         }
-        result = await ImagePicker.launchCameraAsync({
-          mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false
-        });
+        result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false });
       } else {
-        result = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false
-        });
+        result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: false, allowsMultipleSelection: true, selectionLimit: 20 });
       }
-      if (result.canceled || !result.assets[0]) {
-        setMessage("");
-        return;
-      }
-      setMessage("Locating and decoding EAN-13 barcodes across the sheet…");
-      const asset = result.assets[0];
-      const detected = await scanSheetBarcodes(asset.uri, asset.width, asset.height);
-      // Keep repeated stickers: the scanner merges overlapping scan passes by
-      // per-barcode occurrence count, rather than collapsing to unique values.
-      const values = detected;
-      const decoded = values.map(value => ({ value, result: decodeBarcode(value, selectedRecipe) }));
-      const containsInput = decoded.some(item =>
-        !("error" in item.result) && item.result.code === selectedRecipe.issue.code
-      );
-      if (containsInput) {
-        setMessage("This photo contains a recipe-input barcode. No labels were added. Use individual scanning for input-to-output batches so pairing stays correct.");
-        return;
-      }
-      const valid = decoded.filter(item => !("error" in item.result));
+      if (result.canceled || !result.assets?.length) { setMessage(""); return; }
+      const assets = result.assets;
+      setSheetScanProgress({ current: 0, total: assets.length });
       let id = nextId;
-      const additions: LabelEntry[] = valid.map(item => ({
-        id: String(id++),
-        barcode: item.value,
-        ...inferOutputValues(item.value, selectedRecipe),
-        kind: "normal",
-        sheetId: "",
-        confirmed: false
-      }));
+      const additions: LabelEntry[] = [];
+      let imageBarcodeCount = 0;
+      for (let index = 0; index < assets.length; index++) {
+        const asset = assets[index];
+        setSheetScanProgress({ current: index + 1, total: assets.length });
+        setMessage("Scanning photo " + (index + 1) + " of " + assets.length + " for barcodes…");
+        const detected = await scanSheetBarcodes(asset.uri, asset.width, asset.height);
+        const decoded = detected.map(value => ({ value, result: decodeBarcode(value, selectedRecipe) }));
+        imageBarcodeCount += detected.length;
+        if (decoded.some(item => !("error" in item.result) && item.result.code === selectedRecipe.issue.code)) continue;
+        const valid = decoded.filter(item => !("error" in item.result));
+        for (const item of valid) {
+          additions.push({
+            id: String(id++),
+            barcode: item.value,
+            ...inferOutputValues(item.value, selectedRecipe),
+            kind: "normal",
+            sheetId: "",
+            confirmed: false,
+            photoUri: asset.uri
+          });
+        }
+      }
       if (!additions.length) {
-        setMessage(values.length
-          ? "No valid recipe output barcodes were found in this photo."
-          : "No EAN-13 barcodes were detected. Try a sharper, well-lit photo with the full labels in view.");
+        setMessage(imageBarcodeCount
+          ? "No valid recipe output labels were found across the selected photos. Input barcodes are skipped."
+          : "No EAN-13 barcodes were detected in the selected photos.");
         return;
       }
       setEntries(current => [...current, ...additions]);
       setNextId(id);
       setSavedPaperId(null);
       const needsEditing = additions.filter(item => !item.weight || !item.unit || !item.printed).length;
-      setMessage(
-        additions.length + " label(s) detected from barcode data." +
-        (needsEditing ? " " + needsEditing + " have an ambiguous barcode-to-weight match and need manual review." : " Weight and price were derived from the barcode and saved rate history. Review each label before finalizing.")
-      );
+      setMessage(additions.length + " label(s) detected across " + assets.length + " photo(s)." +
+        (needsEditing ? " " + needsEditing + " have ambiguous barcode-to-weight matches and need manual review." : " Weight and price were derived from barcode data and saved rate history. Review each label before finalizing."));
     } catch (error) {
-      setMessage(error instanceof Error
-        ? "Photo scan failed: " + error.message
-        : "Photo scan failed. Use the individual barcode scanner instead.");
+      setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
     } finally {
       setSheetScanning(false);
+      setSheetScanProgress({ current: 0, total: 0 });
     }
-  }
-
-  function resetLabelFields() {
-    setBarcode("");
-    setWeight("");
-    setUnit("");
-    setPrinted("");
-    setEditingId(null);
-  }
-
-  function addLabel() {
-    if (!selectedRecipe) return;
-    const decoded = decodeBarcode(barcode, selectedRecipe);
-    if ("error" in decoded) {
-      setMessage(decoded.error);
-      return;
-    }
-    const kind = decoded.code === selectedRecipe.issue.code ? "input" : entryKind;
-    const entry: LabelEntry = {
-      id: editingId ?? String(nextId),
-      barcode: decoded.barcode,
-      weight: field(weight),
-      unit: field(unit),
-      printed: field(printed),
-      kind,
-      sheetId: kind === "input" ? batchId.trim() || "Input batch 1" : "",
-      confirmed: false
-    };
-    const validation = verifyProductionLabel(entry, selectedRecipe);
-    if (!validation.ok) {
-      setMessage(validation.reason);
-      return;
-    }
-    setSavedPaperId(null);
-    if (editingId) {
-      setEntries(current => current.map(item => item.id === editingId ? entry : item));
-      setMessage("Corrections saved. Review the sticker and confirm it before using the totals.");
-    } else {
-      setEntries(current => [...current, entry]);
-      setNextId(n => n + 1);
-      setMessage("Label added. Check its printed values, then confirm it below.");
-    }
-    resetLabelFields();
-  }
-
-  function editLabel(entry: LabelEntry) {
-    setSavedPaperId(null);
-    setBarcode(entry.barcode);
-    setWeight(entry.weight);
-    setUnit(entry.unit);
-    setPrinted(entry.printed);
-    setEntryKind(entry.kind);
-    setBatchId(entry.sheetId || "Input batch 1");
-    setEditingId(entry.id);
-    setMessage("Edit the values against the physical sticker, then save corrections.");
-  }
-
-  function confirmLabel(entry: LabelEntry) {
-    if (!selectedRecipe) return;
-    const validation = verifyProductionLabel(entry, selectedRecipe);
-    if (!validation.ok) {
-      setMessage(validation.reason);
-      return;
-    }
-    setEntries(current => current.map(item => item.id === entry.id ? { ...item, confirmed: true } : item));
-    setSavedPaperId(null);
-    setMessage("Label confirmed and included in the production totals.");
   }
 
   async function attachLabelReference(entry: LabelEntry, source: "camera" | "library") {
@@ -534,7 +458,7 @@ export default function ProductionScreen() {
                       <Text style={styles.photoButtonText}>Choose photo</Text>
                     </Pressable>
                   </View>
-                  <Text style={styles.helper}>The app scans EAN-13 barcodes across the full sheet and multiple image sections. Weight and price are derived from barcode data and saved rate history. Input/output batch order must still be scanned individually.</Text>
+                  <Text style={styles.helper}>Select multiple label photos at once. Barcode detection runs across each photo and its image tiles. Weight and price are derived from barcode data and saved rate history.</Text>
                   <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Printed weight (kg), e.g. 5.995" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Unit price (BD/kg), outputs only" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="Total price (BD), outputs only" placeholderTextColor={colors.muted} />
