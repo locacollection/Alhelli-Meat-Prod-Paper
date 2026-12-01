@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, Modal, Platform, Pressable,
+  ActivityIndicator, Alert, Animated, Modal, Platform, Pressable,
   ScrollView, StyleSheet, Text, TextInput, View
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -43,6 +43,7 @@ export default function ProductionScreen() {
   const [password, setPassword] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const scanLineY = useRef(new Animated.Value(0)).current;
   const [scanned, setScanned] = useState(false);
   const [sheetScanning, setSheetScanning] = useState(false);
   const [sheetOcrText, setSheetOcrText] = useState("");
@@ -123,6 +124,16 @@ export default function ProductionScreen() {
   }, [session?.user?.id]);
 
   useEffect(() => { void loadRecipes(); }, [loadRecipes]);
+
+  useEffect(() => {
+    if (!cameraOpen) { scanLineY.stopAnimation(); scanLineY.setValue(0); return; }
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(scanLineY, { toValue: 154, duration: 1450, useNativeDriver: true }),
+      Animated.timing(scanLineY, { toValue: 0, duration: 1450, useNativeDriver: true })
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [cameraOpen, scanLineY]);
 
   async function handleSignIn() {
     if (!supabase) return;
@@ -560,8 +571,15 @@ export default function ProductionScreen() {
             <Text style={styles.cameraHeading}>Scan product barcode</Text>
             <Pressable onPress={() => setCameraOpen(false)}><Ionicons name="close" size={28} color="#fff" /></Pressable>
           </View>
-          <CameraView style={styles.cameraPreview} facing="back" onBarcodeScanned={scanned ? undefined : handleBarcodeRead}
-            barcodeScannerSettings={{ barcodeTypes: ["ean13"] }} />
+          <View style={styles.cameraStage}>
+            <CameraView style={styles.cameraPreview} facing="back" onBarcodeScanned={scanned ? undefined : handleBarcodeRead}
+              barcodeScannerSettings={{ barcodeTypes: ["ean13"] }} />
+            <View pointerEvents="none" style={styles.scanFrame}>
+              <View style={styles.scanCornerTopLeft} /><View style={styles.scanCornerTopRight} />
+              <View style={styles.scanCornerBottomLeft} /><View style={styles.scanCornerBottomRight} />
+              <Animated.View style={[styles.scanLaser, { transform: [{ translateY: scanLineY }] }]} />
+            </View>
+          </View>
           <View style={styles.cameraFooter}>
             <Text style={styles.cameraInstruction}>Hold one EAN-13 product label inside the camera view.</Text>
             <Pressable style={styles.cancelCamera} onPress={() => setCameraOpen(false)}><Text style={styles.cancelText}>Cancel scanning</Text></Pressable>
@@ -639,7 +657,14 @@ const styles = StyleSheet.create({
   cameraScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
   cameraHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 20, paddingBottom: 18 },
   cameraHeading: { color: "#fff", fontSize: 18, fontWeight: "700" },
-  cameraPreview: { flex: 1 },
+  cameraStage: { flex: 1, position: "relative", alignItems: "center", justifyContent: "center" },
+  cameraPreview: { ...StyleSheet.absoluteFillObject },
+  scanFrame: { width: "82%", height: 170, borderWidth: 1, borderColor: "rgba(255,255,255,0.28)", borderRadius: 12, overflow: "hidden" },
+  scanLaser: { position: "absolute", left: 0, right: 0, top: 0, height: 2, backgroundColor: "#65F2A1", shadowColor: "#65F2A1", shadowOpacity: 0.9, shadowRadius: 8, elevation: 4 },
+  scanCornerTopLeft: { position: "absolute", top: -1, left: -1, width: 22, height: 22, borderTopWidth: 4, borderLeftWidth: 4, borderColor: "#65F2A1", zIndex: 2 },
+  scanCornerTopRight: { position: "absolute", top: -1, right: -1, width: 22, height: 22, borderTopWidth: 4, borderRightWidth: 4, borderColor: "#65F2A1", zIndex: 2 },
+  scanCornerBottomLeft: { position: "absolute", bottom: -1, left: -1, width: 22, height: 22, borderBottomWidth: 4, borderLeftWidth: 4, borderColor: "#65F2A1", zIndex: 2 },
+  scanCornerBottomRight: { position: "absolute", bottom: -1, right: -1, width: 22, height: 22, borderBottomWidth: 4, borderRightWidth: 4, borderColor: "#65F2A1", zIndex: 2 },
   cameraFooter: { padding: 22, alignItems: "center" },
   cameraInstruction: { color: "#E8EEE9", fontSize: 13, textAlign: "center", lineHeight: 20 },
   cancelCamera: { paddingHorizontal: 20, paddingVertical: 12, borderRadius: 14, backgroundColor: "#263C31", marginTop: 16 },
