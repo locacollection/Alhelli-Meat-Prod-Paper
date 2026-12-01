@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../providers/auth-provider";
 import { supabase } from "../lib/supabase";
@@ -129,8 +129,8 @@ export default function BarcodeCatalogScreen() {
           <Text selectable style={styles.barcode}>{result.ean13}</Text>
           <View style={styles.resultRow}><Text style={styles.body}>Weight</Text><Text style={styles.resultValue}>{kg(result.weight_grams)}</Text></View>
           <View style={styles.resultRow}><Text style={styles.body}>Total price</Text><Text style={styles.resultValue}>{money(result.total_price_fils)}</Text></View>
-          <Pressable onPress={() => void import("expo-clipboard").then(module => module.setStringAsync(result.ean13)).catch(() => setError("Clipboard is unavailable on this build."))} style={styles.copyButton}>
-            <Ionicons name="copy-outline" size={17} color={colors.green} /><Text style={styles.copyText}>Copy barcode</Text>
+          <Pressable onPress={() => void Share.share({ message: result.ean13 })} style={styles.copyButton}>
+            <Ionicons name="copy-outline" size={17} color={colors.green} /><Text style={styles.copyText}>Share barcode</Text>
           </Pressable>
           <Text style={styles.helper}>Check the physical label and current item price. A catalog match does not guarantee checkout acceptance.</Text>
         </View>
