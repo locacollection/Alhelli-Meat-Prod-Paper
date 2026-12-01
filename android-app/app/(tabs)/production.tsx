@@ -308,6 +308,64 @@ export default function ProductionScreen() {
     }
   }
 
+  function resetLabelFields() {
+    setBarcode("");
+    setWeight("");
+    setUnit("");
+    setPrinted("");
+    setEditingId(null);
+  }
+
+  function addLabel() {
+    if (!selectedRecipe) return;
+    const decoded = decodeBarcode(barcode, selectedRecipe);
+    if ("error" in decoded) { setMessage(decoded.error); return; }
+    const kind = decoded.code === selectedRecipe.issue.code ? "input" : entryKind;
+    const entry: LabelEntry = {
+      id: editingId ?? String(nextId),
+      barcode: decoded.barcode,
+      weight: field(weight),
+      unit: field(unit),
+      printed: field(printed),
+      kind,
+      sheetId: kind === "input" ? batchId.trim() || "Input batch 1" : "",
+      confirmed: false
+    };
+    const validation = verifyProductionLabel(entry, selectedRecipe);
+    if (!validation.ok) { setMessage(validation.reason); return; }
+    setSavedPaperId(null);
+    if (editingId) {
+      setEntries(current => current.map(item => item.id === editingId ? entry : item));
+      setMessage("Corrections saved. Review the sticker and confirm it before using the totals.");
+    } else {
+      setEntries(current => [...current, entry]);
+      setNextId(n => n + 1);
+      setMessage("Label added. Check its printed values, then confirm it below.");
+    }
+    resetLabelFields();
+  }
+
+  function editLabel(entry: LabelEntry) {
+    setSavedPaperId(null);
+    setBarcode(entry.barcode);
+    setWeight(entry.weight);
+    setUnit(entry.unit);
+    setPrinted(entry.printed);
+    setEntryKind(entry.kind);
+    setBatchId(entry.sheetId || "Input batch 1");
+    setEditingId(entry.id);
+    setMessage("Edit the values against the physical sticker, then save corrections.");
+  }
+
+  function confirmLabel(entry: LabelEntry) {
+    if (!selectedRecipe) return;
+    const validation = verifyProductionLabel(entry, selectedRecipe);
+    if (!validation.ok) { setMessage(validation.reason); return; }
+    setEntries(current => current.map(item => item.id === entry.id ? { ...item, confirmed: true } : item));
+    setSavedPaperId(null);
+    setMessage("Label confirmed and included in the production totals.");
+  }
+
   function clearPaper() {
     Alert.alert("Start a new production paper?", "All labels entered in this unsaved paper will be cleared.", [
       { text: "Cancel", style: "cancel" },
