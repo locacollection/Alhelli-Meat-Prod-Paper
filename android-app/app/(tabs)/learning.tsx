@@ -168,8 +168,8 @@ export default function LearningScreen() {
         const detected=await BarcodeScanning.scan(asset.uri);
         for(const item of detected){
           if(item.format!==32) continue;
-          const barcode=String(item.rawValue || item.displayValue || item.value || "").replace(/\\s/g,"");
-          if(/^\\d{13}$/.test(barcode) && !candidates.some(x=>x.barcode===barcode && x.photoUri===asset.uri)) candidates.push({barcode,photoUri:asset.uri});
+          const barcode=String(item.rawValue || item.displayValue || item.value || "").replace(/\s/g,"");
+          if(/^\d{13}$/.test(barcode) && !candidates.some(x=>x.barcode===barcode && x.photoUri===asset.uri)) candidates.push({barcode,photoUri:asset.uri});
         }
       }
       setTrainingCodes(candidates);
