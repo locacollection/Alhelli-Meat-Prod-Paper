@@ -375,7 +375,28 @@ export default function LearningScreen() {
                         <Text style={styles.panelText}>Read the barcode, weight and total from one physical sticker. The saved profile price is checked before the example is accepted.</Text>
                         <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select & scan label photos</Text>}</Pressable>
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
-                        {!!trainingCodes.length && <View style={styles.panel}><Text style={styles.panelTitle}>Detected barcode labels</Text>{trainingCodes.map((item,index)=><Pressable key={item.barcode+index} onPress={()=>{setSampleBarcode(item.barcode);setSampleMessage("Selected "+item.barcode+". Enter the printed weight and total price below.");}} style={{padding:10,borderWidth:1,borderColor:colors.line,borderRadius:8,marginTop:6,flexDirection:"row",alignItems:"center"}}><Image source={{uri:item.photoUri}} style={{width:58,height:70,borderRadius:6,marginRight:10}} resizeMode="cover"/><View style={{flex:1}}><Text style={styles.panelText}>Label {index+1}</Text><Text style={styles.panelTitle}>{item.barcode}</Text></View><Ionicons name={sampleBarcode===item.barcode?"checkmark-circle":"chevron-forward"} size={20} color={colors.green}/></Pressable>)}</View>
+                        {!!trainingCodes.length && (
+                          <View style={styles.panel}>
+                            <Text style={styles.panelTitle}>Detected barcode labels</Text>
+                            {trainingCodes.map((item, index) => (
+                              <Pressable
+                                key={item.barcode + index}
+                                onPress={() => {
+                                  setSampleBarcode(item.barcode);
+                                  setSampleMessage("Selected " + item.barcode + ". Enter the printed weight and total price below.");
+                                }}
+                                style={{ padding: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 8, marginTop: 6, flexDirection: "row", alignItems: "center" }}
+                              >
+                                <Image source={{ uri: item.photoUri }} style={{ width: 58, height: 70, borderRadius: 6, marginRight: 10 }} resizeMode="cover" />
+                                <View style={{ flex: 1 }}>
+                                  <Text style={styles.panelText}>Label {index + 1}</Text>
+                                  <Text style={styles.panelTitle}>{item.barcode}</Text>
+                                </View>
+                                <Ionicons name={sampleBarcode === item.barcode ? "checkmark-circle" : "chevron-forward"} size={20} color={colors.green} />
+                              </Pressable>
+                            ))}
+                          </View>
+                        )}
                         <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
                         <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Printed weight (kg), e.g. 0.690" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
                         <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Printed total (BD), e.g. 3.105" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
