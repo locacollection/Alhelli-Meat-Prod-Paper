@@ -115,14 +115,15 @@ export default function BarcodeTesterScreen() {
         const grams = Number(row.weight_grams), total = Number(row.total_price_fils);
         const rate = Number(profile.unit_price_fils);
         const matchesPrice = roundedPrice(grams, rate, Number(profile.rounding_fils)) === total;
-        const verified = row.verified_from_label === true && matchesPrice &&
+        const prefixMatches = !profile.barcode_prefix || value.startsWith(profile.barcode_prefix);
+        const verified = row.verified_from_label === true && matchesPrice && prefixMatches &&
           grams % Number(profile.weight_step_grams) === 0;
         next.push({
           key: "training:" + profile.id + ":" + grams + ":" + total,
           source: verified ? "Confirmed training label" : "Saved training example · review",
           title: profile.product_name, itemCode: profile.item_code,
           weightGrams: grams, pieces: null, unitRate: rate, totalFils: total,
-          verified, note: matchesPrice ? "Exact barcode found in saved training labels. Compare the physical sticker." : "Stored weight and total conflict with the saved profile price."
+          verified, note: !prefixMatches ? "Saved training label prefix conflicts with this profile. Review the original record." : matchesPrice ? "Exact barcode found in saved training labels. Compare the physical sticker." : "Stored weight and total conflict with the saved profile price."
         });
       }
 
