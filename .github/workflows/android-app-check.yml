@@ -1,4 +1,5 @@
 name: Android app checks
+# Validates the native ML Kit barcode bounds integration before release packaging.
 
 on:
   workflow_dispatch:
