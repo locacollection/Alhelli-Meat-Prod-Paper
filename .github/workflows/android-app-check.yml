@@ -49,7 +49,7 @@ jobs:
             exit 0
           fi
 
-          if git diff --name-only "${BASE_SHA}" "${GITHUB_SHA}" | grep -Eq '^(\.github/workflows/android-app-check\.yml|android-app/(app\.json|app\.config\..*|eas\.json|package\.json|package-lock\.json|babel\.config\..*|metro\.config\..*|plugins/.*|android/.*|assets/(icon|adaptive-icon|splash).* ))
+          echo "native=true" >> "$GITHUB_OUTPUT"
             echo "Native project files changed. APK build required."
             echo "native=true" >> "$GITHUB_OUTPUT"
           else
