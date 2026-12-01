@@ -63,6 +63,14 @@ jobs:
         run: npx expo prebuild --platform android --no-install
       - name: Inspect Android autolinking
         run: npx expo-modules-autolinking resolve --platform android
+      - name: Configure Gradle memory for CI
+        run: |
+          sed -i '/^org.gradle.jvmargs=/d' android/gradle.properties
+          cat >> android/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          kotlin.compiler.execution.strategy=in-process
+          EOF
       - name: Build standalone release APK
         run: cd android && chmod +x gradlew && ./gradlew --no-daemon --console=plain assembleRelease
       - name: Upload standalone release APK
