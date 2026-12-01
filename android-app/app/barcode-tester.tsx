@@ -133,10 +133,10 @@ export default function BarcodeTesterScreen() {
         next.push({
           key: "custom:" + row.barcode + ":" + code,
           source: "Exact saved barcode", title: String(row.product_name || "Saved item"), itemCode: code,
-          weightGrams: pieces === null ? Number(row.weight_grams) : null,
+          weightGrams: pieces === null && row.weight_grams !== null && row.weight_grams !== undefined ? Number(row.weight_grams) : null,
           pieces: Number.isInteger(pieces) ? pieces : null,
-          unitRate: Number.isInteger(Number(row.unit_price_fils)) ? Number(row.unit_price_fils) : null,
-          totalFils: Number.isInteger(Number(row.total_price_fils)) ? Number(row.total_price_fils) : null,
+          unitRate: row.unit_price_fils !== null && row.unit_price_fils !== undefined && Number.isInteger(Number(row.unit_price_fils)) ? Number(row.unit_price_fils) : null,
+          totalFils: row.total_price_fils !== null && row.total_price_fils !== undefined && Number.isInteger(Number(row.total_price_fils)) ? Number(row.total_price_fils) : null,
           verified: false, note: "Exact database record. This is not an independent reading of the current sticker."
         });
       }
