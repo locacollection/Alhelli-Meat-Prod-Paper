@@ -6,6 +6,7 @@ import {
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
+import TextRecognition from "@react-native-ml-kit/text-recognition";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Ionicons } from "@expo/vector-icons";
@@ -44,6 +45,7 @@ export default function ProductionScreen() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [scanned, setScanned] = useState(false);
   const [sheetScanning, setSheetScanning] = useState(false);
+  const [sheetOcrText, setSheetOcrText] = useState("");
   const [barcode, setBarcode] = useState("");
   const [weight, setWeight] = useState("");
   const [unit, setUnit] = useState("");
@@ -165,6 +167,7 @@ export default function ProductionScreen() {
       return;
     }
     setSheetScanning(true);
+    setSheetOcrText("");
     setMessage("Opening image…");
     try {
       let result: ImagePicker.ImagePickerResult;
@@ -186,8 +189,14 @@ export default function ProductionScreen() {
         setMessage("");
         return;
       }
-      setMessage("Reading EAN-13 barcodes from the photo…");
-      const detected = await BarcodeScanning.scan(result.assets[0].uri);
+      setMessage("Reading barcodes and printed sticker text…");
+      const imageUri = result.assets[0].uri;
+      const [detected, recognized] = await Promise.all([
+        BarcodeScanning.scan(imageUri),
+        TextRecognition.recognize(imageUri).catch(() => null)
+      ]);
+      const recognizedText = String(recognized?.text ?? "").trim();
+      setSheetOcrText(recognizedText);
       // Keep repeated values: two physical stickers can legitimately encode the same EAN-13.
       const values = detected
         .filter(item => item.format === 32) // ML Kit EAN_13 format
@@ -223,7 +232,8 @@ export default function ProductionScreen() {
       const needsEditing = additions.filter(item => !item.weight || !item.unit || !item.printed).length;
       setMessage(
         additions.length + " label(s) added for review." +
-        (needsEditing ? " " + needsEditing + " need printed values entered manually." : " Check each printed sticker and confirm it before totals are used.")
+        (needsEditing ? " " + needsEditing + " need printed values entered manually." : " Check each printed sticker and confirm it before totals are used.") +
+        (recognizedText ? " OCR also read printed text below. Match values to each physical sticker before confirming." : " Printed text could not be read clearly, so enter values manually.")
       );
     } catch (error) {
       setMessage(error instanceof Error
@@ -461,7 +471,8 @@ export default function ProductionScreen() {
                       <Text style={styles.photoButtonText}>Choose photo</Text>
                     </Pressable>
                   </View>
-                  <Text style={styles.helper}>Photo scanning currently supports normal output labels. Input/output batch order must be scanned individually.</Text>
+                  <Text style={styles.helper}>Sheet scanning detects EAN-13 labels and reads visible printed text on-device. Match OCR text to each sticker manually before confirming. Input/output batch order must still be scanned individually.</Text>
+                  {!!sheetOcrText && <View style={styles.ocrPanel}><Text style={styles.ocrTitle}>Text detected on sheet</Text><Text selectable style={styles.ocrBody}>{sheetOcrText}</Text></View>}
                   <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Printed weight (kg), e.g. 5.995" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Unit price (BD/kg), outputs only" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="Total price (BD), outputs only" placeholderTextColor={colors.muted} />
