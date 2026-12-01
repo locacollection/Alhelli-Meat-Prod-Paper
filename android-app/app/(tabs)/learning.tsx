@@ -438,6 +438,7 @@ const styles = StyleSheet.create({
   primaryButtonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
   disabled: { opacity: 0.5 },
   error: { color: colors.danger, fontSize: 12, lineHeight: 18, marginTop: 10 },
+  success: { color: colors.green, fontSize: 12, lineHeight: 18, marginTop: 10 },
   link: { color: colors.green, fontSize: 12, fontWeight: "700", marginTop: 10 },
   loading: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 22 },
   footer: { color: colors.muted, fontSize: 9, fontWeight: "700", letterSpacing: 0.6, textAlign: "center", marginTop: 24 }
