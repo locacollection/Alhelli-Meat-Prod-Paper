@@ -41,25 +41,26 @@ if (!source.includes("import android.graphics.Rect;")) {
 
 // Package 1.4.x and 2.x expose the decoded value under slightly different
 // result mappings. Match either form without depending on indentation.
-const valueMapping = /map\\.putString\\("(?:rawValue|value)",\\s*barcode\\.getRawValue\\(\\)\\);/;
-const match = source.match(valueMapping);
+const valueMapping = /map\.putString\("(?:rawValue|value)",\s*barcode\.getRawValue\(\)\);/;
 
-if (!match) {
+if (!valueMapping.test(source)) {
   throw new Error(
     "Unsupported Google ML Kit scanner source: could not find the decoded barcode value mapping."
   );
 }
 
-const boundsMapping = `
-                                Rect bounds = barcode.getBoundingBox();
-                                if (bounds != null) {
-                                    WritableMap boundingBox = Arguments.createMap();
-                                    boundingBox.putInt("x", bounds.left);
-                                    boundingBox.putInt("y", bounds.top);
-                                    boundingBox.putInt("width", bounds.width());
-                                    boundingBox.putInt("height", bounds.height());
-                                    map.putMap("boundingBox", boundingBox);
-                                }`;
+const boundsMapping = [
+  "",
+  "                                Rect bounds = barcode.getBoundingBox();",
+  "                                if (bounds != null) {",
+  "                                    WritableMap boundingBox = Arguments.createMap();",
+  '                                    boundingBox.putInt("x", bounds.left);',
+  '                                    boundingBox.putInt("y", bounds.top);',
+  '                                    boundingBox.putInt("width", bounds.width());',
+  '                                    boundingBox.putInt("height", bounds.height());',
+  '                                    map.putMap("boundingBox", boundingBox);',
+  "                                }"
+].join("\n");
 
 source = source.replace(valueMapping, (mapping) => mapping + boundsMapping);
 fs.writeFileSync(modulePath, source);
