@@ -91,6 +91,7 @@ export default function ProductionScreen() {
   const [signingIn, setSigningIn] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const scanLineY = useRef(new Animated.Value(0)).current;
+  const sheetScanAnim = useRef(new Animated.Value(0)).current;
   const [scanned, setScanned] = useState(false);
   const [sheetScanning, setSheetScanning] = useState(false);
   const [sheetScanProgress, setSheetScanProgress] = useState({ current: 0, total: 0 });
@@ -115,6 +116,15 @@ export default function ProductionScreen() {
     () => selectedRecipe ? calculateProduction(entries, selectedRecipe) : null,
     [entries, selectedRecipe]
   );
+
+  useEffect(() => {
+    if (!sheetScanning) { sheetScanAnim.setValue(0); return; }
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(sheetScanAnim, { toValue: 1, duration: 1100, useNativeDriver: true }),
+      Animated.timing(sheetScanAnim, { toValue: 0, duration: 1100, useNativeDriver: true })
+    ]));
+    loop.start(); return () => loop.stop();
+  }, [sheetScanning, sheetScanAnim]);
 
   const loadRecipes = useCallback(async () => {
     if (!supabase || !session?.user) {
@@ -458,7 +468,7 @@ export default function ProductionScreen() {
                       <Text style={styles.photoButtonText}>Choose photo</Text>
                     </Pressable>
                   </View>
-                  <Text style={styles.helper}>Select multiple label photos at once. Barcode detection runs across each photo and its image tiles. Weight and price are derived from barcode data and saved rate history.</Text>
+                  <Text style={styles.helper}>Select multiple label photos at once. Barcode detection runs across each photo and its image tiles. Weight and price are derived from barcode data and saved rate history.</Text><View style={{ marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: colors.greenSoft, overflow: "hidden" }}><View style={{ height: 5, backgroundColor: colors.line, borderRadius: 5 }}><Animated.View style={{ height: 5, width: "45%", backgroundColor: colors.green, borderRadius: 5, transform: [{ translateX: sheetScanAnim.interpolate({ inputRange: [0,1], outputRange: [-12, 160] }) }] }} /></View><Text style={{ color: colors.green, fontWeight: "700", marginTop: 8 }}>{sheetScanning ? (sheetScanProgress.total ? `Processing photo ${sheetScanProgress.current} of ${sheetScanProgress.total}` : "Preparing scan…") : "Barcode-first sheet scanning"}</Text></View>
                   <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Printed weight (kg), e.g. 5.995" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Unit price (BD/kg), outputs only" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="Total price (BD), outputs only" placeholderTextColor={colors.muted} />
