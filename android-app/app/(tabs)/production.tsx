@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, Animated, Modal, Platform, Pressable,
+  ActivityIndicator, Alert, Animated, Image, Modal, Platform, Pressable,
   ScrollView, StyleSheet, Text, TextInput, View
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -331,6 +331,21 @@ export default function ProductionScreen() {
     setMessage("Label confirmed and included in the production totals.");
   }
 
+  async function attachLabelReference(entry: LabelEntry, source: "camera" | "library") {
+    try {
+      const result = source === "camera"
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false });
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+      const photoUri = result.assets[0].uri;
+      setEntries(current => current.map(item => item.id === entry.id ? { ...item, photoUri } : item));
+      setSavedPaperId(null);
+      setMessage("Label reference attached. Review the cropped sticker image against its barcode and printed values.");
+    } catch (error) {
+      setMessage(error instanceof Error ? "Could not attach label reference: " + error.message : "Could not attach label reference.");
+    }
+  }
+
   function clearPaper() {
     Alert.alert("Start a new production paper?", "All labels entered in this unsaved paper will be cleared.", [
       { text: "Cancel", style: "cancel" },
@@ -575,9 +590,12 @@ export default function ProductionScreen() {
                             </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
                             {check.ok && !entry.confirmed && <Text style={styles.helper}>Compare the barcode and printed values with the physical sticker before confirming.</Text>}
+                            {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
                             <View style={styles.labelActions}>
                               {!entry.confirmed && <Pressable onPress={() => confirmLabel(entry)}><Text style={styles.confirmText}>Confirm label</Text></Pressable>}
                               <Pressable onPress={() => editLabel(entry)}><Text style={styles.editText}>Edit</Text></Pressable>
+                              <Pressable onPress={() => void attachLabelReference(entry, "camera")}><Text style={styles.editText}>{entry.photoUri ? "Retake crop" : "Photo reference"}</Text></Pressable>
+                              <Pressable onPress={() => void attachLabelReference(entry, "library")}><Text style={styles.editText}>Crop from gallery</Text></Pressable>
                             </View>
                           </View>
                           <Pressable onPress={() => { setEntries(current => current.filter(item => item.id !== entry.id)); setSavedPaperId(null); }} hitSlop={10}>
@@ -680,6 +698,7 @@ const styles = StyleSheet.create({
   labelConfirmed: { color: colors.green },
   labelPending: { color: colors.amber },
   labelActions: { flexDirection: "row", gap: 18, marginTop: 8 },
+  labelReferenceImage: { width: 180, height: 110, marginTop: 9, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
   confirmText: { color: colors.green, fontSize: 11, fontWeight: "800" },
   editText: { color: colors.ink, fontSize: 11, fontWeight: "700" },
   message: { color: colors.green, fontSize: 12, lineHeight: 18, paddingHorizontal: 3, marginBottom: 12 },
