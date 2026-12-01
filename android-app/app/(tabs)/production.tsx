@@ -194,7 +194,7 @@ export default function ProductionScreen() {
           return;
         }
         result = await ImagePicker.launchCameraAsync({
-          mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: false
+          mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false
         });
       } else {
         result = await ImagePicker.launchImageLibraryAsync({
@@ -487,7 +487,7 @@ export default function ProductionScreen() {
                       <Text style={styles.photoButtonText}>Choose photo</Text>
                     </Pressable>
                   </View>
-                  <Text style={styles.helper}>Sheet scanning detects EAN-13 labels and reads visible printed text on-device. Match OCR text to each sticker manually before confirming. Input/output batch order must still be scanned individually.</Text>
+                  <Text style={styles.helper}>Crop the photo to the sticker sheet before scanning. The app detects EAN-13 labels and reads visible text on-device. Match OCR text to each sticker manually before confirming. Input/output batch order must still be scanned individually.</Text>
                   {!!sheetOcrText && <View style={styles.ocrPanel}><Text style={styles.ocrTitle}>Text detected on sheet</Text><Text selectable style={styles.ocrBody}>{sheetOcrText}</Text></View>}
                   <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Printed weight (kg), e.g. 5.995" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Unit price (BD/kg), outputs only" placeholderTextColor={colors.muted} />
