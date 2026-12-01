@@ -39,8 +39,8 @@ async function scanSheetBarcodes(uri: string, imageWidth: number, imageHeight: n
     const counts = new Map<string, number>();
     for (const item of items) {
       if (item.format !== 32) continue;
-      const code = String(item.rawValue || item.displayValue || item.value || "").replace(/\\s/g, "");
-      if (/^\\d{13}$/.test(code)) counts.set(code, (counts.get(code) || 0) + 1);
+      const code = String(item.rawValue || item.displayValue || item.value || "").replace(/\s/g, "");
+      if (/^\d{13}$/.test(code)) counts.set(code, (counts.get(code) || 0) + 1);
     }
     return counts;
   };
