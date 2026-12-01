@@ -143,7 +143,7 @@ export default function LearningScreen() {
 
   function parseMilliAmount(value: string): number | null {
     const raw = value.trim().replace(",", ".");
-    if (!/^\\d{1,3}(?:\\.\\d{1,3})?$/.test(raw)) return null;
+    if (!/^\d{1,3}(?:\.\d{1,3})?$/.test(raw)) return null;
     const [whole, fraction = ""] = raw.split(".");
     const result = Number(whole) * 1000 + Number(fraction.padEnd(3, "0"));
     return Number.isSafeInteger(result) ? result : null;
@@ -343,7 +343,7 @@ export default function LearningScreen() {
                         </View>
                         <Text style={styles.examplesTitle}>Add a confirmed training label</Text>
                         <Text style={styles.panelText}>Read the barcode, weight and total from one physical sticker. The saved profile price is checked before the example is accepted.</Text>
-                        <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
+                        <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
                         <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Printed weight (kg), e.g. 0.690" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
                         <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Printed total (BD), e.g. 3.105" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
                         <Pressable onPress={() => void saveTrainingExample()} disabled={savingSample || !!profile.archived_at} style={[styles.primaryButton, (savingSample || !!profile.archived_at) && styles.disabled]}>
