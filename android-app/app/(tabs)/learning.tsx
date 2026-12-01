@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import { colors, radius, spacing } from "../../theme";
+import { analyzeLearning, checkLearningSample, type LearningSample } from "../../lib/barcode-learning-core";
 
 type Profile = {
   id: string;
@@ -28,6 +29,7 @@ type Example = {
   weight_grams: number;
   total_price_fils: number;
   created_at: string;
+  verified_from_label?: boolean;
 };
 
 const money = (fils: number) => "BD " + (Number(fils || 0) / 1000).toFixed(3);
@@ -58,6 +60,11 @@ export default function LearningScreen() {
   const [newRate, setNewRate] = useState("");
   const [newStep, setNewStep] = useState(5);
   const [newRounding, setNewRounding] = useState(5);
+  const [sampleBarcode, setSampleBarcode] = useState("");
+  const [sampleWeight, setSampleWeight] = useState("");
+  const [sampleTotal, setSampleTotal] = useState("");
+  const [savingSample, setSavingSample] = useState(false);
+  const [sampleMessage, setSampleMessage] = useState("");
 
   const loadProfiles = useCallback(async (manual = false) => {
     if (!supabase || !session?.user?.id) {
@@ -78,7 +85,7 @@ export default function LearningScreen() {
           .order("archived_at", { ascending: true, nullsFirst: true })
           .order("product_name", { ascending: true }),
         supabase.from("barcode_learning_examples")
-          .select("id,profile_id,barcode,weight_grams,total_price_fils,created_at")
+          .select("id,profile_id,barcode,weight_grams,total_price_fils,created_at,verified_from_label")
           .eq("owner_id", session.user.id)
           .order("created_at", { ascending: false })
           .limit(200)
@@ -132,6 +139,70 @@ export default function LearningScreen() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create learning profile.");
     } finally { setCreating(false); }
+  }
+
+  function parseMilliAmount(value: string): number | null {
+    const raw = value.trim().replace(",", ".");
+    if (!/^\\d{1,3}(?:\\.\\d{1,3})?$/.test(raw)) return null;
+    const [whole, fraction = ""] = raw.split(".");
+    const result = Number(whole) * 1000 + Number(fraction.padEnd(3, "0"));
+    return Number.isSafeInteger(result) ? result : null;
+  }
+
+  async function saveTrainingExample() {
+    if (!supabase || !session?.user || !selected || savingSample) return;
+    if (selected.archived_at) { setSampleMessage("This is a previous price profile. Select the current profile to add new examples."); return; }
+    const grams = parseMilliAmount(sampleWeight);
+    const total = parseMilliAmount(sampleTotal);
+    if (grams === null || total === null) { setSampleMessage("Enter the printed weight and total price using three decimal places."); return; }
+    const candidate: LearningSample = { barcode: sampleBarcode.trim(), weight_grams: grams, total_price_fils: total };
+    const checked = checkLearningSample(candidate, selected);
+    if (!checked.ok) { setSampleMessage(checked.reason); return; }
+    if (selectedExamples.some(item => item.barcode === checked.barcode &&
+      item.weight_grams === checked.weight && item.total_price_fils === checked.price)) {
+      setSampleMessage("This exact training label is already saved.");
+      return;
+    }
+    setSavingSample(true); setSampleMessage("Saving confirmed label…");
+    try {
+      const record = {
+        owner_id: session.user.id,
+        profile_id: selected.id,
+        barcode: checked.barcode,
+        weight_grams: checked.weight,
+        total_price_fils: checked.price,
+        verified_from_label: true
+      };
+      const { error: insertError } = await supabase.from("barcode_learning_examples").insert(record);
+      if (insertError) throw insertError;
+      const allSamples: LearningSample[] = [
+        ...selectedExamples.map(item => ({
+          barcode: item.barcode,
+          weight_grams: Number(item.weight_grams),
+          total_price_fils: Number(item.total_price_fils)
+        })),
+        { barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price }
+      ];
+      const analysis = analyzeLearning(allSamples, selected);
+      const { error: updateError } = await supabase.from("barcode_learning_profiles")
+        .update({
+          barcode_prefix: analysis.barcode_prefix,
+          pattern_mode: analysis.mode,
+          review_status: analysis.status,
+          sample_count: allSamples.length,
+          updated_at: new Date().toISOString()
+        })
+        .eq("id", selected.id)
+        .eq("owner_id", session.user.id);
+      if (updateError) throw updateError;
+      setSampleBarcode(""); setSampleWeight(""); setSampleTotal("");
+      setSampleMessage("Label saved. " + (analysis.error || (analysis.status === "validated"
+        ? "Pattern validated using " + analysis.holdout_count + " holdout sample(s)."
+        : "Training status: " + statusLabel(analysis.status) + ".")));
+      await loadProfiles(true);
+    } catch (e) {
+      setSampleMessage(e instanceof Error ? e.message : "Could not save the training label.");
+    } finally { setSavingSample(false); }
   }
 
   async function handleSignIn() {
@@ -270,7 +341,16 @@ export default function LearningScreen() {
                           <View style={styles.detailCell}><Text style={styles.detailLabel}>BARCODE PREFIX</Text><Text style={styles.detailValue}>{profile.barcode_prefix || "Not set"}</Text></View>
                           <View style={styles.detailCell}><Text style={styles.detailLabel}>PATTERN</Text><Text style={styles.detailValue}>{profile.pattern_mode.replace(/_/g, " ")}</Text></View>
                         </View>
-                        <Text style={styles.examplesTitle}>Scanned label examples</Text>
+                        <Text style={styles.examplesTitle}>Add a confirmed training label</Text>
+                        <Text style={styles.panelText}>Read the barcode, weight and total from one physical sticker. The saved profile price is checked before the example is accepted.</Text>
+                        <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
+                        <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Printed weight (kg), e.g. 0.690" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+                        <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Printed total (BD), e.g. 3.105" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+                        <Pressable onPress={() => void saveTrainingExample()} disabled={savingSample || !!profile.archived_at} style={[styles.primaryButton, (savingSample || !!profile.archived_at) && styles.disabled]}>
+                          {savingSample ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Confirm & save training label</Text>}
+                        </Pressable>
+                        {!!sampleMessage && <Text style={sampleMessage.startsWith("Label saved") ? styles.success : styles.error}>{sampleMessage}</Text>}
+                        <Text style={styles.examplesTitle}>Saved label examples</Text>
                         {selectedExamples.length === 0 ? (
                           <Text style={styles.panelText}>No saved examples for this profile yet.</Text>
                         ) : selectedExamples.map(example => (
@@ -278,7 +358,7 @@ export default function LearningScreen() {
                             <View style={styles.exampleIcon}><Ionicons name="barcode" size={17} color={colors.green} /></View>
                             <View style={styles.exampleMain}>
                               <Text style={styles.exampleBarcode}>{example.barcode}</Text>
-                              <Text style={styles.exampleMeta}>{weight(example.weight_grams)} · {money(example.total_price_fils)}</Text>
+                              <Text style={styles.exampleMeta}>{weight(example.weight_grams)} · {money(example.total_price_fils)}{example.verified_from_label ? " · Confirmed" : ""}</Text>
                             </View>
                           </View>
                         ))}
