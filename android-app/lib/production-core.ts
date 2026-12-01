@@ -16,6 +16,7 @@ export type LabelEntry = {
   sheetId: string;
   confirmed: boolean;
   error?: string;
+  photoUri?: string;
 };
 export type DecodedBarcode = { code: string; price: number; barcode: string } | { error: string };
 
