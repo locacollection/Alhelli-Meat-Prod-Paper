@@ -5,6 +5,7 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
+import * as ImageManipulator from "expo-image-manipulator";
 import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
 
 import * as Print from "expo-print";
