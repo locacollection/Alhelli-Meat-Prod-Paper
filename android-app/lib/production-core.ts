@@ -91,6 +91,22 @@ export function encodeFromPrinted(code: string, grams: number, unitFils: number)
   return first12 + String(checkDigit(first12));
 }
 
+/** Resolve the unit price from the barcode's encoded total and the printed weight.
+ * Saved price versions for the PLU are candidates; a rate is accepted only when
+ * it reproduces both the encoded total and the complete barcode. */
+export function inferUnitPriceFromBarcode(barcode: string, grams: number, recipe: ProductionRecipe): number | null {
+  const decoded = decodeBarcode(barcode, recipe);
+  if ("error" in decoded || decoded.code === recipe.issue.code ||
+      !Number.isSafeInteger(grams) || grams < 1 || grams > 10000) return null;
+  const rates = [...new Set(recipe.rates[decoded.code] ?? [])]
+    .filter(rate => Number.isInteger(rate) && rate > 0);
+  const matches = rates.filter(rate =>
+    roundedPrice(grams, rate) === decoded.price &&
+    encodeFromPrinted(decoded.code, grams, rate) === decoded.barcode
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
   const decoded = decodeBarcode(barcode, recipe);
   if ("error" in decoded || decoded.code === recipe.issue.code) {
