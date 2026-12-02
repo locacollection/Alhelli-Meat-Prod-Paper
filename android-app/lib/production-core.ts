@@ -131,29 +131,20 @@ export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecip
     return { ok: true as const, code: decoded.code, grams, priceIgnored: true };
   }
 
-  // Confirmation must be based on exactly one barcode-derived weight AND
-  // exactly one saved unit-price version. A typed or OCR-read weight must
-  // never select one candidate from an otherwise ambiguous barcode.
+  // Output label values always come from the barcode's encoded total price.
+  // Never trust a typed, OCR-read, or previously stored weight to validate it.
+  // The saved price history must resolve to exactly one version/weight pair.
   const inferred = inferOutputValues(entry.barcode, recipe);
-  if (!inferred.weight || !inferred.unit || !inferred.printed) {
+  const grams = fixed3(inferred.weight);
+  const unit = fixed3(inferred.unit);
+  const printed = fixed3(inferred.printed);
+  if (grams === null || unit === null || printed === null) {
     return {
       ok: false as const,
-      reason: "Confirmation blocked: this barcode matches more than one saved unit-price/weight combination for this PLU. Correct the saved price versions so exactly one match remains."
+      reason: "Confirmation blocked: the encoded total price does not identify exactly one valid weight and saved unit-price version for this PLU. Correct the saved price versions before continuing."
     };
   }
-
-  const grams = fixed3(entry.weight);
-  const unit = fixed3(entry.unit);
-  const printed = fixed3(entry.printed);
-  if (grams !== fixed3(inferred.weight) ||
-      unit !== fixed3(inferred.unit) ||
-      printed !== fixed3(inferred.printed)) {
-    return {
-      ok: false as const,
-      reason: "Confirmation blocked: the weight, unit price and total must exactly match the single combination calculated from this barcode and the saved price versions."
-    };
-  }
-  return { ok: true as const, code: decoded.code, grams: grams as number, unit: unit as number, printed: printed as number, priceIgnored: false };
+  return { ok: true as const, code: decoded.code, grams, unit, printed, priceIgnored: false };
 }
 
 export type ProductionTotals = {
