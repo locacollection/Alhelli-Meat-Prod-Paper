@@ -1131,6 +1131,38 @@ function createScaledCanvas(bitmap,maxDimension=2600){
 }
 function crop(canvas,x,y,w,h){const c=document.createElement("canvas");c.width=Math.max(1,Math.floor(w));c.height=Math.max(1,Math.floor(h));c.getContext("2d",{willReadFrequently:true}).drawImage(canvas,x,y,w,h,0,0,c.width,c.height);return c;}
 function nearby(a,b){const dx=(a.x+a.w/2)-(b.x+b.w/2);const dy=(a.y+a.h/2)-(b.y+b.h/2);return Math.hypot(dx,dy)<Math.max(20,Math.min(a.w,b.w)*.32)}
+// Production sheets are read column-wise: finish the current column from
+// top to bottom, then move left-to-right to the next column. BarcodeDetector
+// returns an arbitrary/row-major order, so cluster detections by horizontal
+// position before sorting each column vertically.
+function orderBarcodeRegions(regions){
+  const items=[...(regions||[])];
+  if(items.length<2)return items;
+  const widths=items.map(r=>Number(r.w)||0).filter(w=>w>0).sort((a,b)=>a-b);
+  const medianWidth=widths.length?widths[Math.floor(widths.length/2)]:40;
+  const columns=[];
+  const byX=[...items].sort((a,b)=>(a.x+a.w/2)-(b.x+b.w/2));
+  for(const region of byX){
+    const center=region.x+region.w/2;
+    let best=null,bestDistance=Infinity;
+    for(const column of columns){
+      const distance=Math.abs(center-column.center);
+      const tolerance=Math.max(24,Math.min(medianWidth,Number(region.w)||medianWidth)*.85);
+      if(distance<=tolerance&&distance<bestDistance){
+        best=column;bestDistance=distance;
+      }
+    }
+    if(!best){
+      best={center,members:[]};
+      columns.push(best);
+    }
+    best.members.push(region);
+    best.center=best.members.reduce((sum,item)=>sum+item.x+item.w/2,0)/best.members.length;
+  }
+  columns.sort((a,b)=>a.center-b.center);
+  return columns.flatMap(column=>column.members.sort((a,b)=>
+    (a.y+a.h/2)-(b.y+b.h/2)||(a.x+a.w/2)-(b.x+b.w/2)));
+}
 async function detectAll(canvas){
   if(!("BarcodeDetector" in window))return [];
   const detector=new BarcodeDetector({formats:["ean_13"]});
@@ -1159,7 +1191,7 @@ async function detectAll(canvas){
     }
     if(results.length>30)break;
   }
-  return results.sort((a,b)=>a.y-b.y||a.x-b.x);
+  return orderBarcodeRegions(results);
 }
 // Crop by the barcode's position, not the whole sticker sheet.
 // AlHelli's price, weight and barcode appear in separate consistent rows.
@@ -1548,7 +1580,7 @@ function paperSnapshot(){
 }
 
 window.MeatProductionApp={paperSnapshot,preparePaper,paperState};
-window.MeatProductionChecks={decode,priceVerifier,checkDigit,roundedPrice,fixed3,verify,readUniqueDecimal,ocrFields,photoRegion,fieldRegion,shouldAutoConfirm,encodeFromPrinted,fillCatalogUnit,catalogFromBarcode,fromBarcode,matchPrintedOCR,addLabel,totals,paperState,preparePaper,padPaperRows,labelCropBounds,buildRow,keepLabelCrop,productionCalculation,insertManualEntry,groupBoneSheetRows,appendBoneReviewGroup,classifyPhotoBarcodes,classifyPhotoRows,trailingBonePairSuggestion,acceptReverseBonePair,addPhotos,scanTargetPercent,setScanTargets,setScanTargetState,beginScanStage,finishScanStage,scanStageHide};
+window.MeatProductionChecks={decode,priceVerifier,checkDigit,roundedPrice,fixed3,verify,readUniqueDecimal,ocrFields,photoRegion,fieldRegion,shouldAutoConfirm,encodeFromPrinted,fillCatalogUnit,catalogFromBarcode,fromBarcode,matchPrintedOCR,addLabel,totals,paperState,preparePaper,padPaperRows,labelCropBounds,buildRow,keepLabelCrop,productionCalculation,insertManualEntry,groupBoneSheetRows,appendBoneReviewGroup,classifyPhotoBarcodes,classifyPhotoRows,orderBarcodeRegions,trailingBonePairSuggestion,acceptReverseBonePair,addPhotos,scanTargetPercent,setScanTargets,setScanTargetState,beginScanStage,finishScanStage,scanStageHide};
 window.addEventListener("meat-recipe-changed",event=>{selectedRecipe=event.detail||null;render();});
 const now=new Date();$("date").value=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
 startBlankSheet();render();updatePhotoQueue();
