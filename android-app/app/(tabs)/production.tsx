@@ -333,12 +333,6 @@ export default function ProductionScreen() {
                     unit: formatMoney(encodedRate),
                     printed: formatMoney(item.result.price)
                   };
-                } else if (encodedRate !== null) {
-                  detectedValues = {
-                    weight: formatKg(ocrWeight),
-                    unit: formatMoney(encodedRate),
-                    printed: formatMoney(item.result.price)
-                  };
                 }
               }
             } catch { /* Keep unresolved labels in the review queue. */ }
@@ -848,12 +842,6 @@ export default function ProductionScreen() {
             </View>
             <Text style={styles.editFieldLabel}>Printed weight (kg)</Text>
             <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="For example, 5.995" placeholderTextColor={colors.muted} />
-            {entryKind === "input" && (
-              <>
-                <Text style={styles.editFieldLabel}>Input batch reference</Text>
-                <TextInput style={styles.input} value={batchId} onChangeText={setBatchId} placeholder="Input batch reference" placeholderTextColor={colors.muted} />
-              </>
-            )}
             {!!message && <Text style={styles.editError}>{message}</Text>}
             <View style={styles.editActions}>
               <Pressable style={styles.editCancelButton} onPress={cancelLabelEdit}><Text style={styles.editCancelText}>Cancel</Text></Pressable>
