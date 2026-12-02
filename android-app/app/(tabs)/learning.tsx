@@ -8,7 +8,7 @@ import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import { colors, radius, spacing } from "../../theme";
-import { analyzeLearning, checkLearningSample, decodeLearningBarcodePrice, inferLearningWeightGrams, type LearningSample } from "../../lib/barcode-learning-core";
+import { analyzeLearning, checkLearningSampleAgainstProfiles, decodeLearningBarcodePrice, inferLearningWeightGrams, type LearningSample } from "../../lib/barcode-learning-core";
 
 type Profile = {
   id: string;
@@ -294,29 +294,13 @@ export default function LearningScreen() {
   function validateAgainstSavedPriceVersions(sample: LearningSample) {
     if (!selected) return { ok: false as const, reason: "Select a price profile first." };
     const versions = profiles.filter(profile => String(profile.item_code) === String(selected.item_code));
-    const expectedPrefix = /^\d{4}$/.test(String(selected.item_code))
+    const expectedPrefix = /^\\d{4}$/.test(String(selected.item_code))
       ? "96" + String(selected.item_code)
       : String(selected.barcode_prefix || "").slice(0, 6);
-    const matches: Array<{
-      profile: Profile;
-      checked: Extract<ReturnType<typeof checkLearningSample>, { ok: true }>;
-    }> = [];
-    for (const profile of versions) {
-      const checked = checkLearningSample(sample, { ...profile, barcode_prefix: expectedPrefix });
-      if (checked.ok) matches.push({ profile, checked });
-    }
-    if (!matches.length) {
-      const firstFailure = versions.map(profile =>
-        checkLearningSample(sample, { ...profile, barcode_prefix: expectedPrefix })
-      ).find(result => !result.ok);
-      return { ok: false as const, reason: firstFailure && !firstFailure.ok
-        ? firstFailure.reason
-        : "The entered weight does not match the barcode total at any saved unit price for this PLU." };
-    }
-    const selectedMatch = matches.find(item => item.profile.id === selected.id);
-    if (selectedMatch) return { ok: true as const, profile: selectedMatch.profile, checked: selectedMatch.checked };
-    if (matches.length === 1) return { ok: true as const, profile: matches[0].profile, checked: matches[0].checked };
-    return { ok: false as const, reason: "This weight matches more than one saved price version for this PLU. The barcode total cannot identify which price version was used, so this label cannot be assigned safely." };
+    return checkLearningSampleAgainstProfiles(
+      sample,
+      versions.map(profile => ({ ...profile, barcode_prefix: expectedPrefix }))
+    );
   }
 
   async function scanTrainingPhotos() {
