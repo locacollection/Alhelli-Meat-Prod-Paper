@@ -279,7 +279,7 @@ export default function LearningScreen() {
 
   function readPrintedWeightGrams(text: string): number | null {
     const normalized = String(text || "").replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/٫/g, ".").replace(/,/g, ".");
-    const match = normalized.match(/(?:NET\\s*)?(?:WEIGHT|WT|الوزن)[^0-9]{0,28}(\\d{1,2}\\.\\d{3})/i) || normalized.match(/(\\d{1,2}\\.\\d{3})\\s*(?:KG|KGS|كغ)/i);
+    const match = normalized.match(/(?:NET\s*)?(?:WEIGHT|WT|الوزن)[^0-9]{0,28}(\d{1,2}\.\d{3})/i) || normalized.match(/(\d{1,2}\.\d{3})\s*(?:KG|KGS|كغ)/i);
     if (!match) return null;
     const [whole, fraction] = match[1].split(".");
     const grams = Number(whole) * 1000 + Number(fraction);
