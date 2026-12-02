@@ -36,7 +36,7 @@ export type DecodedBarcode = { code: string; barcode: string } | { error: string
 
 export function fixed3(value: string | number): number | null {
   const text = String(value ?? "").trim().replace(",", ".");
-  if (!/^\\d{1,2}(?:\\.\\d{1,3})?$/.test(text)) return null;
+  if (!/^\d{1,2}(?:\\.\d{1,3})?$/.test(text)) return null;
   const [whole, decimal = ""] = text.split(".");
   return Number(whole) * 1000 + Number(decimal.padEnd(3, "0"));
 }
@@ -50,7 +50,7 @@ export function formatMoney(fils: number): string {
 }
 
 function checkDigit(twelve: string): number | null {
-  if (!/^\\d{12}$/.test(twelve)) return null;
+  if (!/^\d{12}$/.test(twelve)) return null;
   let sum = 0;
   for (let i = 0; i < 12; i++) sum += Number(twelve[i]) * (i % 2 === 0 ? 1 : 3);
   return (10 - sum % 10) % 10;
@@ -59,8 +59,8 @@ function checkDigit(twelve: string): number | null {
 /** Validate the EAN-13 envelope and identify the recipe PLU.
  * The saved price-version configuration, not a hard-coded layout, decodes the total. */
 export function decodeBarcode(raw: string, recipe: ProductionRecipe): DecodedBarcode {
-  const barcode = String(raw || "").replace(/[\\s-]/g, "");
-  if (!/^\\d{13}$/.test(barcode)) return { error: "Barcode must contain exactly 13 digits." };
+  const barcode = String(raw || "").replace(/[\s-]/g, "");
+  if (!/^\d{13}$/.test(barcode)) return { error: "Barcode must contain exactly 13 digits." };
   const code = barcode.slice(2, 6);
   const allowed = [recipe.issue, ...recipe.outputs].some(product => product.code === code);
   if (!barcode.startsWith("96") || !allowed) {
