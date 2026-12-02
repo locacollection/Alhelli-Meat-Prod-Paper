@@ -392,14 +392,37 @@ export default function ProductionScreen() {
     if (!selectedRecipe) return;
     const decoded = decodeBarcode(barcode, selectedRecipe);
     if ("error" in decoded) { setMessage(decoded.error); return; }
-    const kind = decoded.code === selectedRecipe.issue.code ? "input" : "normal";
+    const isInput = decoded.code === selectedRecipe.issue.code;
+    const inferred = isInput ? null : inferOutputValues(decoded.barcode, selectedRecipe);
+    let resolvedWeight = isInput ? field(weight) : inferred?.weight || "";
+    let resolvedUnit = isInput ? "" : inferred?.unit || "";
+    let resolvedPrinted = isInput ? "" : inferred?.printed || "";
+
+    // If barcode + saved price versions are not enough to identify one
+    // unique weight, a manually verified printed weight can select the rate.
+    if (!isInput && !resolvedWeight) {
+      const grams = parseLabelAmount(weight);
+      if (grams === null || grams > 10000 || grams % 5 !== 0) {
+        setMessage("This barcode has more than one possible weight across the saved price versions. Enter the printed weight to resolve it, or scan a clear label photo.");
+        return;
+      }
+      const rate = inferOutputUnitPrice(decoded.barcode, grams, selectedRecipe);
+      if (rate === null) {
+        setMessage("The entered weight does not match this barcode at exactly one saved unit price for this PLU.");
+        return;
+      }
+      resolvedWeight = formatKg(grams);
+      resolvedUnit = formatMoney(rate);
+      resolvedPrinted = formatMoney(decoded.price);
+    }
+
     const entry: LabelEntry = {
       id: String(nextId),
       barcode: decoded.barcode,
-      weight: field(weight),
-      unit: field(unit),
-      printed: field(printed),
-      kind,
+      weight: resolvedWeight,
+      unit: resolvedUnit,
+      printed: resolvedPrinted,
+      kind: isInput ? "input" : "normal",
       sheetId: batchId.trim() || "Manual entry",
       sheetColumn: 1,
       sheetRow: nextId,
@@ -412,7 +435,11 @@ export default function ProductionScreen() {
     setSavedPaperId(null);
     setEntries(current => [...current, entry]);
     setNextId(n => n + 1);
-    setMessage("Label added. Check its printed values, then confirm it below.");
+    setMessage(isInput
+      ? "Input label added. Enter and verify its printed weight before confirming."
+      : inferred?.weight
+        ? "Barcode matched one unique saved price and weight. Review the detected weight, then confirm the label."
+        : "Label added. Weight was checked against the barcode and saved price versions. Review and confirm it below.");
     resetLabelFields();
   }
 
@@ -441,38 +468,42 @@ export default function ProductionScreen() {
     if (!existing) return;
     const decoded = decodeBarcode(existing.barcode, selectedRecipe);
     if ("error" in decoded) { setMessage(decoded.error); return; }
-    const grams = parseLabelAmount(weight);
-    if (grams === null || grams > 10000 || grams % 5 !== 0) {
-      setMessage("Enter the printed weight in kg using 0.005 kg increments.");
-      return;
-    }
     const isInput = decoded.code === selectedRecipe.issue.code;
-    const derivedRate = isInput ? null : inferOutputUnitPrice(existing.barcode, grams, selectedRecipe);
-    if (!isInput && derivedRate === null) {
-      setMessage("This weight does not match the barcode's encoded total at any saved unit price for this PLU. Recheck the printed weight.");
-      return;
-    }
+    const inferred = isInput ? null : inferOutputValues(existing.barcode, selectedRecipe);
+    let grams = inferred?.weight ? parseLabelAmount(inferred.weight) : parseLabelAmount(weight);
+    let derivedRate = inferred?.unit ? parseLabelAmount(inferred.unit) : null;
 
-    // For PLUs with multiple price versions, the barcode total alone can
-    // mathematically match a different saved rate when an incorrect weight is
-    // entered. Cross-check the entered value against OCR from the actual label.
-    if (!isInput) {
+    if (isInput) {
+      if (grams === null || grams > 10000 || grams % 5 !== 0) {
+        setMessage("Enter the printed input weight in kg using 0.005 kg increments.");
+        return;
+      }
+    } else if (inferred?.weight && inferred.unit) {
+      // A single exact barcode/rate/weight candidate is sufficient. Do not
+      // force staff to retype a weight that the barcode already identifies.
+    } else {
+      if (grams === null || grams > 10000 || grams % 5 !== 0) {
+        setMessage("The barcode does not identify one unique weight. Enter the printed weight, or rescan a clear label photo so it can be read.");
+        return;
+      }
+      derivedRate = inferOutputUnitPrice(existing.barcode, grams, selectedRecipe);
+      if (derivedRate === null) {
+        setMessage("This weight does not match the barcode's encoded total at exactly one saved unit price for this PLU.");
+        return;
+      }
+
+      // If the barcode is ambiguous across historical rates, independently
+      // verify the manually supplied weight against the sticker crop.
       const priceVersions = [...new Set(selectedRecipe.rates[decoded.code] ?? [])]
         .filter(rate => Number.isInteger(rate) && rate > 0);
-      if (priceVersions.length > 1) {
-        if (!existing.photoUri) {
-          setMessage("This PLU has multiple price versions. Rescan the label so its printed weight can be verified before saving.");
-          return;
-        }
+      if (priceVersions.length > 1 && existing.photoUri) {
         try {
           const recognized = await TextRecognition.recognize(existing.photoUri);
           const ocrWeight = readOcrWeightGrams(recognized.text);
-          if (ocrWeight === null) {
-            setMessage("Could not read the printed weight from this label. Please rescan a clear, close-up photo before saving.");
-            return;
-          }
-          if (ocrWeight !== grams) {
-            setMessage("The entered weight (" + formatKg(grams) + " kg) does not match the printed weight (" + formatKg(ocrWeight) + " kg). Correct the weight before saving.");
+          if (ocrWeight === null || ocrWeight !== grams) {
+            setMessage(ocrWeight === null
+              ? "Could not read the printed weight from this label. Rescan a clear, close-up photo before saving."
+              : "The entered weight (" + formatKg(grams) + " kg) does not match the printed weight (" + formatKg(ocrWeight) + " kg). Correct the weight before saving.");
             return;
           }
           const ocrRate = readOcrUnitPriceFils(recognized.text);
@@ -485,6 +516,10 @@ export default function ProductionScreen() {
           return;
         }
       }
+    }
+    if (grams === null) {
+      setMessage("Could not determine a valid weight for this label.");
+      return;
     }
 
     const updated: LabelEntry = {
@@ -704,14 +739,12 @@ export default function ProductionScreen() {
                       <Text style={styles.photoButtonText}>Choose photo</Text>
                     </Pressable>
                   </View>
-                  <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Printed weight (kg), e.g. 5.995" placeholderTextColor={colors.muted} />
-                  <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Unit price (BD/kg), outputs only" placeholderTextColor={colors.muted} />
-                  <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="Total price (BD), outputs only" placeholderTextColor={colors.muted} />
+                  <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Printed weight (kg), only if barcode is ambiguous" placeholderTextColor={colors.muted} />
                   <Pressable style={styles.primaryButton} onPress={addLabel}>
                     <Ionicons name="add" size={18} color="#fff" />
                     <Text style={styles.primaryText}>Add label for review</Text>
                   </Pressable>
-                  <Text style={styles.helper}>The recipe input is weight-only. Its printed price does not affect production calculations. For manual entry, scan the input before its output so the same-column sequence can be matched.</Text>
+                  <Text style={styles.helper}>For output labels, Production Paper calculates weight, unit price and total from the EAN-13 barcode and saved price versions when there is exactly one valid match. Enter the printed weight only if the barcode has multiple possible matches. Recipe input labels still require their printed weight. Scan the input before its output so the same-column sequence can be matched.</Text>
                 </View>
 
                 <Animated.View style={[styles.panel, { transform: [{ scale: totalsPulse }] }]}>
@@ -873,9 +906,9 @@ export default function ProductionScreen() {
             {editingEntry?.photoUri ? <Image source={{ uri: editingEntry.photoUri }} style={styles.editStickerPreview} resizeMode="contain" /> : null}
             <View style={styles.editInstructions}>
               <Ionicons name="information-circle-outline" size={20} color={colors.green} />
-              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Enter only the printed weight. The app derives the unit price from the barcode's encoded total and checks it against saved price versions for this PLU.</Text>
+              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Production Paper calculates weight and unit price automatically when the barcode has exactly one valid match across saved price versions. Enter the printed weight only if more than one match is possible. Input labels still need their printed weight.</Text>
             </View>
-            <Text style={styles.editFieldLabel}>Printed weight (kg)</Text>
+            <Text style={styles.editFieldLabel}>Printed weight (kg), only if required</Text>
             <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="For example, 5.995" placeholderTextColor={colors.muted} />
             {!!message && <Text style={styles.editError}>{message}</Text>}
             <View style={styles.editActions}>
