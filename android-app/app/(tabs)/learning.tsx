@@ -4,7 +4,6 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import TextRecognition from "@react-native-ml-kit/text-recognition";
 import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
@@ -292,24 +291,28 @@ export default function LearningScreen() {
     return Number.isSafeInteger(result) ? result : null;
   }
 
-  function readPrintedWeight(text: string): number | null {
-    const normalized = String(text || "")
-      .replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
-      .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
-      .replace(/٫/g, ".").replace(/،/g, ",");
-    const patterns = [
-      /(?:NET\s*)?WEIGHT\s*[:：]?\s*(\d{1,2}[.,]\d{1,3})/i,
-      /\bWT\.?\s*[:：]?\s*(\d{1,2}[.,]\d{1,3})/i,
-      /الوزن\s*[:：]?\s*(\d{1,2}[.,]\d{1,3})/
-    ];
-    for (const pattern of patterns) {
-      const match = normalized.match(pattern);
-      if (match) {
-        const grams = Math.round(Number(match[1].replace(",", ".")) * 1000);
-        if (Number.isSafeInteger(grams) && grams > 0 && grams <= 100000) return grams;
-      }
+  function validateAgainstSavedPriceVersions(sample: LearningSample) {
+    if (!selected) return { ok: false as const, reason: "Select a price profile first." };
+    const versions = profiles.filter(profile => String(profile.item_code) === String(selected.item_code));
+    const expectedPrefix = /^\d{4}$/.test(String(selected.item_code))
+      ? "96" + String(selected.item_code)
+      : String(selected.barcode_prefix || "").slice(0, 6);
+    const matches = versions.map(profile => ({
+      profile,
+      checked: checkLearningSample(sample, { ...profile, barcode_prefix: expectedPrefix })
+    })).filter(item => item.checked.ok);
+    if (!matches.length) {
+      const firstFailure = versions.map(profile =>
+        checkLearningSample(sample, { ...profile, barcode_prefix: expectedPrefix })
+      ).find(result => !result.ok);
+      return { ok: false as const, reason: firstFailure && !firstFailure.ok
+        ? firstFailure.reason
+        : "The entered weight does not match the barcode total at any saved unit price for this PLU." };
     }
-    return null;
+    const selectedMatch = matches.find(item => item.profile.id === selected.id);
+    if (selectedMatch) return { ok: true as const, profile: selectedMatch.profile, checked: selectedMatch.checked };
+    if (matches.length === 1) return { ok: true as const, profile: matches[0].profile, checked: matches[0].checked };
+    return { ok: false as const, reason: "This weight matches more than one saved price version for this PLU. The barcode total cannot identify which price version was used, so this label cannot be assigned safely." };
   }
 
   async function scanTrainingPhotos() {
@@ -338,54 +341,46 @@ export default function LearningScreen() {
       const reviewed: Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }> = [];
       let skippedOtherPrice = 0;
       let skippedUnverified = 0;
+      const priceVersions = profiles.filter(profile => String(profile.item_code) === String(selected.item_code));
       for (let i=0;i<detectedLabels.length;i++) {
         const item = detectedLabels[i];
-        setSampleMessage("Verifying PLU " + selected.item_code + " label " + (i+1) + " of " + detectedLabels.length + "…");
+        setSampleMessage("Checking barcode total for PLU " + selected.item_code + " label " + (i+1) + " of " + detectedLabels.length + "…");
         const total = decodeLearningBarcodePrice(item.barcode, selected.pattern_mode);
         if (total === null) {
           skippedUnverified++;
           reviewed.push({ ...item, weight_grams: null, total_price_fils: null, status: "Barcode total could not be verified. Edit this label if needed." });
           continue;
         }
-        const inferredGrams = inferLearningWeightGrams(
-          total, selected.unit_price_fils, selected.weight_step_grams, selected.rounding_fils
-        );
-        if (inferredGrams === null) {
+        const candidates = priceVersions.map(profile => ({
+          profile,
+          grams: inferLearningWeightGrams(total, profile.unit_price_fils, profile.weight_step_grams, profile.rounding_fils)
+        })).filter(candidate => candidate.grams !== null);
+        const possibleWeights = [...new Set(candidates.map(candidate => candidate.grams as number))];
+        if (!possibleWeights.length) {
           skippedOtherPrice++;
           reviewed.push({ ...item, weight_grams: null, total_price_fils: total,
-            status: "Barcode total does not produce a valid weight at this price version." });
+            status: "Barcode total does not match any saved unit price for this PLU." });
           continue;
         }
-        let printedGrams: number | null = null;
-        try {
-          const recognized = await TextRecognition.recognize(item.photoUri);
-          printedGrams = readPrintedWeight(recognized.text);
-        } catch { /* The barcode-derived estimate remains available for manual review. */ }
-        if (printedGrams === null) {
-          skippedUnverified++;
-          reviewed.push({ ...item, weight_grams: inferredGrams, total_price_fils: total,
-            status: "Weight calculated from barcode total. Check the printed label, then confirm." });
-          continue;
-        }
-        if (Math.abs(printedGrams - inferredGrams) > selected.weight_step_grams) {
+        if (possibleWeights.length > 1) {
           skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: printedGrams, total_price_fils: total,
-            status: "Printed weight " + weight(printedGrams) + " does not match calculated " +
-              weight(inferredGrams) + " at " + money(selected.unit_price_fils) + "/kg. Manual review required." });
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: total,
+            status: "Saved price versions produce different weights. Enter the printed weight manually; confirmation will check it against every saved price." });
           continue;
         }
-        const checked = checkLearningSample({
+        const inferredGrams = possibleWeights[0];
+        const checked = validateAgainstSavedPriceVersions({
           barcode: item.barcode, weight_grams: inferredGrams, total_price_fils: total
-        }, { ...selected, barcode_prefix: expectedPrefix });
+        });
         if (!checked.ok) {
           skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: printedGrams, total_price_fils: total, status: checked.reason });
+          reviewed.push({ ...item, weight_grams: inferredGrams, total_price_fils: total, status: checked.reason });
           continue;
         }
-        const alreadySaved = selectedExamples.some(example => example.barcode === checked.barcode &&
-          Number(example.weight_grams) === checked.weight && Number(example.total_price_fils) === checked.price);
+        const alreadySaved = examples.some(example => example.barcode === checked.checked.barcode &&
+          Number(example.weight_grams) === checked.checked.weight && Number(example.total_price_fils) === checked.checked.price);
         reviewed.push({
-          ...item, weight_grams: inferredGrams, total_price_fils: checked.price,
+          ...item, weight_grams: inferredGrams, total_price_fils: checked.checked.price,
           status: alreadySaved ? "Already saved" : "Ready for confirmation"
         });
       }
@@ -394,8 +389,8 @@ export default function LearningScreen() {
       setShowManualEdit(false); setEditingTrainingIndex(null);
       setSampleMessage(reviewed.length
         ? "Found " + reviewed.length + " PLU " + selected.item_code + " barcode label(s). " +
-          skippedOtherPrice + " did not match " + money(selected.unit_price_fils) + "/kg; " +
-          skippedUnverified + " have weight unread by OCR. Check the visible label and tap Confirm & save. Use Edit label only if a correction is needed."
+          skippedOtherPrice + " need manual review or did not match a saved price; " +
+          skippedUnverified + " have an unverified barcode total. Confirm only after the calculated weight and barcode total match a saved price version."
         : "No barcode labels for PLU " + selected.item_code + " were found. Other PLUs were skipped.");
 
     } catch(e) { setSampleMessage(e instanceof Error ? e.message : "Photo scan failed."); }
@@ -410,11 +405,12 @@ export default function LearningScreen() {
       setSampleMessage("Edit this label and enter its printed weight before confirming.");
       return;
     }
-    const checked = checkLearningSample({
+    const validation = validateAgainstSavedPriceVersions({
       barcode: item.barcode, weight_grams: item.weight_grams, total_price_fils: item.total_price_fils
-    }, selected);
-    if (!checked.ok) { setSampleMessage(checked.reason); return; }
-    if (selectedExamples.some(example => example.barcode === checked.barcode &&
+    });
+    if (!validation.ok) { setSampleMessage(validation.reason); return; }
+    const { profile: targetProfile, checked } = validation;
+    if (examples.some(example => example.barcode === checked.barcode &&
       Number(example.weight_grams) === checked.weight && Number(example.total_price_fils) === checked.price)) {
       setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, status: "Already saved" } : label));
       setSampleMessage("This exact label is already saved.");
@@ -424,30 +420,32 @@ export default function LearningScreen() {
     setSampleMessage("Saving confirmed label…");
     try {
       const { error: insertError } = await supabase.from("barcode_learning_examples").insert({
-        owner_id: session.user.id, profile_id: selected.id, barcode: checked.barcode,
+        owner_id: session.user.id, profile_id: targetProfile.id, barcode: checked.barcode,
         weight_grams: checked.weight, total_price_fils: checked.price, verified_from_label: true
       });
       if (insertError) throw insertError;
+      const targetExamples = examples.filter(example => example.profile_id === targetProfile.id);
       const allSamples: LearningSample[] = [
-        ...selectedExamples.map(example => ({
+        ...targetExamples.map(example => ({
           barcode: example.barcode, weight_grams: Number(example.weight_grams),
           total_price_fils: Number(example.total_price_fils)
         })),
         { barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price }
       ];
-      const analysis = analyzeLearning(allSamples, selected);
+      const analysis = analyzeLearning(allSamples, targetProfile);
       const { error: updateError } = await supabase.from("barcode_learning_profiles")
         .update({
-          barcode_prefix: analysis.barcode_prefix || selected.barcode_prefix,
-          pattern_mode: analysis.mode === "unknown" ? selected.pattern_mode : analysis.mode,
+          barcode_prefix: analysis.barcode_prefix || targetProfile.barcode_prefix,
+          pattern_mode: analysis.mode === "unknown" ? targetProfile.pattern_mode : analysis.mode,
           review_status: analysis.status, sample_count: allSamples.length, updated_at: new Date().toISOString()
-        }).eq("id", selected.id).eq("owner_id", session.user.id);
+        }).eq("id", targetProfile.id).eq("owner_id", session.user.id);
       if (updateError) throw updateError;
       setTrainingCodes(current => current.map((label, i) =>
         i === index ? { ...label, status: "Confirmed and saved" } : label
       ));
       setEditingTrainingIndex(null);
-      setSampleMessage("Label " + (index + 1) + " confirmed and saved. " +
+      setSampleMessage("Label " + (index + 1) + " confirmed and saved to " +
+        money(targetProfile.unit_price_fils) + "/kg. " +
         (analysis.error || "Training status: " + statusLabel(analysis.status) + "."));
       await loadProfiles(true);
     } catch (e) {
@@ -459,12 +457,13 @@ export default function LearningScreen() {
     if (!supabase || !session?.user || !selected || savingSample) return;
     const grams = parseMilliAmount(sampleWeight);
     const total = parseMilliAmount(sampleTotal);
-    if (grams === null || total === null) { setSampleMessage("Enter the printed weight and total price using three decimal places."); return; }
+    if (grams === null || total === null) { setSampleMessage("Enter the printed weight and barcode total using three decimal places."); return; }
     const candidate: LearningSample = { barcode: sampleBarcode.trim(), weight_grams: grams, total_price_fils: total };
-    const checked = checkLearningSample(candidate, selected);
-    if (!checked.ok) { setSampleMessage(checked.reason); return; }
-    if (selectedExamples.some(item => item.barcode === checked.barcode &&
-      item.weight_grams === checked.weight && item.total_price_fils === checked.price)) {
+    const validation = validateAgainstSavedPriceVersions(candidate);
+    if (!validation.ok) { setSampleMessage(validation.reason); return; }
+    const { profile: targetProfile, checked } = validation;
+    if (examples.some(item => item.barcode === checked.barcode &&
+      Number(item.weight_grams) === checked.weight && Number(item.total_price_fils) === checked.price)) {
       setSampleMessage("This exact training label is already saved.");
       return;
     }
@@ -472,7 +471,7 @@ export default function LearningScreen() {
     try {
       const record = {
         owner_id: session.user.id,
-        profile_id: selected.id,
+        profile_id: targetProfile.id,
         barcode: checked.barcode,
         weight_grams: checked.weight,
         total_price_fils: checked.price,
@@ -480,47 +479,30 @@ export default function LearningScreen() {
       };
       const { error: insertError } = await supabase.from("barcode_learning_examples").insert(record);
       if (insertError) throw insertError;
+      const targetExamples = examples.filter(item => item.profile_id === targetProfile.id);
       const allSamples: LearningSample[] = [
-        ...selectedExamples.map(item => ({
+        ...targetExamples.map(item => ({
           barcode: item.barcode,
           weight_grams: Number(item.weight_grams),
           total_price_fils: Number(item.total_price_fils)
         })),
         { barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price }
       ];
-      const analysis = analyzeLearning(allSamples, selected);
+      const analysis = analyzeLearning(allSamples, targetProfile);
       const { error: updateError } = await supabase.from("barcode_learning_profiles")
         .update({
-          barcode_prefix: analysis.barcode_prefix,
-          pattern_mode: analysis.mode,
-          review_status: analysis.status,
-          sample_count: allSamples.length,
-          updated_at: new Date().toISOString()
-        })
-        .eq("id", selected.id)
-        .eq("owner_id", session.user.id);
+          barcode_prefix: analysis.barcode_prefix || targetProfile.barcode_prefix,
+          pattern_mode: analysis.mode === "unknown" ? targetProfile.pattern_mode : analysis.mode,
+          review_status: analysis.status, sample_count: allSamples.length, updated_at: new Date().toISOString()
+        }).eq("id", targetProfile.id).eq("owner_id", session.user.id);
       if (updateError) throw updateError;
-      setSampleBarcode(""); setSampleWeight(""); setSampleTotal("");
-      setSampleMessage("Label saved. " + (analysis.error || (analysis.status === "validated"
-        ? "Pattern validated using " + analysis.holdout_count + " holdout sample(s)."
-        : "Training status: " + statusLabel(analysis.status) + ".")));
+      setSampleBarcode(""); setSampleWeight(""); setSampleTotal(""); setShowManualEdit(false);
+      setSampleMessage("Label saved to " + money(targetProfile.unit_price_fils) + "/kg. " +
+        (analysis.error || "Training status: " + statusLabel(analysis.status) + "."));
       await loadProfiles(true);
     } catch (e) {
-      setSampleMessage(e instanceof Error ? e.message : "Could not save the training label.");
+      setSampleMessage(e instanceof Error ? e.message : "Could not save this label.");
     } finally { setSavingSample(false); }
-  }
-
-  async function handleSignIn() {
-    if (!supabase) return;
-    setSigningIn(true);
-    setError("");
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password
-    });
-    setSigningIn(false);
-    if (signInError) setError(signInError.message);
-    else setPassword("");
   }
 
   function renderCreateProfileSection() {
