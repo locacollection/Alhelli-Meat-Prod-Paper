@@ -297,10 +297,14 @@ export default function LearningScreen() {
     const expectedPrefix = /^\d{4}$/.test(String(selected.item_code))
       ? "96" + String(selected.item_code)
       : String(selected.barcode_prefix || "").slice(0, 6);
-    const matches = versions.map(profile => ({
-      profile,
-      checked: checkLearningSample(sample, { ...profile, barcode_prefix: expectedPrefix })
-    })).filter(item => item.checked.ok);
+    const matches: Array<{
+      profile: Profile;
+      checked: Extract<ReturnType<typeof checkLearningSample>, { ok: true }>;
+    }> = [];
+    for (const profile of versions) {
+      const checked = checkLearningSample(sample, { ...profile, barcode_prefix: expectedPrefix });
+      if (checked.ok) matches.push({ profile, checked });
+    }
     if (!matches.length) {
       const firstFailure = versions.map(profile =>
         checkLearningSample(sample, { ...profile, barcode_prefix: expectedPrefix })
@@ -671,7 +675,7 @@ export default function LearningScreen() {
                           </View>
                         )}
                         <Text style={styles.examplesTitle}>Train this price version</Text>
-                        <Text style={styles.panelText}>Select multiple sheets. Barcodes identify the PLU and encoded total first. The printed weight is checked against {money(profile.unit_price_fils)}/kg when OCR can read it. If OCR cannot read the weight, check the visible label and tap Confirm & save directly. Open Edit label only when a correction is needed.</Text>
+                        <Text style={styles.panelText}>Select multiple sheets. Barcodes identify the PLU and encoded total first. The barcode total is decoded directly and the entered weight is checked against every saved unit-price version for this PLU. If saved prices produce different possible weights, enter the printed weight manually. Confirmation is blocked unless the barcode total and entered weight match a saved price version. No OCR is used for weight validation.</Text>
                         <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & review matching labels</Text>}</Pressable>
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
