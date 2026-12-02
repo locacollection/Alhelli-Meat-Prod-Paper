@@ -283,7 +283,7 @@ export default function LearningScreen() {
     const expression = kind === "weight"
       ? /(?:NET\s*)?WEIGHT|\bWT\b|الوزن/i
       : /TOTAL\s*(?:PRICE)?|إجمالي\s*السعر/i;
-    const match = normalized.match(new RegExp(expression.source + "[^0-9]{0,28}(\\d{1,3}[.,]\\d{3})", "i"));
+    const match = normalized.match(new RegExp("(?:" + expression.source + ")[^0-9]{0,28}(\\d{1,3}[.,]\\d{3})", "i"));
     return match ? parseMilliAmount(match[1]) : null;
   }
 
@@ -343,6 +343,12 @@ export default function LearningScreen() {
         const key = [sample.barcode, sample.weight_grams, sample.total_price_fils].join(":");
         if (!seen.has(key)) { seen.add(key); uniqueNew.push(sample); }
       }
+      const newKeys = new Set(uniqueNew.map(sample => [sample.barcode, sample.weight_grams, sample.total_price_fils].join(":")));
+      const acceptedKeys = new Set(accepted.map(sample => [sample.barcode, sample.weight_grams, sample.total_price_fils].join(":")));
+      for (const item of reviewed) {
+        const key = item.weight_grams === null || item.total_price_fils === null ? "" : [item.barcode, item.weight_grams, item.total_price_fils].join(":");
+        if (item.status === "Ready to save") item.status = newKeys.has(key) ? "Saved automatically" : acceptedKeys.has(key) ? "Already saved" : item.status;
+      }
       if (uniqueNew.length && supabase && session?.user) {
         const records = uniqueNew.map(sample => ({
           owner_id: session.user.id, profile_id: selected.id, barcode: sample.barcode,
@@ -367,12 +373,14 @@ export default function LearningScreen() {
           (analysis.error || "Training status: " + statusLabel(analysis.status) + ".") +
           " Labels from other PLUs were skipped.");
       } else {
-        setSampleMessage(reviewed.length
-          ? "Found " + reviewed.length + " label(s) for PLU " + selected.item_code + ", but none passed the automatic checks. Select a label below to review it. Other PLUs were skipped."
-          : "No labels for PLU " + selected.item_code + " were found in the selected sheets. Other PLUs were skipped.");
+        setSampleMessage(accepted.length
+          ? "All " + accepted.length + " valid label(s) for PLU " + selected.item_code + " were already saved. No duplicates were added. Other PLUs were skipped."
+          : reviewed.length
+            ? "Found " + reviewed.length + " label(s) for PLU " + selected.item_code + ", but none passed the automatic checks. Select a label below to review it. Other PLUs were skipped."
+            : "No labels for PLU " + selected.item_code + " were found in the selected sheets. Other PLUs were skipped.");
       }
       setTrainingCodes(reviewed);
-      const firstReview = reviewed.find(item => item.status !== "Ready to save");
+      const firstReview = reviewed.find(item => item.status !== "Saved automatically" && item.status !== "Already saved");
       if (firstReview) {
         setSampleBarcode(firstReview.barcode);
         setSampleWeight(firstReview.weight_grams === null ? "" : (firstReview.weight_grams / 1000).toFixed(3));
