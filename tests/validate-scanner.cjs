@@ -568,9 +568,10 @@ assert.equal(fromPhoto.batches.length,2);
 const boneWithBoneless=productionCalculation([
   scanEntry("6777",4000,"bone","B"),
   scanEntry("6780",2500,"bone","B"),
-  scanEntry("6781",1000,"bone","B")
+  scanEntry("6781",1000,"normal","B")
 ]);
-assert.equal(boneWithBoneless.waste,500);
+assert.equal(boneWithBoneless.waste,1500);
+assert.equal(boneWithBoneless.m,2500);
 assert.equal(boneWithBoneless.b,1000);
 assert.equal(boneWithBoneless.error,"");
 // Do not silently infer output or ignore unpaired/negative bone-in batches.
