@@ -1,0 +1,37 @@
+name: Validate screenshot reference board
+on:
+  push:
+    branches: [website-screenshot-reference-board]
+    paths:
+      - "screenshot-board.html"
+      - "screenshot-board.css"
+      - "screenshot-board.js"
+      - "supabase/reference-screenshots.sql"
+      - "tests/validate-screenshot-board.cjs"
+      - ".github/workflows/validate-screenshot-board.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "screenshot-board.html"
+      - "screenshot-board.css"
+      - "screenshot-board.js"
+      - "supabase/reference-screenshots.sql"
+      - "tests/validate-screenshot-board.cjs"
+      - ".github/workflows/validate-screenshot-board.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check JavaScript syntax
+        run: node --check screenshot-board.js
+      - name: Validate board UI, sharing and storage policies
+        run: node tests/validate-screenshot-board.cjs
