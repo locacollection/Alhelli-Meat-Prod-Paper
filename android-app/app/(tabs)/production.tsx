@@ -15,13 +15,20 @@ import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import {
   calculateProduction, decodeBarcode, formatKg, formatMoney, inferOutputValues, verifyProductionLabel,
-  type LabelEntry, type ProductionRecipe, type RecipeProduct
+  type LabelEntry, type ProductionPriceVersion, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import { colors, radius, spacing } from "../../theme";
 import { buildProductionPaperHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
 
 type ProfileRow = {
-  id: string; item_code: string; product_name: string; unit_price_fils: number;
+  id: string;
+  item_code: string;
+  product_name: string;
+  unit_price_fils: number;
+  weight_step_grams: number;
+  rounding_fils: number;
+  barcode_prefix: string | null;
+  pattern_mode: string | null;
 };
 type RecipeRow = {
   id: string; name: string; issue_profile_id: string; output_profile_ids: string[];
@@ -140,7 +147,7 @@ export default function ProductionScreen() {
     try {
       const [profileResult, recipeResult] = await Promise.all([
         supabase.from("barcode_learning_profiles")
-          .select("id,item_code,product_name,unit_price_fils")
+          .select("id,item_code,product_name,unit_price_fils,weight_step_grams,rounding_fils,barcode_prefix,pattern_mode")
           .eq("owner_id", session.user.id)
           .order("product_name"),
         supabase.from("meat_production_recipes")
@@ -177,14 +184,20 @@ export default function ProductionScreen() {
           }
           const outputs = [...outputByPlu.values()];
           const products = [issue, ...outputs];
-          const rates: Record<string, number[]> = {};
-          for (const p of products) {
-            rates[p.code] = [...new Set(profiles
-              .filter(item => String(item.item_code) === p.code)
-              .map(item => Number(item.unit_price_fils))
-              .filter(n => Number.isInteger(n) && n > 0))];
+          const priceVersions: Record<string, ProductionPriceVersion[]> = {};
+          for (const product of products) {
+            priceVersions[product.code] = profiles
+              .filter(item => String(item.item_code) === product.code)
+              .map(item => ({
+                id: item.id,
+                unitPriceFils: Number(item.unit_price_fils),
+                weightStepGrams: Number(item.weight_step_grams),
+                roundingFils: Number(item.rounding_fils),
+                barcodePrefix: String(item.barcode_prefix || ""),
+                patternMode: String(item.pattern_mode || "unknown")
+              }));
           }
-          return { id: row.id, name: row.name, issue, outputs, rates };
+          return { id: row.id, name: row.name, issue, outputs, priceVersions };
         }).filter((r): r is ProductionRecipe => Boolean(r));
       setRecipes(built);
       setSelectedId(current => built.some(r => r.id === current) ? current : "");
