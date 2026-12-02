@@ -45,10 +45,12 @@ export async function scanAndCropSheetLabels(uri: string, imageWidth: number, im
   const cropped: CroppedSheetLabel[] = [];
   for (const detection of detections) {
     const box = detection.bounds;
-    const cropWidth = Math.max(1, Math.round(box.width * 1.7));
-    const cropHeight = Math.max(1, Math.round(box.height * 4.8));
-    const originX = Math.max(0, Math.floor(box.x + box.width / 2 - cropWidth / 2));
-    const originY = Math.max(0, Math.floor(box.y - box.height * 2.5));
+    // Retail stickers are wider than the barcode itself. Keep the barcode near
+    // the left side of the crop and include the full right-hand price/date column.
+    const cropWidth = Math.max(1, Math.round(box.width * 3.6));
+    const cropHeight = Math.max(1, Math.round(box.height * 6));
+    const originX = Math.max(0, Math.floor(box.x - box.width * 0.08));
+    const originY = Math.max(0, Math.floor(box.y - box.height * 2.7));
     const right = Math.min(imageWidth, originX + cropWidth), bottom = Math.min(imageHeight, originY + cropHeight);
     const safeX = Math.min(originX, Math.max(0, imageWidth - 1)), safeY = Math.min(originY, Math.max(0, imageHeight - 1));
     try {
