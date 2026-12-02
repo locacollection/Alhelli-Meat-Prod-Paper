@@ -141,9 +141,26 @@ export default function ProductionScreen() {
           const outputProfiles = (row.output_profile_ids ?? [])
             .map(id => profileById.get(id)).filter((p): p is ProfileRow => Boolean(p));
           if (!issueProfile || outputProfiles.length === 0) return null;
-          const products: RecipeProduct[] = [issueProfile, ...outputProfiles].map(p => ({
-            code: String(p.item_code), name: p.product_name, rate: Number(p.unit_price_fils)
-          }));
+          const issue: RecipeProduct = {
+            code: String(issueProfile.item_code),
+            name: issueProfile.product_name,
+            rate: Number(issueProfile.unit_price_fils)
+          };
+          // A PLU is the production grouping key. Collapse historical price
+          // profiles for the same PLU, while keeping every saved rate for decoding.
+          const outputByPlu = new Map<string, RecipeProduct>();
+          for (const profile of outputProfiles) {
+            const code = String(profile.item_code);
+            if (!outputByPlu.has(code)) {
+              outputByPlu.set(code, {
+                code,
+                name: profile.product_name,
+                rate: Number(profile.unit_price_fils)
+              });
+            }
+          }
+          const outputs = [...outputByPlu.values()];
+          const products = [issue, ...outputs];
           const rates: Record<string, number[]> = {};
           for (const p of products) {
             rates[p.code] = [...new Set(profiles
@@ -151,10 +168,7 @@ export default function ProductionScreen() {
               .map(item => Number(item.unit_price_fils))
               .filter(n => Number.isInteger(n) && n > 0))];
           }
-          return {
-            id: row.id, name: row.name,
-            issue: products[0], outputs: products.slice(1), rates
-          };
+          return { id: row.id, name: row.name, issue, outputs, rates };
         }).filter((r): r is ProductionRecipe => Boolean(r));
       setRecipes(built);
       setSelectedId(current => built.some(r => r.id === current) ? current : "");
@@ -592,7 +606,7 @@ export default function ProductionScreen() {
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Recipe input / source weight</Text><Text style={styles.totalValue}>{formatKg(totals?.issueGrams ?? 0)} kg</Text></View>
                   {selectedRecipe.outputs.map(output => (
                     <View style={styles.totalRow} key={output.code}>
-                      <Text style={styles.totalLabel}>{output.name}</Text>
+                      <Text style={styles.totalLabel}>{output.name} · PLU {output.code}</Text>
                       <Text style={styles.totalValue}>{formatKg(totals?.outputGrams[output.code] ?? 0)} kg</Text>
                     </View>
                   ))}
