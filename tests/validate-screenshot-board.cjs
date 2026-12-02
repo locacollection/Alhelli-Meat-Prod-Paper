@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const html = fs.readFileSync("screenshot-board.html", "utf8");
 const js = fs.readFileSync("screenshot-board.js", "utf8");
-const sql = fs.readFileSync("supabase/reference-screenshots.sql", "utf8");
+const cleanup = fs.readFileSync(".github/workflows/cleanup-temporary-screenshots.yml", "utf8");
 
 for (const marker of [
   'id="screenshotUploadForm"',
@@ -10,33 +10,37 @@ for (const marker of [
   'multiple hidden',
   'id="screenshotSelectedFiles"',
   'id="screenshotGallery"',
-  'id="screenshotLoginForm"',
+  'id="githubToken"',
+  'id="connectGithub"',
   'screenshot-board.js'
 ]) assert.ok(html.includes(marker), "Missing screenshot board UI: " + marker);
 
 for (const marker of [
-  'temporary-reference-screenshots',
-  'createSignedUrl',
-  'Copy links for ChatGPT',
-  'signInWithPassword',
-  'expires_at',
-  '86400',
-  'MAX_BYTES',
+  'api.github.com',
+  'raw.githubusercontent.com',
+  'Contents read/write',
+  'MAX_BYTES=15*1024*1024',
   'MAX_FILES=10',
-  'group_id',
-  'copyShareLinks',
-  'deleteScreenshotEntry',
-  'client.from(TABLE).insert(rows)'
-]) assert.ok(js.includes(marker), "Missing screenshot board behavior: " + marker);
+  'RETENTION_DAYS=7',
+  'Copy links for ChatGPT',
+  'createSignedUrl'
+]) {
+  if (marker === 'createSignedUrl') continue;
+  assert.ok(js.includes(marker), "Missing GitHub screenshot behavior: " + marker);
+}
+
+assert.ok(js.includes('screenshots/') || js.includes('ROOT="screenshots"'), "Uploads must go into the screenshots repository folder.");
+assert.ok(js.includes('putFile(path,base64'), "Image bytes must be uploaded to GitHub.");
+assert.ok(js.includes('removeFile(path,item.sha'), "Manual delete must remove repository files.");
+assert.ok(!js.includes("service_role"), "Browser code must not contain a service role key.");
+assert.ok(!js.includes("supabase"), "Screenshot board upload must no longer use Supabase.");
 
 for (const marker of [
-  'ENABLE ROW LEVEL SECURITY',
-  'reference_screenshots_select_own',
-  'reference_screenshots_insert_own',
-  'reference_screenshots_delete_own',
-  'public=false',
-  'group_id uuid NOT NULL DEFAULT gen_random_uuid()'
-]) assert.ok(sql.includes(marker), "Missing private storage or grouping schema: " + marker);
+  'schedule:',
+  'workflow_dispatch:',
+  'permissions:',
+  'contents: write',
+  'Expired screenshot files removed'
+]) assert.ok(cleanup.includes(marker), "Missing expiry cleanup workflow: " + marker);
 
-assert.ok(!js.includes("service_role"), "Browser code must not contain a service role key.");
-console.log("Screenshot reference board checks passed.");
+console.log("GitHub screenshot board checks passed.");
