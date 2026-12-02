@@ -467,7 +467,7 @@ export default function LearningScreen() {
                 const count = group.profiles.reduce((sum, version) => sum + examples.filter(example => example.profile_id === version.id).length, 0);
                 return (
                   <View key={group.key} style={[styles.profileCard, active && styles.profileSelected]}>
-                    <Pressable onPress={() => { setSelectedId(profile.id); setShowNewPrice(false); }} style={styles.profileTop}>
+                    <Pressable onPress={() => { setSelectedId(current => group.profiles.some(item => item.id === current) ? "" : profile.id); setShowNewPrice(false); }} style={styles.profileTop}>
                       <View style={styles.productIcon}><Ionicons name="pricetag-outline" size={19} color={colors.green} /></View>
                       <View style={styles.profileNameWrap}>
                         <Text style={styles.productName}>{group.name}</Text>
