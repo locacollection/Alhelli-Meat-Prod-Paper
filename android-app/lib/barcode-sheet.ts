@@ -128,7 +128,7 @@ export async function scanAndCropSheetLabels(
       if (item.format !== 32) continue;
       const barcode = String(item.rawValue || item.value || "").replace(/\s/g, "");
       const box = item.boundingBox;
-      if (!/^\\d{13}$/.test(barcode) || !box || !Number.isFinite(box.x) || !Number.isFinite(box.y) || box.width <= 0 || box.height <= 0) continue;
+      if (!/^\d{13}$/.test(barcode) || !box || !Number.isFinite(box.x) || !Number.isFinite(box.y) || box.width <= 0 || box.height <= 0) continue;
       const bounds = { x: offsetX + box.x * scaleX, y: offsetY + box.y * scaleY, width: box.width * scaleX, height: box.height * scaleY };
       // Keep every EAN position for crop boundaries, including neighbouring PLUs.
       // Only the target PLU is returned for training.
@@ -199,9 +199,9 @@ export async function scanAndCropSheetLabels(
           try {
             const recognized = await TextRecognition.recognize(candidate.uri);
             const text = String(recognized.text || "").toUpperCase();
-            const lines = text.split(/\\r?\\n/).filter(line => line.trim()).length;
+            const lines = text.split(/\r?\n/).filter(line => line.trim()).length;
             score = text.length + lines * 4 +
-              (/(?:NET\\s*)?WEIGHT|\\bWT\\b|الوزن/.test(text) ? 35 : 0) +
+              (/(?:NET\s*)?WEIGHT|\bWT\b|الوزن/.test(text) ? 35 : 0) +
               (/TOTAL|إجمالي السعر/.test(text) ? 25 : 0) +
               (/BEEF|PAKISTAN|ALHELLI/.test(text) ? 20 : 0) +
               (candidate.width >= candidate.height ? 3 : 0);
