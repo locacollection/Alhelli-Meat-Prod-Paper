@@ -154,7 +154,7 @@ export default function LearningScreen() {
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: async () => {
         try {
-          const { data: recipeRows, error: recipeReadError } = await supabase
+          const { data: recipeRows, error: recipeReadError } = await db
             .from("meat_production_recipes")
             .select("id,issue_profile_id,output_profile_ids")
             .eq("owner_id", ownerId);
