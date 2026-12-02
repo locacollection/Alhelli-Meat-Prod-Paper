@@ -22,6 +22,8 @@ export default function RecipeManagerScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [screen, setScreen] = useState<"list" | "editor">("list");
+  const [step, setStep] = useState<"details" | "input" | "outputs">("details");
 
   const load = useCallback(async () => {
     if (!supabase || !session?.user) { setProfiles([]); setRecipes([]); setLoading(false); return; }
@@ -43,10 +45,10 @@ export default function RecipeManagerScreen() {
 
   const issue = profiles.find(p => p.id === issueId);
   const eligibleOutputs = profiles.filter(p => !issue || String(p.item_code) !== String(issue.item_code));
-  function startNew() { setActiveId(""); setName(""); setIssueId(""); setOutputIds([]); setMessage(""); }
+  function startNew() { setActiveId(""); setName(""); setIssueId(""); setOutputIds([]); setMessage(""); setStep("details"); setScreen("editor"); }
   function chooseRecipe(recipe: Recipe) {
     setActiveId(recipe.id); setName(recipe.name); setIssueId(recipe.issue_profile_id);
-    setOutputIds(recipe.output_profile_ids ?? []); setMessage("");
+    setOutputIds(recipe.output_profile_ids ?? []); setMessage(""); setStep("details"); setScreen("editor");
   }
   function toggleOutput(id: string) {
     setOutputIds(current => current.includes(id) ? current.filter(x => x !== id) : [...current, id]);
@@ -70,6 +72,7 @@ export default function RecipeManagerScreen() {
       await load();
       setActiveId(result.data.id);
       setMessage("Recipe saved. It is now available in Production Paper.");
+      setScreen("list");
     } catch (e) { setMessage(e instanceof Error ? e.message : "Could not save recipe."); }
     finally { setSaving(false); }
   }
@@ -81,7 +84,7 @@ export default function RecipeManagerScreen() {
       { text: "Delete", style: "destructive", onPress: async () => {
         const { error } = await db.from("meat_production_recipes").delete().eq("id", activeId);
         if (error) { setMessage(error.message); return; }
-        await load(); startNew(); setMessage("Recipe deleted.");
+        await load(); setActiveId(""); setScreen("list"); setMessage("Recipe deleted.");
       }}
     ]);
   }
@@ -96,43 +99,59 @@ export default function RecipeManagerScreen() {
       <Text style={styles.description}>Create and manage production recipes using your saved barcode learning profiles, just like the website.</Text>
       {!session?.user ? <View style={styles.panel}><Text style={styles.panelTitle}>Sign in required</Text><Text style={styles.body}>Sign in from the Learning tab with the same account used on the website.</Text></View> : loading ? <ActivityIndicator color={colors.green} /> : (
         <>
-          <View style={styles.panel}>
-            <View style={styles.panelHead}><Text style={styles.panelTitle}>Saved recipes</Text><Pressable onPress={startNew}><Text style={styles.link}>+ New recipe</Text></Pressable></View>
-            {recipes.length === 0 ? <Text style={styles.body}>No recipes saved yet.</Text> : recipes.map(recipe => (
-              <Pressable key={recipe.id} onPress={() => chooseRecipe(recipe)} style={[styles.recipeRow, activeId === recipe.id && styles.selectedRow]}>
-                <View style={{ flex: 1 }}><Text style={styles.recipeName}>{recipe.name}</Text><Text style={styles.small}>{profiles.find(p => p.id === recipe.issue_profile_id)?.product_name ?? "Input profile"} · {(recipe.output_profile_ids ?? []).length} outputs</Text></View>
-                <Ionicons name="chevron-forward" size={17} color={colors.muted} />
-              </Pressable>
-            ))}
-          </View>
-          <View style={styles.panel}>
-            <Text style={styles.panelTitle}>{activeId ? "Edit recipe" : "Create new recipe"}</Text>
-            <Text style={styles.fieldLabel}>Recipe name</Text>
-            <TextInput value={name} onChangeText={setName} placeholder="e.g. Arabic Beef Production" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
-            <Text style={styles.fieldLabel}>Recipe Issue (input product)</Text>
-            {profiles.map(profile => (
-              <Pressable key={profile.id} onPress={() => { setIssueId(profile.id); setOutputIds(ids => ids.filter(id => profiles.find(p => p.id === id)?.item_code !== profile.item_code)); }} style={[styles.option, issueId === profile.id && styles.optionSelected]}>
-                <View style={{ flex: 1 }}><Text style={styles.optionName}>{profile.product_name}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg</Text></View>
-                {issueId === profile.id && <Ionicons name="checkmark-circle" size={20} color={colors.green} />}
-              </Pressable>
-            ))}
-            <Text style={styles.fieldLabel}>Recipe GRN (output products)</Text>
-            <Text style={styles.body}>Select all finished products made from this input. Price variants of the input PLU are excluded.</Text>
-            {eligibleOutputs.map(profile => {
-              const checked = outputIds.includes(profile.id);
-              return <Pressable key={profile.id} onPress={() => toggleOutput(profile.id)} style={styles.option}>
-                <Ionicons name={checked ? "checkbox" : "square-outline"} size={21} color={checked ? colors.green : colors.muted} />
-                <View style={{ flex: 1 }}><Text style={styles.optionName}>{profile.product_name}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg · {profile.review_status}</Text></View>
-              </Pressable>;
-            })}
-            {!profiles.length && <Text style={styles.body}>Create learning profiles first, then return here to build recipes.</Text>}
-            <Pressable onPress={() => void save()} disabled={saving} style={[styles.save, saving && { opacity: 0.6 }]}>
-              {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{activeId ? "Update recipe" : "Save recipe"}</Text>}
-            </Pressable>
-            {activeId ? <Pressable onPress={remove} style={styles.delete}><Text style={styles.deleteText}>Delete recipe</Text></Pressable> : null}
-            {!!message && <Text style={styles.message}>{message}</Text>}
-          </View>
-        </>
+          {screen === "list" ? (
+            <View style={styles.panel}>
+              <View style={styles.panelHead}>
+                <View><Text style={styles.panelTitle}>Your saved recipes</Text><Text style={styles.body}>Open a recipe to review or edit it.</Text></View>
+                <Pressable onPress={() => void load()} hitSlop={10}><Ionicons name="refresh" size={20} color={colors.green} /></Pressable>
+              </View>
+              {recipes.length === 0 ? (
+                <View style={styles.emptyState}><Ionicons name="book-outline" size={34} color={colors.muted} /><Text style={styles.recipeName}>No recipes yet</Text><Text style={styles.body}>Create your first recipe to use it in Production Paper.</Text></View>
+              ) : recipes.map(recipe => (
+                <Pressable key={recipe.id} onPress={() => chooseRecipe(recipe)} style={styles.recipeRow}>
+                  <View style={styles.recipeIcon}><Ionicons name="restaurant-outline" size={18} color={colors.green} /></View>
+                  <View style={{ flex: 1 }}><Text style={styles.recipeName}>{recipe.name}</Text><Text style={styles.small}>{profiles.find(p => p.id === recipe.issue_profile_id)?.product_name ?? "Input product"} · {(recipe.output_profile_ids ?? []).length} output products</Text></View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+                </Pressable>
+              ))}
+              <Pressable onPress={startNew} style={styles.newRecipeButton}><Ionicons name="add-circle" size={20} color="#fff" /><Text style={styles.saveText}>New recipe</Text></Pressable>
+              {!!message && <Text style={styles.message}>{message}</Text>}
+            </View>
+          ) : (
+            <View style={styles.panel}>
+              <View style={styles.panelHead}>
+                <Pressable onPress={() => { setScreen("list"); setMessage(""); }} style={styles.backStep}><Ionicons name="arrow-back" size={18} color={colors.green} /><Text style={styles.link}>Saved recipes</Text></Pressable>
+                {activeId ? <Pressable onPress={remove}><Text style={styles.deleteText}>Delete</Text></Pressable> : null}
+              </View>
+              <Text style={styles.panelTitle}>{activeId ? "Edit recipe" : "Create a recipe"}</Text>
+              <Text style={styles.stepIndicator}>{step === "details" ? "STEP 1 OF 3 · RECIPE DETAILS" : step === "input" ? "STEP 2 OF 3 · INPUT PRODUCT" : "STEP 3 OF 3 · OUTPUT PRODUCTS"}</Text>
+              {step === "details" ? <>
+                <Text style={styles.fieldLabel}>Recipe name</Text>
+                <TextInput value={name} onChangeText={setName} placeholder="e.g. Arabic Beef Production" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
+                <Text style={styles.body}>Give this production recipe a clear name.</Text>
+                <Pressable onPress={() => name.trim() ? setStep("input") : setMessage("Enter a recipe name first.")} style={styles.save}><Text style={styles.saveText}>Continue to input product</Text></Pressable>
+              </> : null}
+              {step === "input" ? <>
+                <Text style={styles.body}>Choose the raw product that will be issued into production.</Text>
+                {profiles.map(profile => (
+                  <Pressable key={profile.id} onPress={() => { setIssueId(profile.id); setOutputIds(ids => ids.filter(id => profiles.find(p => p.id === id)?.item_code !== profile.item_code)); }} style={[styles.option, issueId === profile.id && styles.optionSelected]}>
+                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{profile.product_name}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg</Text></View>
+                    {issueId === profile.id && <Ionicons name="checkmark-circle" size={20} color={colors.green} />}
+                  </Pressable>
+                ))}
+                <View style={styles.stepActions}><Pressable onPress={() => setStep("details")} style={styles.secondaryStep}><Text style={styles.secondaryText}>Back</Text></Pressable><Pressable onPress={() => issueId ? setStep("outputs") : setMessage("Select an input product.")} style={styles.nextStep}><Text style={styles.saveText}>Choose outputs</Text></Pressable></View>
+              </> : null}
+              {step === "outputs" ? <>
+                <Text style={styles.body}>Select the finished products made from {issue?.product_name ?? "the input product"}. Price variants of the input PLU are excluded.</Text>
+                {eligibleOutputs.map(profile => {
+                  const checked = outputIds.includes(profile.id);
+                  return <Pressable key={profile.id} onPress={() => toggleOutput(profile.id)} style={styles.option}><Ionicons name={checked ? "checkbox" : "square-outline"} size={21} color={checked ? colors.green : colors.muted} /><View style={{ flex: 1 }}><Text style={styles.optionName}>{profile.product_name}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg · {profile.review_status}</Text></View></Pressable>;
+                })}
+                <View style={styles.stepActions}><Pressable onPress={() => setStep("input")} style={styles.secondaryStep}><Text style={styles.secondaryText}>Back</Text></Pressable><Pressable onPress={() => void save()} disabled={saving} style={[styles.nextStep, saving && { opacity: 0.6 }]}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{activeId ? "Update recipe" : "Save recipe"}</Text>}</Pressable></View>
+              </> : null}
+              {!!message && <Text style={styles.message}>{message}</Text>}
+            </View>
+          )}        </>
       )}
     </ScrollView>
   );
@@ -147,7 +166,16 @@ const styles = StyleSheet.create({
   title: { color: colors.ink, fontSize: 25, fontWeight: "800", marginTop: 3 },
   description: { color: colors.muted, fontSize: 12, lineHeight: 19, marginTop: 14, marginBottom: 18 },
   panel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, padding: 15, marginBottom: 13 },
-  panelHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },
+  panelHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
+  emptyState: { alignItems: "center", paddingVertical: 26 },
+  recipeIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginRight: 11 },
+  newRecipeButton: { minHeight: 50, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 8, marginTop: 16 },
+  stepIndicator: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1, marginTop: 14 },
+  backStep: { flexDirection: "row", alignItems: "center", gap: 6 },
+  stepActions: { flexDirection: "row", gap: 9, marginTop: 18 },
+  secondaryStep: { flex: 1, minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
+  secondaryText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
+  nextStep: { flex: 1.5, minHeight: 48, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
   panelTitle: { color: colors.ink, fontSize: 15, fontWeight: "800" },
   body: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 6, marginBottom: 8 },
   link: { color: colors.green, fontSize: 12, fontWeight: "800" },
