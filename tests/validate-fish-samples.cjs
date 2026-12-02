@@ -4,15 +4,16 @@ const path=require("node:path");
 const core=require("../barcode-learning-core.js");
 const fish=require("../fish-barcode-samples.js");
 assert.equal(fish.checkExamples(core),true);
-assert.equal(fish.EXAMPLES.length,11);
-for(const [code,count] of [["6376",4],["6668",4],["7144",3]])
+assert.equal(fish.EXAMPLES.length,18);
+for(const [code,count] of [["6376",6],["6668",6],["7144",6]])
   assert.equal(fish.examplesFor(code).length,count,"Wrong salmon example count");
 const profiles=fish.analyzedProfiles(core);
 assert.equal(profiles["6376"].status,"validated");
 assert.equal(profiles["6376"].mode,"price5_verified");
 assert.equal(profiles["6668"].status,"validated");
 assert.equal(profiles["6668"].mode,"price5_verified");
-assert.equal(profiles["7144"].status,"collecting","Three bone labels are not enough for full profile validation.");
+assert.equal(profiles["7144"].status,"validated","Six checked bone labels validate the saved price barcode profile.");
+assert.equal(profiles["7144"].mode,"price5_verified");
 for(const sample of fish.EXAMPLES){
   assert.equal(core.validBarcode(sample.barcode),true);
   const match=fish.match(sample.barcode,core);
@@ -50,4 +51,4 @@ assert.ok(learning.includes("verified_from_label:true"));
 const scan=fs.readFileSync(path.join(__dirname,"..","fish-production.js"),"utf8");
 assert.ok(scan.includes("hasWeight&&!"));
 assert.ok(scan.includes("Barcode price cannot identify one exact weight"));
-console.log("Salmon sample tests passed: all 11 pictured EANs, three prefixes, verifier, 2g weights, guarded 7144 collisions and private import.");
+console.log("Salmon sample tests passed: all 18 pictured EANs, three prefixes, verifier, 2g weights, guarded 7144 collisions and private import.");
