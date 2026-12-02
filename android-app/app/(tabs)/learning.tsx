@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View
+  ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -144,6 +144,41 @@ export default function LearningScreen() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create learning profile.");
     } finally { setCreating(false); }
+  }
+
+  function deleteProfile(profile: Profile) {
+    if (!supabase || !session?.user) return;
+    Alert.alert("Delete learning profile?", "This permanently removes the profile, its saved label examples, and any recipes that use it. Saved production papers remain unchanged.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: async () => {
+        try {
+          const { data: recipeRows, error: recipeReadError } = await supabase
+            .from("meat_production_recipes")
+            .select("id,issue_profile_id,output_profile_ids")
+            .eq("owner_id", session.user.id);
+          if (recipeReadError) throw recipeReadError;
+          const affected = (recipeRows ?? []).filter((recipe: { id: string; issue_profile_id: string; output_profile_ids: string[] | null }) =>
+            recipe.issue_profile_id === profile.id || (recipe.output_profile_ids ?? []).includes(profile.id)
+          );
+          for (const recipe of affected) {
+            const { error } = await supabase.from("meat_production_recipes")
+              .delete().eq("id", recipe.id).eq("owner_id", session.user.id);
+            if (error) throw error;
+          }
+          const { error: examplesError } = await supabase.from("barcode_learning_examples")
+            .delete().eq("profile_id", profile.id).eq("owner_id", session.user.id);
+          if (examplesError) throw examplesError;
+          const { error: profileError } = await supabase.from("barcode_learning_profiles")
+            .delete().eq("id", profile.id).eq("owner_id", session.user.id);
+          if (profileError) throw profileError;
+          setSampleMessage("Profile deleted.");
+          setSelectedId(current => current === profile.id ? "" : current);
+          await loadProfiles(true);
+        } catch (e) {
+          setError(e instanceof Error ? e.message : "Could not delete this profile.");
+        }
+      }}
+    ]);
   }
 
   function parseMilliAmount(value: string): number | null {
@@ -412,6 +447,9 @@ export default function LearningScreen() {
                             </View>
                           </View>
                         ))}
+                        <Pressable onPress={() => deleteProfile(profile)} style={styles.deleteProfileButton}>
+                          <Ionicons name="trash-outline" size={16} color={colors.danger} /><Text style={styles.deleteProfileText}>Delete profile</Text>
+                        </Pressable>
                       </View>
                     )}
                   </Pressable>
@@ -470,6 +508,8 @@ const styles = StyleSheet.create({
   sampleCount: { color: colors.muted, fontSize: 10 },
   archivedText: { color: colors.danger, fontSize: 10, fontWeight: "700" },
   expanded: { borderTopWidth: 1, borderTopColor: colors.line, marginTop: 14, paddingTop: 14 },
+  deleteProfileButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1, borderColor: colors.danger, borderRadius: radius.md, minHeight: 44, marginTop: 18 },
+  deleteProfileText: { color: colors.danger, fontSize: 12, fontWeight: "800" },
   detailGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: 13 },
   detailCell: { width: "50%" },
   detailLabel: { color: colors.muted, fontSize: 9, fontWeight: "800", letterSpacing: 0.7 },
