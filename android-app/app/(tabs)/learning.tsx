@@ -415,6 +415,7 @@ export default function LearningScreen() {
       setTrainingCodes(current => current.map((label, i) =>
         i === index ? { ...label, status: "Confirmed and saved" } : label
       ));
+      setEditingTrainingIndex(null);
       setSampleMessage("Label " + (index + 1) + " confirmed and saved. " +
         (analysis.error || "Training status: " + statusLabel(analysis.status) + "."));
       await loadProfiles(true);
@@ -658,7 +659,7 @@ export default function LearningScreen() {
                         )}
                         <Text style={styles.examplesTitle}>Train this price version</Text>
                         <Text style={styles.panelText}>Select multiple sheets. Barcodes identify the PLU and encoded total first. The printed weight is then read and checked against {money(profile.unit_price_fils)}/kg. Each valid label must be confirmed separately before it is saved.</Text>
-                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & auto-train this PLU</Text>}</Pressable>
+                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & review matching labels</Text>}</Pressable>
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
                           <View style={styles.panel}>
