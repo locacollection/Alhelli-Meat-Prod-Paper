@@ -66,6 +66,8 @@ export default function ProductionScreen() {
   const [paperReference, setPaperReference] = useState("");
   const [savingPaper, setSavingPaper] = useState(false);
   const [savedPaperId, setSavedPaperId] = useState<string | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const [labelFormY, setLabelFormY] = useState(0);
 
   const selectedRecipe = recipes.find(r => r.id === selectedId) ?? null;
   const totals = useMemo(
@@ -249,21 +251,6 @@ export default function ProductionScreen() {
     }
   }
 
-  async function attachLabelReference(entry: LabelEntry, source: "camera" | "library") {
-    try {
-      const result = source === "camera"
-        ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false })
-        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false });
-      if (result.canceled || !result.assets?.[0]?.uri) return;
-      const photoUri = result.assets[0].uri;
-      setEntries(current => current.map(item => item.id === entry.id ? { ...item, photoUri } : item));
-      setSavedPaperId(null);
-      setMessage("Label reference attached. Review the cropped sticker image against its barcode and printed values.");
-    } catch (error) {
-      setMessage(error instanceof Error ? "Could not attach label reference: " + error.message : "Could not attach label reference.");
-    }
-  }
-
   function resetLabelFields() {
     setBarcode("");
     setWeight("");
@@ -285,7 +272,8 @@ export default function ProductionScreen() {
       printed: field(printed),
       kind,
       sheetId: kind === "input" ? batchId.trim() || "Input batch 1" : "",
-      confirmed: false
+      confirmed: false,
+      photoUri: editingId ? entries.find(item => item.id === editingId)?.photoUri : undefined
     };
     const validation = verifyProductionLabel(entry, selectedRecipe);
     if (!validation.ok) { setMessage(validation.reason); return; }
@@ -311,6 +299,7 @@ export default function ProductionScreen() {
     setBatchId(entry.sheetId || "Input batch 1");
     setEditingId(entry.id);
     setMessage("Edit the values against the physical sticker, then save corrections.");
+    scrollRef.current?.scrollTo({ y: Math.max(0, labelFormY - 12), animated: true });
   }
 
   function confirmLabel(entry: LabelEntry) {
@@ -391,7 +380,7 @@ export default function ProductionScreen() {
 
   return (
     <View style={styles.page}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.eyebrow}>ALHELLI • MEAT PRODUCTION</Text>
         <View style={styles.headingRow}>
           <View style={styles.icon}><Ionicons name="scale-outline" size={24} color={colors.green} /></View>
@@ -451,8 +440,8 @@ export default function ProductionScreen() {
                   <TextInput style={styles.input} value={paperReference} onChangeText={value => { setPaperReference(value); setSavedPaperId(null); }} placeholder="Document reference (optional)" placeholderTextColor={colors.muted} />
                 </View>
 
-                <View style={styles.panel}>
-                  <Text style={styles.sectionTitle}>Add production label</Text>
+                <View style={styles.panel} onLayout={event => setLabelFormY(event.nativeEvent.layout.y)}>
+                  <Text style={styles.sectionTitle}>{editingId ? "Edit production label" : "Add production label"}</Text>
                   <Text style={styles.body}>Input: {issueName}. Finished labels must match one of the selected recipe outputs.</Text>
                   <View style={styles.sourceRow}>
                     <Pressable onPress={() => setEntryKind("normal")} style={[styles.sourceButton, entryKind === "normal" && styles.sourceActive]}>
@@ -548,9 +537,7 @@ export default function ProductionScreen() {
                             {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
                             <View style={styles.labelActions}>
                               {!entry.confirmed && <Pressable onPress={() => confirmLabel(entry)}><Text style={styles.confirmText}>Confirm label</Text></Pressable>}
-                              <Pressable onPress={() => editLabel(entry)}><Text style={styles.editText}>Edit</Text></Pressable>
-                              <Pressable onPress={() => void attachLabelReference(entry, "camera")}><Text style={styles.editText}>{entry.photoUri ? "Retake crop" : "Photo reference"}</Text></Pressable>
-                              <Pressable onPress={() => void attachLabelReference(entry, "library")}><Text style={styles.editText}>Crop from gallery</Text></Pressable>
+                              <Pressable onPress={() => editLabel(entry)} hitSlop={8}><Text style={styles.editText}>Edit</Text></Pressable>
                             </View>
                           </View>
                           <Pressable onPress={() => { setEntries(current => current.filter(item => item.id !== entry.id)); setSavedPaperId(null); }} hitSlop={10}>
