@@ -23,6 +23,9 @@ type Profile = {
   sample_count: number;
   archived_at: string | null;
   updated_at: string;
+  created_at: string;
+  price_series_id: string;
+  price_version: number;
 };
 type Example = {
   id: string;
@@ -35,6 +38,8 @@ type Example = {
 };
 
 const money = (fils: number) => "BD " + (Number(fils || 0) / 1000).toFixed(3);
+const cleanProductName = (name: string) => name.replace(/\s+\(\d+\.\d{3} BD\)$/, "").trim();
+const productIdentity = (profile: Pick<Profile, "item_code" | "product_name">) => String(profile.item_code) + "::" + cleanProductName(profile.product_name).toLocaleLowerCase();
 const weight = (grams: number) => (Number(grams || 0) / 1000).toFixed(3) + " kg";
 const statusNames: Record<string, string> = {
   validated: "Validated",
@@ -62,6 +67,9 @@ export default function LearningScreen() {
   const [newRate, setNewRate] = useState("");
   const [newStep, setNewStep] = useState(5);
   const [newRounding, setNewRounding] = useState(5);
+  const [showNewPrice, setShowNewPrice] = useState(false);
+  const [newVersionRate, setNewVersionRate] = useState("");
+  const [addingPrice, setAddingPrice] = useState(false);
   const [sampleBarcode, setSampleBarcode] = useState("");
   const [sampleWeight, setSampleWeight] = useState("");
   const [sampleTotal, setSampleTotal] = useState("");
@@ -85,9 +93,10 @@ export default function LearningScreen() {
     try {
       const [profileResult, exampleResult] = await Promise.all([
         supabase.from("barcode_learning_profiles")
-          .select("id,item_code,product_name,weight_step_grams,unit_price_fils,rounding_fils,barcode_prefix,pattern_mode,review_status,sample_count,archived_at,updated_at")
+          .select("id,item_code,product_name,weight_step_grams,unit_price_fils,rounding_fils,barcode_prefix,pattern_mode,review_status,sample_count,archived_at,updated_at,created_at,price_series_id,price_version")
           .eq("owner_id", session.user.id)
           .order("archived_at", { ascending: true, nullsFirst: true })
+          .order("created_at", { ascending: true })
           .order("product_name", { ascending: true }),
         supabase.from("barcode_learning_examples")
           .select("id,profile_id,barcode,weight_grams,total_price_fils,created_at,verified_from_label")
@@ -118,7 +127,20 @@ export default function LearningScreen() {
     () => examples.filter(example => example.profile_id === selectedId),
     [examples, selectedId]
   );
-  const activeCount = profiles.filter(profile => !profile.archived_at).length;
+  const productGroups = useMemo(() => {
+    const groups = new Map<string, { key: string; name: string; item_code: string; profiles: Profile[] }>();
+    for (const profile of profiles) {
+      const key = productIdentity(profile);
+      const existing = groups.get(key);
+      if (existing) existing.profiles.push(profile);
+      else groups.set(key, { key, name: cleanProductName(profile.product_name), item_code: profile.item_code, profiles: [profile] });
+    }
+    return [...groups.values()].map(group => ({
+      ...group,
+      profiles: [...group.profiles].sort((a, b) => Number(a.price_version || 1) - Number(b.price_version || 1) || a.created_at.localeCompare(b.created_at))
+    })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [profiles]);
+  const activeCount = productGroups.length;
 
   async function createProfile() {
     if (!supabase || !session?.user || creating) return;
@@ -131,8 +153,7 @@ export default function LearningScreen() {
     if (!Number.isInteger(unitPriceFils) || unitPriceFils < 1 || unitPriceFils > 999999) { setError("Enter a unit price between 0.001 and 999.999 BD/kg."); return; }
     if (![1, 5].includes(newRounding)) { setError("Choose 1 or 5 fils rounding."); return; }
     setCreating(true); setError("");
-    const suffix = " (" + (unitPriceFils / 1000).toFixed(3) + " BD)";
-    const productName = baseName.slice(0, Math.max(1, 120 - suffix.length)) + suffix;
+    const productName = baseName;
     try {
       const { data, error: insertError } = await supabase.from("barcode_learning_profiles")
         .insert({ item_code: code, product_name: productName, weight_step_grams: newStep, unit_price_fils: unitPriceFils, rounding_fils: newRounding, owner_id: session.user.id })
@@ -144,6 +165,75 @@ export default function LearningScreen() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create learning profile.");
     } finally { setCreating(false); }
+  }
+
+
+  async function addPriceVersion(group: { key: string; name: string; item_code: string; profiles: Profile[] }) {
+    if (!supabase || !session?.user || addingPrice) return;
+    const unitPriceFils = parseMilliAmount(newVersionRate);
+    if (unitPriceFils === null || unitPriceFils < 1 || unitPriceFils > 999999) {
+      setSampleMessage("Enter a unit price between 0.001 and 999.999 BD/kg.");
+      return;
+    }
+    const duplicate = group.profiles.find(profile => Number(profile.unit_price_fils) === unitPriceFils);
+    if (duplicate) {
+      setSelectedId(duplicate.id);
+      setShowNewPrice(false);
+      setNewVersionRate("");
+      setSampleMessage("That price version already exists. Select it to review or add training labels.");
+      return;
+    }
+    setAddingPrice(true);
+    setSampleMessage("Creating the new price version…");
+    try {
+      const sorted = [...group.profiles].sort((a, b) => a.created_at.localeCompare(b.created_at));
+      const seriesId = sorted[0].price_series_id;
+      for (let index = 0; index < sorted.length; index++) {
+        const profile = sorted[index];
+        const { error: normalizeError } = await supabase.from("barcode_learning_profiles")
+          .update({
+            price_series_id: seriesId,
+            price_version: index + 1,
+            product_name: group.name,
+            updated_at: new Date().toISOString()
+          })
+          .eq("id", profile.id)
+          .eq("owner_id", session.user.id);
+        if (normalizeError) throw normalizeError;
+      }
+      const source = sorted[sorted.length - 1];
+      const { data, error: insertError } = await supabase.from("barcode_learning_profiles")
+        .insert({
+          owner_id: session.user.id,
+          item_code: source.item_code,
+          product_name: group.name,
+          weight_step_grams: source.weight_step_grams,
+          unit_price_fils: unitPriceFils,
+          rounding_fils: source.rounding_fils,
+          barcode_prefix: "",
+          pattern_mode: "unknown",
+          review_status: "collecting",
+          sample_count: 0,
+          price_series_id: seriesId,
+          price_version: sorted.length + 1,
+          archived_at: null
+        })
+        .select("id")
+        .single();
+      if (insertError) throw insertError;
+      setSelectedId(data.id);
+      setShowNewPrice(false);
+      setNewVersionRate("");
+      setSampleBarcode(""); setSampleWeight(""); setSampleTotal("");
+      setTrainingPhotos([]); setTrainingCodes([]);
+      setSampleMessage("New price version created. Train it using labels printed at this price. Older versions and examples are unchanged.");
+      await loadProfiles(true);
+      setSelectedId(data.id);
+    } catch (e) {
+      setSampleMessage(e instanceof Error ? e.message : "Could not create the new price version.");
+    } finally {
+      setAddingPrice(false);
+    }
   }
 
   function deleteProfile(profile: Profile) {
@@ -214,7 +304,6 @@ export default function LearningScreen() {
 
   async function saveTrainingExample() {
     if (!supabase || !session?.user || !selected || savingSample) return;
-    if (selected.archived_at) { setSampleMessage("This is a previous price profile. Select the current profile to add new examples."); return; }
     const grams = parseMilliAmount(sampleWeight);
     const total = parseMilliAmount(sampleTotal);
     if (grams === null || total === null) { setSampleMessage("Enter the printed weight and total price using three decimal places."); return; }
@@ -310,7 +399,7 @@ export default function LearningScreen() {
           <View style={styles.summary}>
             <View style={styles.summaryCell}>
               <Text style={styles.summaryNumber}>{activeCount}</Text>
-              <Text style={styles.summaryLabel}>ACTIVE PROFILES</Text>
+              <Text style={styles.summaryLabel}>PRODUCTS</Text>
             </View>
             <View style={styles.summaryDivider} />
             <View style={styles.summaryCell}>
@@ -376,25 +465,34 @@ export default function LearningScreen() {
                 </View>
               )}
               <Text style={styles.sectionSub}>Select a profile to inspect its saved label examples.</Text>
-              {profiles.map(profile => {
-                const count = examples.filter(example => example.profile_id === profile.id).length;
-                const active = profile.id === selectedId;
+              {productGroups.map(group => {
+                const profile = group.profiles.find(item => item.id === selectedId) ?? group.profiles[group.profiles.length - 1];
+                const active = group.profiles.some(item => item.id === selectedId);
+                const count = group.profiles.reduce((sum, version) => sum + examples.filter(example => example.profile_id === version.id).length, 0);
                 return (
-                  <Pressable key={profile.id} onPress={() => setSelectedId(profile.id)} style={[styles.profileCard, active && styles.profileSelected, profile.archived_at && styles.archivedCard]}>
-                    <View style={styles.profileTop}>
+                  <View key={group.key} style={[styles.profileCard, active && styles.profileSelected]}>
+                    <Pressable onPress={() => { setSelectedId(profile.id); setShowNewPrice(false); }} style={styles.profileTop}>
                       <View style={styles.productIcon}><Ionicons name="pricetag-outline" size={19} color={colors.green} /></View>
                       <View style={styles.profileNameWrap}>
-                        <Text style={styles.productName}>{profile.product_name}</Text>
-                        <Text style={styles.productCode}>Item code {profile.item_code} · {money(profile.unit_price_fils)}/kg</Text>
+                        <Text style={styles.productName}>{group.name}</Text>
+                        <Text style={styles.productCode}>PLU {group.item_code} · {group.profiles.length} price version{group.profiles.length === 1 ? "" : "s"}</Text>
                       </View>
                       <Ionicons name={active ? "chevron-up" : "chevron-down"} size={18} color={colors.muted} />
-                    </View>
-                    <View style={styles.metaRow}>
-                      <View style={[styles.statusPill, profile.review_status === "validated" ? styles.statusGood : styles.statusOther]}>
-                        <Text style={[styles.statusText, profile.review_status === "validated" ? styles.statusGoodText : styles.statusOtherText]}>{statusLabel(profile.review_status)}</Text>
-                      </View>
-                      <Text style={styles.sampleCount}>{count} saved sample{count === 1 ? "" : "s"}</Text>
-                      {profile.archived_at ? <Text style={styles.archivedText}>Archived</Text> : null}
+                    </Pressable>
+                    <View style={styles.priceVersionList}>
+                      {group.profiles.map((version, index) => {
+                        const selectedVersion = selectedId === version.id;
+                        const versionCount = examples.filter(example => example.profile_id === version.id).length;
+                        return (
+                          <Pressable key={version.id} onPress={() => { setSelectedId(version.id); setShowNewPrice(false); }} style={[styles.priceVersionOption, selectedVersion && styles.priceVersionOptionSelected]}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={[styles.priceVersionName, selectedVersion && styles.priceVersionNameSelected]}>Price {index + 1} · {money(version.unit_price_fils)}/kg</Text>
+                              <Text style={[styles.priceVersionMeta, selectedVersion && styles.priceVersionNameSelected]}>{versionCount} training sample{versionCount === 1 ? "" : "s"} · {statusLabel(version.review_status)}{version.archived_at ? " · Archived" : ""}</Text>
+                            </View>
+                            {selectedVersion && <Ionicons name="checkmark-circle" size={19} color={colors.green} />}
+                          </Pressable>
+                        );
+                      })}
                     </View>
                     {active && (
                       <View style={styles.expanded}>
@@ -404,22 +502,29 @@ export default function LearningScreen() {
                           <View style={styles.detailCell}><Text style={styles.detailLabel}>BARCODE PREFIX</Text><Text style={styles.detailValue}>{profile.barcode_prefix || "Not set"}</Text></View>
                           <View style={styles.detailCell}><Text style={styles.detailLabel}>PATTERN</Text><Text style={styles.detailValue}>{profile.pattern_mode.replace(/_/g, " ")}</Text></View>
                         </View>
-                        <Text style={styles.examplesTitle}>Add a confirmed training label</Text>
-                        <Text style={styles.panelText}>Read the barcode, weight and total from one physical sticker. The saved profile price is checked before the example is accepted.</Text>
+                        <Pressable onPress={() => { setShowNewPrice(value => !value); setNewVersionRate(""); setSampleMessage(""); }} style={styles.addPriceButton}>
+                          <Ionicons name={showNewPrice ? "close" : "add-circle-outline"} size={18} color={colors.green} />
+                          <Text style={styles.addPriceButtonText}>{showNewPrice ? "Cancel" : "Add New Price"}</Text>
+                        </Pressable>
+                        {showNewPrice && (
+                          <View style={styles.newPricePanel}>
+                            <Text style={styles.panelTitle}>Add price version for {group.name}</Text>
+                            <Text style={styles.panelText}>PLU {group.item_code}. Existing versions and their barcode training stay unchanged.</Text>
+                            <TextInput value={newVersionRate} onChangeText={setNewVersionRate} placeholder="New unit price (BD/kg), e.g. 2.800" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+                            <Pressable onPress={() => void addPriceVersion(group)} disabled={addingPrice} style={[styles.primaryButton, addingPrice && styles.disabled]}>
+                              {addingPrice ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create price version</Text>}
+                            </Pressable>
+                          </View>
+                        )}
+                        <Text style={styles.examplesTitle}>Train this price version</Text>
+                        <Text style={styles.panelText}>Use a physical label printed at {money(profile.unit_price_fils)}/kg. Its barcode examples and validation stay separate from other prices.</Text>
                         <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select & scan label photos</Text>}</Pressable>
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
                           <View style={styles.panel}>
                             <Text style={styles.panelTitle}>Detected barcode labels</Text>
                             {trainingCodes.map((item, index) => (
-                              <Pressable
-                                key={item.barcode + index}
-                                onPress={() => {
-                                  setSampleBarcode(item.barcode);
-                                  setSampleMessage("Selected " + item.barcode + ". Enter the printed weight and total price below.");
-                                }}
-                                style={{ padding: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 8, marginTop: 6, flexDirection: "row", alignItems: "center" }}
-                              >
+                              <Pressable key={item.barcode + index} onPress={() => { setSampleBarcode(item.barcode); setSampleMessage("Selected " + item.barcode + ". Enter its printed weight and total price below."); }} style={{ padding: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 8, marginTop: 6, flexDirection: "row", alignItems: "center" }}>
                                 <Image source={{ uri: item.photoUri }} style={{ width: 58, height: 70, borderRadius: 6, marginRight: 10 }} resizeMode="cover" />
                                 <View style={{ flex: 1 }}>
                                   <Text style={styles.panelText}>Label {index + 1}</Text>
@@ -433,13 +538,13 @@ export default function LearningScreen() {
                         <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
                         <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Printed weight (kg), e.g. 0.690" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
                         <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Printed total (BD), e.g. 3.105" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
-                        <Pressable onPress={() => void saveTrainingExample()} disabled={savingSample || !!profile.archived_at} style={[styles.primaryButton, (savingSample || !!profile.archived_at) && styles.disabled]}>
+                        <Pressable onPress={() => void saveTrainingExample()} disabled={savingSample} style={[styles.primaryButton, savingSample && styles.disabled]}>
                           {savingSample ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Confirm & save training label</Text>}
                         </Pressable>
-                        {!!sampleMessage && <Text style={sampleMessage.startsWith("Label saved") ? styles.success : styles.error}>{sampleMessage}</Text>}
-                        <Text style={styles.examplesTitle}>Saved label examples</Text>
+                        {!!sampleMessage && <Text style={sampleMessage.startsWith("Label saved") || sampleMessage.startsWith("New price version created") ? styles.success : styles.error}>{sampleMessage}</Text>}
+                        <Text style={styles.examplesTitle}>Saved label examples for this price</Text>
                         {selectedExamples.length === 0 ? (
-                          <Text style={styles.panelText}>No saved examples for this profile yet.</Text>
+                          <Text style={styles.panelText}>No saved examples for this price version yet.</Text>
                         ) : selectedExamples.map(example => (
                           <View key={example.id} style={styles.exampleRow}>
                             <View style={styles.exampleIcon}><Ionicons name="barcode" size={17} color={colors.green} /></View>
@@ -450,11 +555,11 @@ export default function LearningScreen() {
                           </View>
                         ))}
                         <Pressable onPress={() => deleteProfile(profile)} style={styles.deleteProfileButton}>
-                          <Ionicons name="trash-outline" size={16} color={colors.danger} /><Text style={styles.deleteProfileText}>Delete profile</Text>
+                          <Ionicons name="trash-outline" size={16} color={colors.danger} /><Text style={styles.deleteProfileText}>Delete price version</Text>
                         </Pressable>
                       </View>
                     )}
-                  </Pressable>
+                  </View>
                 );
               })}
             </>
@@ -493,6 +598,15 @@ const styles = StyleSheet.create({
   sectionTitle: { color: colors.ink, fontSize: 19, fontWeight: "700" },
   sectionSub: { color: colors.muted, fontSize: 12, marginTop: 5, marginBottom: 13 },
   profileCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, padding: 15, marginBottom: 11 },
+  priceVersionList: { marginTop: 12, gap: 6 },
+  priceVersionOption: { flexDirection: "row", alignItems: "center", paddingHorizontal: 11, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
+  priceVersionOptionSelected: { borderColor: colors.green, backgroundColor: colors.greenSoft },
+  priceVersionName: { color: colors.ink, fontSize: 12, fontWeight: "700" },
+  priceVersionNameSelected: { color: colors.green },
+  priceVersionMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  addPriceButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, minHeight: 43, borderWidth: 1, borderColor: colors.green, borderRadius: radius.md, marginTop: 14 },
+  addPriceButtonText: { color: colors.green, fontSize: 12, fontWeight: "800" },
+  newPricePanel: { padding: 12, borderRadius: radius.md, backgroundColor: colors.canvas, marginTop: 10 },
   profileSelected: { borderColor: colors.green, borderWidth: 1.5 },
   archivedCard: { opacity: 0.7 },
   profileTop: { flexDirection: "row", alignItems: "center", gap: 11 },
