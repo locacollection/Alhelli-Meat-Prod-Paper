@@ -1,0 +1,35 @@
+name: Validate Barcode Learning profile landing
+on:
+  push:
+    branches: [barcode-learning-clean-start]
+    paths:
+      - "barcode-learning.html"
+      - "barcode-learning.css"
+      - "barcode-learning.js"
+      - "tests/validate-barcode-learning-ui.cjs"
+      - ".github/workflows/validate-barcode-learning-ui.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "barcode-learning.html"
+      - "barcode-learning.css"
+      - "barcode-learning.js"
+      - "tests/validate-barcode-learning-ui.cjs"
+      - ".github/workflows/validate-barcode-learning-ui.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check Barcode Learning JavaScript syntax
+        run: node --check barcode-learning.js
+      - name: Validate profile-first landing UI
+        run: node tests/validate-barcode-learning-ui.cjs
