@@ -128,8 +128,8 @@ export default function BarcodeCatalogScreen() {
                 <Pressable key={product.id} onPress={() => { setSelectedProfileId(product.id); setResult(null); }}
                   style={[styles.productOption, selectedProfileId === product.id && styles.productSelected]}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.productCode, selectedCode === product.item_code && styles.selectedText]}>{product.item_code}</Text>
-                    <Text style={[styles.productName, selectedCode === product.item_code && styles.selectedText]}>{product.product_name}</Text>
+                    <Text style={[styles.productCode, selectedProfileId === product.id && styles.selectedText]}>{product.item_code}</Text>
+                    <Text style={[styles.productName, selectedProfileId === product.id && styles.selectedText]}>{product.product_name}</Text>
                   </View>
                   {selectedProfileId === product.id && <Ionicons name="checkmark-circle" size={19} color="#fff" />}
                 </Pressable>
