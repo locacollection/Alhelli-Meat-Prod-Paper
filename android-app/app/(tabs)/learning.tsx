@@ -83,7 +83,7 @@ export default function LearningScreen() {
   const [editingTrainingIndex, setEditingTrainingIndex] = useState<number | null>(null);
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [trainingPhotos, setTrainingPhotos] = useState<string[]>([]);
-  const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }>>([]);
+  const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string; manualVerified?: boolean }>>([]);
   const [trainingScanBusy, setTrainingScanBusy] = useState(false);
 
   const loadProfiles = useCallback(async (manual = false) => {
@@ -396,7 +396,7 @@ export default function LearningScreen() {
       setSampleMessage("Edit this label and enter its printed weight before confirming.");
       return;
     }
-    if (item.status.toLowerCase().includes("manual verification required") && editingTrainingIndex !== index) {
+    if (item.status.toLowerCase().includes("manual verification required") && !item.manualVerified) {
       setSampleMessage("Please open Edit label, verify the printed weight against the enlarged crop, then confirm.");
       return;
     }
@@ -700,8 +700,8 @@ export default function LearningScreen() {
                                 {editingTrainingIndex === index && (
                                   <View style={{ marginTop: 8 }}>
                                     <TextInput value={item.barcode} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, barcode: value.replace(/\D/g, "").slice(0,13) } : label))} placeholder="13-digit barcode" keyboardType="number-pad" maxLength={13} style={styles.input} />
-                                    <TextInput value={item.weight_grams === null ? "" : (item.weight_grams / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, weight_grams: parseMilliAmount(value) } : label))} placeholder="Printed weight (kg)" keyboardType="decimal-pad" style={styles.input} />
-                                    <TextInput value={item.total_price_fils === null ? "" : (item.total_price_fils / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, total_price_fils: parseMilliAmount(value) } : label))} placeholder="Barcode total (BD)" keyboardType="decimal-pad" style={styles.input} />
+                                    <TextInput value={item.weight_grams === null ? "" : (item.weight_grams / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, weight_grams: parseMilliAmount(value), manualVerified: true, status: "Manually reviewed" } : label))} placeholder="Printed weight (kg)" keyboardType="decimal-pad" style={styles.input} />
+                                    <TextInput value={item.total_price_fils === null ? "" : (item.total_price_fils / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, total_price_fils: parseMilliAmount(value), manualVerified: true, status: "Manually reviewed" } : label))} placeholder="Barcode total (BD)" keyboardType="decimal-pad" style={styles.input} />
                                   </View>
                                 )}
                                 <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
