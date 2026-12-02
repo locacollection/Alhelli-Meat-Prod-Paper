@@ -1,7 +1,7 @@
 name: Validate screenshot reference board
 on:
   push:
-    branches: [website-screenshot-reference-board, website-screenshot-multi-photo]
+    branches: [website-screenshot-reference-board, website-screenshot-multi-photo, website-github-screenshot-board]
     paths:
       - "screenshot-board.html"
       - "screenshot-board.css"
@@ -9,6 +9,7 @@ on:
       - "supabase/reference-screenshots.sql"
       - "tests/validate-screenshot-board.cjs"
       - ".github/workflows/validate-screenshot-board.yml"
+      - ".github/workflows/cleanup-temporary-screenshots.yml"
   pull_request:
     branches: [main]
     paths:
