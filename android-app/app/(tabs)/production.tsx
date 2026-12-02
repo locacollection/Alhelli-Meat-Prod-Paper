@@ -274,10 +274,12 @@ export default function ProductionScreen() {
         });
         const decoded = detected.map(item => ({ ...item, result: decodeBarcode(item.barcode, selectedRecipe) }));
         imageBarcodeCount += detected.length;
-        const valid = decoded.filter(item => !("error" in item.result));
-        invalidRecipeLabels += decoded.length - valid.length;
         const sheetId = "Sheet " + scanSessionId + "-" + (index + 1);
-        for (const item of valid) {
+        for (const item of decoded) {
+          if ("error" in item.result) {
+            invalidRecipeLabels++;
+            continue;
+          }
           const isInput = item.result.code === selectedRecipe.issue.code;
           additions.push({
             id: String(id++),
