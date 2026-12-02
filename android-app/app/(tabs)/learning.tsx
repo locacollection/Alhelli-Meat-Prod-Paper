@@ -302,6 +302,7 @@ export default function LearningScreen() {
         const total = decodeLearningBarcodePrice(item.barcode, selected.pattern_mode);
         if (total === null) {
           skippedUnverified++;
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: null, status: "Barcode price not decoded; edit if this is the correct label" });
           continue;
         }
         // EAN-13 encodes the total. Recover the weight from the selected
