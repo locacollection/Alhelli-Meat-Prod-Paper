@@ -179,6 +179,76 @@ export function checkLearningSampleAgainstProfiles<T extends LearningProfileConf
   };
 }
 
+
+/**
+ * Recover a label's total price from its EAN-13 barcode and infer its weight
+ * against every saved price version for the PLU. User-entered weight and total
+ * are deliberately not inputs to this function.
+ */
+export function inferLearningSampleAgainstProfiles<T extends LearningProfileConfig & { id: string }>(
+  barcodeValue: string,
+  profiles: T[]
+):
+  | { ok: true; profile: T; checked: Extract<ReturnType<typeof checkLearningSample>, { ok: true }> }
+  | { ok: false; reason: string } {
+  const barcode = cleanBarcode(barcodeValue);
+  if (!validLearningBarcode(barcode)) {
+    return { ok: false, reason: "Invalid barcode or EAN-13 check digit." };
+  }
+  if (!profiles.length) {
+    return { ok: false, reason: "No saved price versions exist for this PLU." };
+  }
+
+  const matches: Array<{
+    profile: T;
+    checked: Extract<ReturnType<typeof checkLearningSample>, { ok: true }>;
+  }> = [];
+  let decodedAny = false;
+  let inferredAny = false;
+  const failures: string[] = [];
+
+  for (const profile of profiles) {
+    const encodedPrice = decodeLearningBarcodePrice(barcode, profile.pattern_mode || "unknown");
+    if (encodedPrice === null) continue;
+    decodedAny = true;
+    const inferredWeight = inferLearningWeightGrams(
+      encodedPrice, profile.unit_price_fils, profile.weight_step_grams, profile.rounding_fils
+    );
+    if (inferredWeight === null) continue;
+    inferredAny = true;
+    const checked = checkLearningSample({
+      barcode, weight_grams: inferredWeight, total_price_fils: encodedPrice
+    }, profile);
+    if (checked.ok) matches.push({ profile, checked });
+    else failures.push(checked.reason);
+  }
+
+  if (matches.length === 1) {
+    return { ok: true, profile: matches[0].profile, checked: matches[0].checked };
+  }
+  if (matches.length > 1) {
+    const versions = matches.map(match =>
+      "v" + String((match.profile as T & { price_version?: number }).price_version ?? "?") +
+      " (" + (match.profile.unit_price_fils / 1000).toFixed(3) + " BD/kg)"
+    ).join(", ");
+    return {
+      ok: false,
+      reason: "This barcode matches multiple saved price versions (" + versions +
+        "). The correct version is ambiguous, so it cannot be confirmed."
+    };
+  }
+  if (!decodedAny) {
+    return { ok: false, reason: "The barcode's encoded total could not be verified for any saved price version." };
+  }
+  if (!inferredAny) {
+    return { ok: false, reason: "The encoded barcode total does not produce a valid weight at any saved unit price for this PLU." };
+  }
+  return {
+    ok: false,
+    reason: failures[0] || "No saved unit price matches this barcode's encoded total."
+  };
+}
+
 function candidateMatches(mode: string, sample: LearningSample): boolean {
   const barcode = sample.barcode, weight = sample.weight_grams, price = sample.total_price_fils;
   if (mode === "price5_verified")
