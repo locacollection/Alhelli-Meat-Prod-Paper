@@ -6,6 +6,7 @@ export type LearningProfileConfig = {
   rounding_fils: number;
   sample_price_tolerance_fils?: number;
   barcode_prefix?: string;
+  pattern_mode?: string;
 };
 export type LearningSample = { barcode: string; weight_grams: number; total_price_fils: number };
 export type LearningAnalysis = {
@@ -114,13 +115,23 @@ export function checkLearningSample(sample: LearningSample, profile: LearningPro
     return { ok: false, reason: "Weight must be a multiple of " + profile.weight_step_grams + " grams (max 100 kg)." };
   if (!Number.isSafeInteger(price) || price < 0 || price > 999999)
     return { ok: false, reason: "Enter the total price printed on this exact label." };
-  const expected = roundedLearningPrice(weight, profile.unit_price_fils, profile.rounding_fils);
-  const fishCodes = new Set(["6376","6668","7144"]);
-  const tolerance = fishCodes.has(String(profile.item_code)) ? 5 : Number(profile.sample_price_tolerance_fils || 0);
-  if (Math.abs(expected - price) > tolerance)
-    return { ok: false, reason: (weight / 1000).toFixed(3) + " kg × " + (profile.unit_price_fils / 1000).toFixed(3) +
-      " BD/kg gives " + (expected / 1000).toFixed(3) + " BD, not " + (price / 1000).toFixed(3) + " BD." };
-  return { ok: true, barcode, weight, price, prefix: barcode.slice(0,6) };
+  const encodedPrice = decodeLearningBarcodePrice(barcode, profile.pattern_mode || "unknown");
+  if (encodedPrice === null)
+    return { ok: false, reason: "The barcode's encoded total could not be verified." };
+  if (price !== encodedPrice)
+    return { ok: false, reason: "Entered total " + (price / 1000).toFixed(3) +
+      " BD does not match the barcode-encoded total " + (encodedPrice / 1000).toFixed(3) + " BD." };
+  const expectedWeight = inferLearningWeightGrams(
+    encodedPrice, profile.unit_price_fils, profile.weight_step_grams, profile.rounding_fils
+  );
+  if (expectedWeight === null)
+    return { ok: false, reason: "The barcode total does not produce a valid weight at " +
+      (profile.unit_price_fils / 1000).toFixed(3) + " BD/kg." };
+  if (weight !== expectedWeight)
+    return { ok: false, reason: "Entered weight " + (weight / 1000).toFixed(3) +
+      " kg does not match the barcode total at " + (profile.unit_price_fils / 1000).toFixed(3) +
+      " BD/kg. Expected " + (expectedWeight / 1000).toFixed(3) + " kg." };
+  return { ok: true, barcode, weight, price: encodedPrice, prefix: barcode.slice(0,6) };
 }
 
 function candidateMatches(mode: string, sample: LearningSample): boolean {
