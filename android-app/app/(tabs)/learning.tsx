@@ -364,7 +364,7 @@ export default function LearningScreen() {
         if (printedGrams === null) {
           skippedUnverified++;
           reviewed.push({ ...item, weight_grams: inferredGrams, total_price_fils: total,
-            status: "Weight calculated from barcode total. Printed weight unread, manual verification required." });
+            status: "Weight calculated from barcode total. Check the printed label, then confirm." });
           continue;
         }
         if (Math.abs(printedGrams - inferredGrams) > selected.weight_step_grams) {
@@ -395,7 +395,7 @@ export default function LearningScreen() {
       setSampleMessage(reviewed.length
         ? "Found " + reviewed.length + " PLU " + selected.item_code + " barcode label(s). " +
           skippedOtherPrice + " did not match " + money(selected.unit_price_fils) + "/kg; " +
-          skippedUnverified + " need manual review. Nothing has been saved yet. Confirm each label individually."
+          skippedUnverified + " have weight unread by OCR. Check the visible label and tap Confirm & save. Use Edit label only if a correction is needed."
         : "No barcode labels for PLU " + selected.item_code + " were found. Other PLUs were skipped.");
 
     } catch(e) { setSampleMessage(e instanceof Error ? e.message : "Photo scan failed."); }
@@ -408,10 +408,6 @@ export default function LearningScreen() {
     if (!item) return;
     if (item.weight_grams === null || item.total_price_fils === null) {
       setSampleMessage("Edit this label and enter its printed weight before confirming.");
-      return;
-    }
-    if (item.status.toLowerCase().includes("manual verification required") && !item.manualVerified) {
-      setSampleMessage("Please open Edit label, verify the printed weight against the enlarged crop, then confirm.");
       return;
     }
     const checked = checkLearningSample({
@@ -693,7 +689,7 @@ export default function LearningScreen() {
                           </View>
                         )}
                         <Text style={styles.examplesTitle}>Train this price version</Text>
-                        <Text style={styles.panelText}>Select multiple sheets. Barcodes identify the PLU and encoded total first. The printed weight is then read and checked against {money(profile.unit_price_fils)}/kg. Each valid label must be confirmed separately before it is saved.</Text>
+                        <Text style={styles.panelText}>Select multiple sheets. Barcodes identify the PLU and encoded total first. The printed weight is checked against {money(profile.unit_price_fils)}/kg when OCR can read it. If OCR cannot read the weight, check the visible label and tap Confirm & save directly. Open Edit label only when a correction is needed.</Text>
                         <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & review matching labels</Text>}</Pressable>
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
