@@ -77,6 +77,7 @@ export default function LearningScreen() {
   const [sampleTotal, setSampleTotal] = useState("");
   const [savingSample, setSavingSample] = useState(false);
   const [sampleMessage, setSampleMessage] = useState("");
+  const [showSavedExamples, setShowSavedExamples] = useState(false);
   const [trainingPhotos, setTrainingPhotos] = useState<string[]>([]);
   const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string }>>([]);
   const [trainingScanBusy, setTrainingScanBusy] = useState(false);
@@ -474,7 +475,7 @@ export default function LearningScreen() {
                 const count = group.profiles.reduce((sum, version) => sum + examples.filter(example => example.profile_id === version.id).length, 0);
                 return (
                   <View key={group.key} style={[styles.profileCard, active && styles.profileSelected]}>
-                    <Pressable onPress={() => { setSelectedId(current => group.profiles.some(item => item.id === current) ? "" : profile.id); setShowNewPrice(false); }} style={styles.profileTop}>
+                    <Pressable onPress={() => { setSelectedId(current => group.profiles.some(item => item.id === current) ? "" : profile.id); setShowNewPrice(false); setShowSavedExamples(false); }} style={styles.profileTop}>
                       <View style={styles.productIcon}><Ionicons name="pricetag-outline" size={19} color={colors.green} /></View>
                       <View style={styles.profileNameWrap}>
                         <Text style={styles.productName}>{group.name}</Text>
@@ -490,7 +491,7 @@ export default function LearningScreen() {
                         const selectedVersion = selectedId === version.id;
                         const versionCount = examples.filter(example => example.profile_id === version.id).length;
                         return (
-                          <Pressable key={version.id} onPress={() => { setSelectedId(version.id); setShowNewPrice(false); }} style={[styles.priceVersionOption, selectedVersion && styles.priceVersionOptionSelected]}>
+                          <Pressable key={version.id} onPress={() => { setSelectedId(version.id); setShowNewPrice(false); setShowSavedExamples(false); }} style={[styles.priceVersionOption, selectedVersion && styles.priceVersionOptionSelected]}>
                             <View style={{ flex: 1 }}>
                               <Text style={[styles.priceVersionName, selectedVersion && styles.priceVersionNameSelected]}>Price {index + 1} · {money(version.unit_price_fils)}/kg</Text>
                               <Text style={[styles.priceVersionMeta, selectedVersion && styles.priceVersionNameSelected]}>{versionCount} training sample{versionCount === 1 ? "" : "s"} · {statusLabel(version.review_status)}{version.archived_at ? " · Archived" : ""}</Text>
@@ -502,7 +503,7 @@ export default function LearningScreen() {
                     </View>}
                     {active && (
                       <View style={styles.expanded}>
-                        <Pressable onPress={() => { setSelectedId(""); setShowNewPrice(false); }} style={styles.backToProfiles}>
+                        <Pressable onPress={() => { setSelectedId(""); setShowNewPrice(false); setShowSavedExamples(false); }} style={styles.backToProfiles}>
                           <Ionicons name="chevron-back" size={16} color={colors.green} />
                           <Text style={styles.backToProfilesText}>Back to profiles</Text>
                         </Pressable>
@@ -552,18 +553,25 @@ export default function LearningScreen() {
                           {savingSample ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Confirm & save training label</Text>}
                         </Pressable>
                         {!!sampleMessage && <Text style={sampleMessage.startsWith("Label saved") || sampleMessage.startsWith("New price version created") ? styles.success : styles.error}>{sampleMessage}</Text>}
-                        <Text style={styles.examplesTitle}>Saved label examples for this price</Text>
-                        {selectedExamples.length === 0 ? (
-                          <Text style={styles.panelText}>No saved examples for this price version yet.</Text>
-                        ) : selectedExamples.map(example => (
-                          <View key={example.id} style={styles.exampleRow}>
-                            <View style={styles.exampleIcon}><Ionicons name="barcode" size={17} color={colors.green} /></View>
-                            <View style={styles.exampleMain}>
-                              <Text style={styles.exampleBarcode}>{example.barcode}</Text>
-                              <Text style={styles.exampleMeta}>{weight(example.weight_grams)} · {money(example.total_price_fils)}{example.verified_from_label ? " · Confirmed" : ""}</Text>
-                            </View>
+                        <Pressable onPress={() => setShowSavedExamples(value => !value)} style={[styles.addPriceButton, { marginTop: 16 }]}>
+                          <Ionicons name={showSavedExamples ? "chevron-up" : "eye-outline"} size={18} color={colors.green} />
+                          <Text style={styles.addPriceButtonText}>{showSavedExamples ? "Hide Saved Examples" : "View Saved Examples (" + selectedExamples.length + ")"}</Text>
+                        </Pressable>
+                        {showSavedExamples && (
+                          <View>
+                            {selectedExamples.length === 0 ? (
+                              <Text style={[styles.panelText, { marginTop: 10 }]}>No saved examples for this price version yet.</Text>
+                            ) : selectedExamples.map(example => (
+                              <View key={example.id} style={styles.exampleRow}>
+                                <View style={styles.exampleIcon}><Ionicons name="barcode" size={17} color={colors.green} /></View>
+                                <View style={styles.exampleMain}>
+                                  <Text style={styles.exampleBarcode}>{example.barcode}</Text>
+                                  <Text style={styles.exampleMeta}>{weight(example.weight_grams)} · {money(example.total_price_fils)}{example.verified_from_label ? " · Confirmed" : ""}</Text>
+                                </View>
+                              </View>
+                            ))}
                           </View>
-                        ))}
+                        )}
                         <Pressable onPress={() => deleteProfile(profile)} style={styles.deleteProfileButton}>
                           <Ionicons name="trash-outline" size={16} color={colors.danger} /><Text style={styles.deleteProfileText}>Delete price version</Text>
                         </Pressable>
