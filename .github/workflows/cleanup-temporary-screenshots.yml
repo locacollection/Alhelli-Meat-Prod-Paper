@@ -1,0 +1,62 @@
+name: Clean up temporary screenshot references
+
+on:
+  schedule:
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cleanup-temporary-screenshots
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Remove expired screenshot files
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const root = path.join(process.cwd(), 'screenshots');
+          const now = Date.now();
+          let removed = 0;
+          function walk(dir) {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                walk(full);
+                continue;
+              }
+              const match = entry.name.match(/^(\d{13})_[a-f0-9-]+(?:_\d+\.[a-z0-9]+|\.json)$/i);
+              if (match && Number(match[1]) <= now) {
+                fs.rmSync(full, { force: true });
+                removed++;
+                console.log('Removed expired screenshot file:', path.relative(process.cwd(), full));
+              }
+            }
+          }
+          walk(root);
+          console.log('Expired screenshot files removed:', removed);
+          NODE
+      - name: Commit cleanup
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A screenshots
+          if git diff --cached --quiet; then
+            echo "No expired screenshot files to remove."
+            exit 0
+          fi
+          git commit -m "Clean up expired temporary screenshots"
+          git push origin HEAD:main
