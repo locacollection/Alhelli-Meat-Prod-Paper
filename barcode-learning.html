@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#143b31">
 <meta name="description" content="Learn kg barcode patterns from confirmed printed labels and test predicted weights safely.">
 <title>Barcode Learning | Meat Production</title>
-<link rel="stylesheet" href="barcode-learning.css?v=profile-back-nav-1">
+<link rel="stylesheet" href="barcode-learning.css?v=clean-profile-home-1">
 <link rel="stylesheet" href="sheet-crop.css?v=rotate-multi-1">
 <link rel="stylesheet" href="scanner.css?v=auth-tab-1">
 </head><body>
@@ -33,16 +33,22 @@
 <div class="learning-columns">
 <div class="learning-column">
 <section id="profileChooser" class="panel learner-panel profile-chooser">
-<div class="learn-panel-head"><div><h1>Choose Learning Profile</h1><p class="fineprint">Select a saved profile to continue training, or create a new one.</p></div></div>
-<label class="learn-field">Saved learning profiles<select id="learnProfiles"><option value="">Choose a profile</option></select></label>
-<div id="learnCurrentPrice" class="learn-price-status fineprint">Select a profile to see its current price.</div>
-<div class="learn-price-actions"><button id="learnChangePriceOpen" class="btn btn-light" type="button" disabled>Change price</button><button id="learnPriceHistoryOpen" class="btn btn-light" type="button" disabled>View price history</button></div>
-<div class="buttons"><button id="learnCreateProfileOpen" class="btn" type="button" disabled>Create New Profile +</button></div>
-<button id="learnDeleteProfile" class="mini is-danger" type="button" hidden>Delete selected profile</button>
+  <div class="learn-panel-head"><div><h1>Learning Profiles</h1><p class="fineprint">Choose a validated profile to review, or continue training a saved profile.</p></div></div>
+  <section id="verifiedProfilesSection" class="verified-profiles" hidden>
+    <div class="learn-panel-head"><div><h2>Validated Profiles</h2><p class="fineprint">Profiles with a validated barcode pattern.</p></div></div>
+    <div id="verifiedProfilesList" class="verified-profiles-list"><p class="fineprint">No validated profiles yet.</p></div>
+  </section>
+  <div class="learn-untrained-profiles">
+    <h2>Continue a profile in training</h2>
+    <label class="learn-field">Saved profiles<select id="learnProfiles"><option value="">Choose a profile</option></select></label>
+    <div id="learnCurrentPrice" class="learn-price-status fineprint">Choose a profile to see its current price.</div>
+    <div class="learn-price-actions"><button id="learnChangePriceOpen" class="btn btn-light" type="button" disabled>Change price</button><button id="learnPriceHistoryOpen" class="btn btn-light" type="button" disabled>View price history</button></div>
+    <button id="learnDeleteProfile" class="mini is-danger" type="button" hidden>Delete selected profile</button>
+  </div>
 </section>
-<section id="verifiedProfilesSection" class="panel learner-panel verified-profiles" hidden>
-  <div class="learn-panel-head"><div><h2>Verified Trained Profiles</h2><p class="fineprint">These profiles have a validated barcode pattern. Select one to review its training workspace.</p></div></div>
-  <div id="verifiedProfilesList" class="verified-profiles-list"><p class="fineprint">No verified profiles yet.</p></div>
+<section id="learnCreateEntry" class="panel learner-panel create-profile-entry">
+  <div><h2>Create New Profile</h2><p class="fineprint">Start training a new product by entering its PLU, name and unit price.</p></div>
+  <button id="learnCreateProfileOpen" class="btn" type="button" disabled>Create New Profile +</button>
 </section>
 <p id="learnProfileInfo" class="learn-notice" hidden role="status"></p>
 <section id="learnCreatePanel" class="panel learner-panel" hidden>
@@ -187,6 +193,6 @@
 <script src="sheet-crop.js?v=rotate-multi-2"></script>
 <script src="barcode-learning-scan.js?v=manual-sheet-crop-1"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
-<script src="barcode-learning.js?v=profile-back-nav-1"></script>
+<script src="barcode-learning.js?v=clean-profile-home-1"></script>
 <script src="barcode-learning-price.js?v=separate-workflows-1"></script>
 </body></html>
