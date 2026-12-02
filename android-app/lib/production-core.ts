@@ -36,7 +36,7 @@ export type DecodedBarcode = { code: string; barcode: string } | { error: string
 
 export function fixed3(value: string | number): number | null {
   const text = String(value ?? "").trim().replace(",", ".");
-  if (!/^\d{1,2}(?:\\.\d{1,3})?$/.test(text)) return null;
+  if (!/^\d{1,2}(?:\.\d{1,3})?$/.test(text)) return null;
   const [whole, decimal = ""] = text.split(".");
   return Number(whole) * 1000 + Number(decimal.padEnd(3, "0"));
 }
