@@ -79,27 +79,49 @@ export function roundedLearningPrice(grams: number, rate: number, rounding = 5):
 
 /** Estimate the nearest configured weight increment whose rounded unit-price
  * calculation matches the total encoded in the EAN-13 barcode. */
+/**
+ * Return every configured weight increment that rounds to the encoded total.
+ * A barcode total can correspond to more than one weight because of price
+ * rounding. In that case the barcode alone does not prove a unique weight.
+ */
+export function inferLearningWeightCandidates(
+  totalPriceFils: number,
+  unitPriceFils: number,
+  weightStepGrams: number,
+  roundingFils = 5
+): number[] {
+  if (!Number.isSafeInteger(totalPriceFils) || totalPriceFils <= 0 ||
+      !Number.isSafeInteger(unitPriceFils) || unitPriceFils <= 0 ||
+      !Number.isSafeInteger(weightStepGrams) || weightStepGrams <= 0 ||
+      ![1, 5].includes(roundingFils) || totalPriceFils % roundingFils !== 0) return [];
+
+  // roundedLearningPrice(g, rate, rounding) === total iff:
+  // total*1000 - rounding*500 <= g*rate < total*1000 + rounding*500.
+  const lower = totalPriceFils * 1000 - roundingFils * 500;
+  const upperExclusive = totalPriceFils * 1000 + roundingFils * 500;
+  const minGrams = Math.max(1, Math.ceil(lower / unitPriceFils));
+  const maxGrams = Math.min(100000, Math.ceil(upperExclusive / unitPriceFils) - 1);
+  if (maxGrams < minGrams) return [];
+
+  const firstStep = Math.ceil(minGrams / weightStepGrams) * weightStepGrams;
+  const lastStep = Math.floor(maxGrams / weightStepGrams) * weightStepGrams;
+  if (lastStep < firstStep) return [];
+  const count = Math.floor((lastStep - firstStep) / weightStepGrams) + 1;
+  if (count > 20000) return [];
+  return Array.from({ length: count }, (_, index) => firstStep + index * weightStepGrams);
+}
+
+/** Return a weight only when the barcode total proves exactly one increment. */
 export function inferLearningWeightGrams(
   totalPriceFils: number,
   unitPriceFils: number,
   weightStepGrams: number,
   roundingFils = 5
 ): number | null {
-  if (!Number.isSafeInteger(totalPriceFils) || totalPriceFils <= 0 ||
-      !Number.isSafeInteger(unitPriceFils) || unitPriceFils <= 0 ||
-      !Number.isSafeInteger(weightStepGrams) || weightStepGrams <= 0) return null;
-  const estimate = totalPriceFils * 1000 / unitPriceFils;
-  const center = Math.round(estimate / weightStepGrams) * weightStepGrams;
-  let best: number | null = null;
-  let bestDistance = Number.POSITIVE_INFINITY;
-  for (let offset = -8; offset <= 8; offset++) {
-    const grams = center + offset * weightStepGrams;
-    if (grams <= 0 || grams > 100000) continue;
-    if (roundedLearningPrice(grams, unitPriceFils, roundingFils) !== totalPriceFils) continue;
-    const distance = Math.abs(grams - estimate);
-    if (distance < bestDistance) { best = grams; bestDistance = distance; }
-  }
-  return best;
+  const candidates = inferLearningWeightCandidates(
+    totalPriceFils, unitPriceFils, weightStepGrams, roundingFils
+  );
+  return candidates.length === 1 ? candidates[0] : null;
 }
 
 export function checkLearningSample(sample: LearningSample, profile: LearningProfileConfig):
@@ -203,24 +225,48 @@ export function inferLearningSampleAgainstProfiles<T extends LearningProfileConf
     profile: T;
     checked: Extract<ReturnType<typeof checkLearningSample>, { ok: true }>;
   }> = [];
+  const ambiguousWeights: Array<{ profile: T; weights: number[] }> = [];
   let decodedAny = false;
   let inferredAny = false;
   const failures: string[] = [];
 
   for (const profile of profiles) {
+    const expectedPrefix = String(profile.barcode_prefix || ("96" + String(profile.item_code)));
+    if (expectedPrefix && !barcode.startsWith(expectedPrefix)) continue;
+
     const encodedPrice = decodeLearningBarcodePrice(barcode, profile.pattern_mode || "unknown");
     if (encodedPrice === null) continue;
     decodedAny = true;
-    const inferredWeight = inferLearningWeightGrams(
+
+    const candidates = inferLearningWeightCandidates(
       encodedPrice, profile.unit_price_fils, profile.weight_step_grams, profile.rounding_fils
     );
-    if (inferredWeight === null) continue;
+    if (candidates.length > 1) {
+      ambiguousWeights.push({ profile, weights: candidates });
+      continue;
+    }
+    if (candidates.length === 0) continue;
+
     inferredAny = true;
     const checked = checkLearningSample({
-      barcode, weight_grams: inferredWeight, total_price_fils: encodedPrice
+      barcode, weight_grams: candidates[0], total_price_fils: encodedPrice
     }, profile);
     if (checked.ok) matches.push({ profile, checked });
     else failures.push(checked.reason);
+  }
+
+  if (ambiguousWeights.length) {
+    const details = ambiguousWeights.map(({ profile, weights }) =>
+      "v" + String((profile as T & { price_version?: number }).price_version ?? "?") +
+      " (" + (profile.unit_price_fils / 1000).toFixed(3) + " BD/kg: " +
+      weights.slice(0, 4).map(value => (value / 1000).toFixed(3) + " kg").join(", ") +
+      (weights.length > 4 ? ", …" : "") + ")"
+    ).join("; ");
+    return {
+      ok: false,
+      reason: "The barcode total does not prove one exact weight for every matching price version. Possible weights: " +
+        details + ". This label cannot be confirmed automatically."
+    };
   }
 
   if (matches.length === 1) {
