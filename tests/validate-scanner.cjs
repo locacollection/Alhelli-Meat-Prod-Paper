@@ -55,7 +55,7 @@ assert.ok(!source.includes('restore();render();'),
   "Previous saved sheets must never be restored");
 console.log("Refresh reset passed: old saved sheets removed and all current totals reset.");
 
-const {decode,priceVerifier,checkDigit,roundedPrice,fixed3,verify,readUniqueDecimal,ocrFields,shouldAutoConfirm,encodeFromPrinted,fillCatalogUnit,catalogFromBarcode,fromBarcode,matchPrintedOCR,addLabel,totals,paperState,preparePaper,labelCropBounds,buildRow,keepLabelCrop,productionCalculation,insertManualEntry,groupBoneSheetRows,appendBoneReviewGroup,classifyPhotoBarcodes,classifyPhotoRows,trailingBonePairSuggestion,acceptReverseBonePair,addPhotos,scanTargetPercent,setScanTargets,setScanTargetState,beginScanStage,finishScanStage,scanStageHide}=sandbox.window.MeatProductionChecks;
+const {decode,priceVerifier,checkDigit,roundedPrice,fixed3,verify,readUniqueDecimal,ocrFields,shouldAutoConfirm,encodeFromPrinted,fillCatalogUnit,catalogFromBarcode,fromBarcode,matchPrintedOCR,addLabel,totals,paperState,preparePaper,labelCropBounds,buildRow,keepLabelCrop,productionCalculation,insertManualEntry,groupBoneSheetRows,appendBoneReviewGroup,classifyPhotoBarcodes,classifyPhotoRows,orderBarcodeRegions,trailingBonePairSuggestion,acceptReverseBonePair,addPhotos,scanTargetPercent,setScanTargets,setScanTargetState,beginScanStage,finishScanStage,scanStageHide}=sandbox.window.MeatProductionChecks;
 assert.equal(readUniqueDecimal("WEIGHT 1.000"),"1.000");
 assert.equal(readUniqueDecimal("UNIT PRICE 4.500"),"4.500");
 assert.equal(readUniqueDecimal("1.000 4.500"),"");
@@ -398,6 +398,34 @@ assert.equal(classifyPhotoBarcodes(normalCodes),"normal");
 assert.equal(classifyPhotoBarcodes(boneCodes),"bone");
 assert.equal(classifyPhotoBarcodes([...normalCodes,...boneCodes]),"bone");
 assert.equal(classifyPhotoBarcodes([]),"normal");
+
+// Barcode detections may arrive row-major or in arbitrary detector order.
+// The production sequence must instead finish each vertical column first.
+const sheetDetections=[
+  {barcode:"c3-r4",x:460,y:400,w:80,h:24},
+  {barcode:"c1-r3",x:60,y:200,w:80,h:24},
+  {barcode:"c2-r2",x:260,y:100,w:80,h:24},
+  {barcode:"c3-r1",x:462,y:10,w:80,h:24},
+  {barcode:"c1-r1",x:58,y:10,w:80,h:24},
+  {barcode:"c2-r4",x:262,y:400,w:80,h:24},
+  {barcode:"c3-r5",x:458,y:500,w:80,h:24},
+  {barcode:"c1-r4",x:62,y:300,w:80,h:24},
+  {barcode:"c2-r1",x:258,y:10,w:80,h:24},
+  {barcode:"c1-r2",x:61,y:100,w:80,h:24},
+  {barcode:"c3-r3",x:461,y:200,w:80,h:24},
+  {barcode:"c2-r3",x:261,y:200,w:80,h:24},
+  {barcode:"c1-r5",x:59,y:400,w:80,h:24},
+  {barcode:"c3-r2",x:459,y:100,w:80,h:24}
+];
+assert.deepEqual(Array.from(orderBarcodeRegions(sheetDetections),x=>x.barcode),[
+  "c1-r1","c1-r2","c1-r3","c1-r4","c1-r5",
+  "c2-r1","c2-r2","c2-r3","c2-r4",
+  "c3-r1","c3-r2","c3-r3","c3-r4","c3-r5"
+],"Read every sheet column top-to-bottom, then move left-to-right");
+assert.deepEqual(Array.from(orderBarcodeRegions([
+  {barcode:"left",x:10,y:200,w:80,h:20},
+  {barcode:"right",x:210,y:10,w:80,h:20}
+]),x=>x.barcode),["left","right"],"Single-label columns remain left-to-right");
 assert.equal(classifyPhotoBarcodes([normalCodes[0],encodeFromPrinted("6777",5000,3190)]),"bone");
 
 assert.deepEqual(Array.from(classifyPhotoRows(normalCodes)),["normal","normal"]);
