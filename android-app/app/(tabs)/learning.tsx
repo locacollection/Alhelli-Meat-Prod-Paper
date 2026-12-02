@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View
+  ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
+import TextRecognition from "@react-native-ml-kit/text-recognition";
 import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
@@ -79,6 +80,8 @@ export default function LearningScreen() {
   const [sampleMessage, setSampleMessage] = useState("");
   const [showSavedExamples, setShowSavedExamples] = useState(false);
   const [showManualEdit, setShowManualEdit] = useState(false);
+  const [editingTrainingIndex, setEditingTrainingIndex] = useState<number | null>(null);
+  const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [trainingPhotos, setTrainingPhotos] = useState<string[]>([]);
   const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }>>([]);
   const [trainingScanBusy, setTrainingScanBusy] = useState(false);
@@ -211,6 +214,12 @@ export default function LearningScreen() {
       if (typeof data !== "string" || !data) {
         throw new Error("The database did not return the new price profile.");
       }
+      // A price version uses the same label family as its previous price.
+      // Carry the trained prefix and encoding mode forward before scanning.
+      const { error: prefixError } = await supabase.from("barcode_learning_profiles")
+        .update({ barcode_prefix: sourceProfile.barcode_prefix, pattern_mode: sourceProfile.pattern_mode })
+        .eq("id", data).eq("owner_id", session.user.id);
+      if (prefixError) throw prefixError;
 
       setShowNewPrice(false);
       setNewVersionRate("");
@@ -274,6 +283,26 @@ export default function LearningScreen() {
     return Number.isSafeInteger(result) ? result : null;
   }
 
+  function readPrintedWeight(text: string): number | null {
+    const normalized = String(text || "")
+      .replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+      .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+      .replace(/٫/g, ".").replace(/،/g, ",");
+    const patterns = [
+      /(?:NET\\s*)?WEIGHT\\s*[:：]?\\s*(\\d{1,2}[.,]\\d{1,3})/i,
+      /\\bWT\\.?\\s*[:：]?\\s*(\\d{1,2}[.,]\\d{1,3})/i,
+      /الوزن\\s*[:：]?\\s*(\\d{1,2}[.,]\\d{1,3})/
+    ];
+    for (const pattern of patterns) {
+      const match = normalized.match(pattern);
+      if (match) {
+        const grams = Math.round(Number(match[1].replace(",", ".")) * 1000);
+        if (Number.isSafeInteger(grams) && grams > 0 && grams <= 100000) return grams;
+      }
+    }
+    return null;
+  }
+
   async function scanTrainingPhotos() {
     if (trainingScanBusy || !selected) return;
     setTrainingScanBusy(true);
@@ -293,82 +322,51 @@ export default function LearningScreen() {
       }
 
       const reviewed: Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }> = [];
-      const accepted: LearningSample[] = [];
       let skippedOtherPrice = 0;
       let skippedUnverified = 0;
       for (let i=0;i<detectedLabels.length;i++) {
         const item = detectedLabels[i];
-        setSampleMessage("Decoding PLU " + selected.item_code + " barcode " + (i+1) + " of " + detectedLabels.length + "…");
+        setSampleMessage("Verifying PLU " + selected.item_code + " label " + (i+1) + " of " + detectedLabels.length + "…");
         const total = decodeLearningBarcodePrice(item.barcode, selected.pattern_mode);
         if (total === null) {
           skippedUnverified++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: null, status: "Barcode price not decoded; edit if this is the correct label" });
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: null, status: "Barcode total could not be verified. Edit this label if needed." });
           continue;
         }
-        // EAN-13 encodes the total. Recover the weight from the selected
-        // price version, then validate the rounded amount and weight step.
-        const rawGrams = total * 1000 / selected.unit_price_fils;
-        const grams = Math.round(rawGrams / selected.weight_step_grams) * selected.weight_step_grams;
-        const checked = checkLearningSample({ barcode: item.barcode, weight_grams: grams, total_price_fils: total }, selected);
+        let grams: number | null = null;
+        try {
+          const recognized = await TextRecognition.recognize(item.photoUri);
+          grams = readPrintedWeight(recognized.text);
+        } catch { /* Keep the barcode and image for manual correction. */ }
+        if (grams === null) {
+          skippedUnverified++;
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: total, status: "Printed weight not read. Edit this label to correct it." });
+          continue;
+        }
+        const checked = checkLearningSample({
+          barcode: item.barcode, weight_grams: grams, total_price_fils: total
+        }, { ...selected, barcode_prefix: expectedPrefix });
         if (!checked.ok) {
           skippedOtherPrice++;
+          reviewed.push({ ...item, weight_grams: grams, total_price_fils: total, status: checked.reason });
           continue;
         }
-        accepted.push({ barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price });
-        reviewed.push({ ...item, weight_grams: checked.weight, total_price_fils: checked.price, status: "Ready to save" });
-      }
-
-      const uniqueNew: LearningSample[] = [];
-      const seen = new Set(selectedExamples.map(item => [item.barcode, item.weight_grams, item.total_price_fils].join(":")));
-      for (const sample of accepted) {
-        const key = [sample.barcode, sample.weight_grams, sample.total_price_fils].join(":");
-        if (!seen.has(key)) { seen.add(key); uniqueNew.push(sample); }
-      }
-      const newKeys = new Set(uniqueNew.map(sample => [sample.barcode, sample.weight_grams, sample.total_price_fils].join(":")));
-      const acceptedKeys = new Set(accepted.map(sample => [sample.barcode, sample.weight_grams, sample.total_price_fils].join(":")));
-      for (const item of reviewed) {
-        const key = item.weight_grams === null || item.total_price_fils === null ? "" : [item.barcode, item.weight_grams, item.total_price_fils].join(":");
-        if (item.status === "Ready to save") item.status = newKeys.has(key) ? "Saved automatically" : acceptedKeys.has(key) ? "Already saved" : item.status;
-      }
-      if (uniqueNew.length && supabase && session?.user) {
-        const records = uniqueNew.map(sample => ({
-          owner_id: session.user.id, profile_id: selected.id, barcode: sample.barcode,
-          weight_grams: sample.weight_grams, total_price_fils: sample.total_price_fils,
-          verified_from_label: true
-        }));
-        const { error: insertError } = await supabase.from("barcode_learning_examples").insert(records);
-        if (insertError) throw insertError;
-        const allSamples: LearningSample[] = [
-          ...selectedExamples.map(item => ({ barcode: item.barcode, weight_grams: Number(item.weight_grams), total_price_fils: Number(item.total_price_fils) })),
-          ...uniqueNew
-        ];
-        const analysis = analyzeLearning(allSamples, selected);
-        const { error: updateError } = await supabase.from("barcode_learning_profiles")
-          .update({ barcode_prefix: analysis.barcode_prefix, pattern_mode: analysis.mode,
-            review_status: analysis.status, sample_count: allSamples.length, updated_at: new Date().toISOString() })
-          .eq("id", selected.id).eq("owner_id", session.user.id);
-        if (updateError) throw updateError;
-        await loadProfiles(true);
-        setSampleMessage(uniqueNew.length + " sample(s) saved automatically for PLU " + selected.item_code +
-          ". Skipped " + skippedOtherPrice + " same-PLU label(s) printed at a different unit price and " + skippedUnverified + " unreadable label(s). " +
-          (analysis.error || "Training status: " + statusLabel(analysis.status) + ".") +
-          " Labels from other PLUs were skipped.");
-      } else {
-        setSampleMessage(accepted.length
-          ? "All " + accepted.length + " valid label(s) for PLU " + selected.item_code + " were already saved. No duplicates were added. Other PLUs were skipped."
-          : detectedLabels.length
-            ? "No labels matched PLU " + selected.item_code + " at " + money(selected.unit_price_fils) + "/kg. Skipped " + skippedOtherPrice + " label(s) from other price versions and " + skippedUnverified + " unreadable label(s)."
-            : "No labels for PLU " + selected.item_code + " were found in the selected sheets. Other PLUs were skipped.");
+        const alreadySaved = selectedExamples.some(example => example.barcode === checked.barcode &&
+          Number(example.weight_grams) === checked.weight && Number(example.total_price_fils) === checked.price);
+        reviewed.push({
+          ...item, weight_grams: checked.weight, total_price_fils: checked.price,
+          status: alreadySaved ? "Already saved" : "Ready for confirmation"
+        });
       }
       setTrainingCodes(reviewed);
-      const firstReview = reviewed.find(item => item.status !== "Saved automatically" && item.status !== "Already saved");
-      if (firstReview) {
-        setSampleBarcode(firstReview.barcode);
-        setSampleWeight(firstReview.weight_grams === null ? "" : (firstReview.weight_grams / 1000).toFixed(3));
-        setSampleTotal(firstReview.total_price_fils === null ? "" : (firstReview.total_price_fils / 1000).toFixed(3));
-      } else {
-        setSampleBarcode(""); setSampleWeight(""); setSampleTotal(""); setShowManualEdit(false);
-      }
+      setSampleBarcode(""); setSampleWeight(""); setSampleTotal("");
+      setShowManualEdit(false); setEditingTrainingIndex(null);
+      setSampleMessage(reviewed.length
+        ? "Found " + reviewed.length + " PLU " + selected.item_code + " barcode label(s). " +
+          skippedOtherPrice + " did not match " + money(selected.unit_price_fils) + "/kg; " +
+          skippedUnverified + " need manual review. Nothing has been saved yet. Confirm each label individually."
+        : "No barcode labels for PLU " + selected.item_code + " were found. Other PLUs were skipped.");
+
     } catch(e) { setSampleMessage(e instanceof Error ? e.message : "Photo scan failed."); }
     finally { setTrainingScanBusy(false); }
   }
@@ -607,7 +605,7 @@ export default function LearningScreen() {
                           </View>
                         )}
                         <Text style={styles.examplesTitle}>Train this price version</Text>
-                        <Text style={styles.panelText}>Select multiple sheets. Barcode data is scanned first: the PLU and encoded total are decoded, then weight is calculated using {money(profile.unit_price_fils)}/kg. Only matching labels are saved automatically. Other PLUs and price versions are skipped.</Text>
+                        <Text style={styles.panelText}>Select multiple sheets. Barcodes identify the PLU and encoded total first. The printed weight is then read and checked against {money(profile.unit_price_fils)}/kg. Each valid label must be confirmed separately before it is saved.</Text>
                         <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & auto-train this PLU</Text>}</Pressable>
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
