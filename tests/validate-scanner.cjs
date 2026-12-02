@@ -9,6 +9,7 @@ class FakeElement {
   append(...v){this.children.push(...v)}
   addEventListener(name,callback){this.listeners=this.listeners||{};this.listeners[name]=callback}
   querySelector(){return new FakeElement()}
+  querySelectorAll(){return []}
   setAttribute(){}
   removeAttribute(){}
   style={}
@@ -19,7 +20,7 @@ const doc = {
   getElementById:getId,
   createElement:(tag)=>{const e=new FakeElement();e.tagName=String(tag).toUpperCase();return e},
   querySelector:(q)=>q.includes("materialMode")?{value:"no-bones",checked:true}:new FakeElement(),
-  querySelectorAll:()=>[]
+  querySelectorAll:q=>q===".recipe-summary-section"?[new FakeElement(),new FakeElement()]:[]
 };
 const store = new Map();
 const STORED_KEY="alhelli-label-scanner-v2";
