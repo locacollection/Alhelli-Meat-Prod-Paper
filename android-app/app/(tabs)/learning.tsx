@@ -637,7 +637,7 @@ export default function LearningScreen() {
                           </View>
                         )}
                         <Text style={styles.examplesTitle}>Train this price version</Text>
-                        <Text style={styles.panelText}>Select multiple sheets. Barcodes identify the PLU and encoded total first. The barcode total is decoded directly and the entered weight is checked against every saved unit-price version for this PLU. If saved prices produce different possible weights, enter the printed weight manually. Confirmation is blocked unless the barcode total and entered weight match a saved price version. No OCR is used for weight validation.</Text>
+                        <Text style={styles.panelText}>Select multiple sheets. Each barcode is decoded to recover its encoded total price. The app calculates the weight from every saved unit-price version for this PLU and checks the configured weight increment and price rounding. A label can be confirmed only when exactly one saved price version produces exactly one possible weight. If the barcode cannot prove one unique weight, confirmation is blocked. No printed weight is entered or used.</Text>
                         <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & review matching labels</Text>}</Pressable>
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
@@ -680,7 +680,7 @@ export default function LearningScreen() {
                         {showManualEdit && (
                           <View style={styles.panel}>
                             <Text style={styles.panelTitle}>Add label by barcode</Text>
-                            <Text style={styles.panelText}>The barcode total and weight are calculated automatically using all saved unit prices for this PLU.</Text>
+                            <Text style={styles.panelText}>Enter only the barcode. The encoded total, matching unit price and exact weight are calculated automatically. Labels with more than one possible weight are rejected.</Text>
                             <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
                             <Pressable onPress={() => void saveTrainingExample()} disabled={savingSample} style={[styles.primaryButton, savingSample && styles.disabled]}>
                               {savingSample ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Calculate & save label</Text>}
