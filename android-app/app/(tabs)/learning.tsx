@@ -321,8 +321,12 @@ export default function LearningScreen() {
         try {
           const ocr = await TextRecognition.recognize(item.photoUri);
           grams = readPrintedAmount(ocr.text, "weight");
-          total = barcodeTotalPrice(item.barcode) ?? readPrintedAmount(ocr.text, "total");
-          if (grams !== null && total !== null) {
+          const barcodePrice = barcodeTotalPrice(item.barcode);
+          const printedTotal = readPrintedAmount(ocr.text, "total");
+          total = printedTotal ?? barcodePrice;
+          if (barcodePrice !== null && printedTotal !== null && barcodePrice !== printedTotal) {
+            status = "Printed total does not match the barcode price";
+          } else if (grams !== null && total !== null) {
             const checked = checkLearningSample({ barcode: item.barcode, weight_grams: grams, total_price_fils: total }, selected);
             if (checked.ok) {
               accepted.push({ barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price });
