@@ -339,7 +339,7 @@ export default function LearningScreen() {
         }
         const { checked } = inferred;
         const alreadySaved = examples.some(example => example.barcode === checked.barcode &&
-          Number(example.weight_grams) === checked.checked.weight && Number(example.total_price_fils) === checked.checked.price);
+          Number(example.weight_grams) === checked.weight && Number(example.total_price_fils) === checked.price);
         reviewed.push({
           ...item, weight_grams: checked.weight, total_price_fils: checked.price,
           status: alreadySaved ? "Already saved" : "Ready for confirmation"
@@ -658,8 +658,6 @@ export default function LearningScreen() {
                                 {editingTrainingIndex === index && (
                                   <View style={{ marginTop: 8 }}>
                                     <TextInput value={item.barcode} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, barcode: value.replace(/\D/g, "").slice(0,13) } : label))} placeholder="13-digit barcode" keyboardType="number-pad" maxLength={13} style={styles.input} />
-                                    <TextInput value={item.weight_grams === null ? "" : (item.weight_grams / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, weight_grams: parseMilliAmount(value), manualVerified: true, status: "Manually reviewed" } : label))} placeholder="Printed weight (kg)" keyboardType="decimal-pad" style={styles.input} />
-                                    <TextInput value={item.total_price_fils === null ? "" : (item.total_price_fils / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, total_price_fils: parseMilliAmount(value), manualVerified: true, status: "Manually reviewed" } : label))} placeholder="Barcode total (BD)" keyboardType="decimal-pad" style={styles.input} />
                                   </View>
                                 )}
                                 <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
@@ -684,8 +682,6 @@ export default function LearningScreen() {
                             <Text style={styles.panelTitle}>Add label by barcode</Text>
                             <Text style={styles.panelText}>The barcode total and weight are calculated automatically using all saved unit prices for this PLU.</Text>
                             <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
-                            <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Calculated weight (kg)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
-                            <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Encoded total (BD)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
                             <Pressable onPress={() => void saveTrainingExample()} disabled={savingSample} style={[styles.primaryButton, savingSample && styles.disabled]}>
                               {savingSample ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Calculate & save label</Text>}
                             </Pressable>
