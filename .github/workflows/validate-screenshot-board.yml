@@ -1,7 +1,7 @@
 name: Validate screenshot reference board
 on:
   push:
-    branches: [website-screenshot-reference-board]
+    branches: [website-screenshot-reference-board, website-screenshot-multi-photo]
     paths:
       - "screenshot-board.html"
       - "screenshot-board.css"
