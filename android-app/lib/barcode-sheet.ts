@@ -15,8 +15,72 @@ function overlapsSameBarcode(a: Bounds, b: Bounds): boolean {
   return Math.hypot(ax - bx, ay - by) < threshold;
 }
 
+/**
+ * Mirrors the website's BarcodeLabelOCR.labelCropRegion geometry. The crop is
+ * anchored on the EAN, expanded to cover the full printed sticker, then split
+ * at the midpoint to neighbouring barcodes. Near-duplicate detections never
+ * shrink a label to a thin strip.
+ */
+function labelCropRegion(imageWidth: number, imageHeight: number, box: Bounds, otherBoxes: Bounds[]) {
+  const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+  const realWidth = Math.max(1, Number(box.width));
+  const width = Math.max(realWidth, Math.min(imageWidth * 0.075, imageHeight * 0.11));
+  const raw = {
+    x: clamp(Math.floor(box.x - 0.38 * width), 0, imageWidth),
+    y: clamp(Math.floor(box.y - 1.68 * width), 0, imageHeight),
+    right: clamp(Math.ceil(box.x + 2.73 * width), 0, imageWidth),
+    bottom: clamp(Math.ceil(box.y + Math.max(box.height, 0.46 * width)), 0, imageHeight)
+  };
+  let { x, y, right, bottom } = raw;
+  const centerX = box.x + realWidth / 2;
+  const centerY = box.y + box.height / 2;
+  for (const other of otherBoxes) {
+    if (other === box || !(other.width > 0) || !(other.height > 0) ||
+      !Number.isFinite(other.x) || !Number.isFinite(other.y)) continue;
+    const otherWidth = Number(other.width), otherHeight = Number(other.height);
+    const otherCenterX = other.x + otherWidth / 2;
+    const otherCenterY = other.y + otherHeight / 2;
+    const deltaX = otherCenterX - centerX, deltaY = otherCenterY - centerY;
+    if (Math.abs(deltaX) < Math.max(realWidth, otherWidth) * 0.62 &&
+      Math.abs(deltaY) < Math.max(width, otherWidth) * 0.55) continue;
+    if (Math.abs(deltaX) < Math.max(realWidth, otherWidth) * 0.92) {
+      if (other.y + otherHeight < box.y - Math.max(6, box.height * 0.75)) {
+        const top = clamp(Math.ceil(other.y + otherHeight + 4), 0, imageHeight);
+        if (top > y) y = top;
+      }
+      if (other.y > box.y + Math.max(6, box.height * 0.75)) {
+        const edge = clamp(Math.floor(other.y - 4), 0, imageHeight);
+        if (edge < bottom) bottom = edge;
+      }
+    }
+    const sameRow = Math.abs(deltaY) < Math.max(width * 0.6, box.height * 3, otherHeight * 3);
+    const separateColumns = Math.abs(deltaX) > Math.max(realWidth, otherWidth) * 1.3;
+    if (sameRow && separateColumns) {
+      const edge = (centerX + otherCenterX) / 2;
+      if (deltaX < 0 && edge > x) x = clamp(Math.ceil(edge + 4), 0, imageWidth);
+      else if (deltaX > 0 && edge < right) right = clamp(Math.floor(edge - 4), 0, imageWidth);
+    }
+  }
+  const baseWidth = Math.max(1, raw.right - raw.x);
+  const baseHeight = Math.max(1, raw.bottom - raw.y);
+  let recovered = false;
+  if (right - x < Math.min(baseWidth, Math.max(realWidth * 1.85, width * 1.55))) {
+    x = raw.x; right = raw.right; recovered = true;
+  }
+  if (bottom - y < Math.min(baseHeight, Math.max(width * 0.93, box.height * 2.5))) {
+    y = raw.y; bottom = raw.bottom; recovered = true;
+  }
+  if (right <= x + 1) { x = raw.x; right = raw.right; recovered = true; }
+  if (bottom <= y + 1) { y = raw.y; bottom = raw.bottom; recovered = true; }
+  x = clamp(x, 0, Math.max(0, imageWidth - 1));
+  y = clamp(y, 0, Math.max(0, imageHeight - 1));
+  right = clamp(right, x + 1, imageWidth);
+  bottom = clamp(bottom, y + 1, imageHeight);
+  return { originX: x, originY: y, width: right - x, height: bottom - y, recovered };
+}
+
 /** Scans the full image and four tiles, maps tile coordinates back to the sheet,
- * deduplicates overlapping detections, and saves one padded image crop per label.
+ * deduplicates overlapping detections, and crops one complete sticker per barcode.
  */
 export async function scanAndCropSheetLabels(uri: string, imageWidth: number, imageHeight: number): Promise<CroppedSheetLabel[]> {
   if (imageWidth <= 0 || imageHeight <= 0) return [];
@@ -43,18 +107,18 @@ export async function scanAndCropSheetLabels(uri: string, imageWidth: number, im
     } catch { /* Continue with other tiles. */ }
   }
   const cropped: CroppedSheetLabel[] = [];
+  const allBounds = detections.map(item => item.bounds);
   for (const detection of detections) {
-    const box = detection.bounds;
-    // Retail stickers are wider than the barcode itself. Keep the barcode near
-    // the left side of the crop and include the full right-hand price/date column.
-    const cropWidth = Math.max(1, Math.round(box.width * 3.6));
-    const cropHeight = Math.max(1, Math.round(box.height * 6));
-    const originX = Math.max(0, Math.floor(box.x - box.width * 0.08));
-    const originY = Math.max(0, Math.floor(box.y - box.height * 2.7));
-    const right = Math.min(imageWidth, originX + cropWidth), bottom = Math.min(imageHeight, originY + cropHeight);
-    const safeX = Math.min(originX, Math.max(0, imageWidth - 1)), safeY = Math.min(originY, Math.max(0, imageHeight - 1));
+    const crop = labelCropRegion(imageWidth, imageHeight, detection.bounds, allBounds);
     try {
-      const sticker = await ImageManipulator.manipulateAsync(uri, [{ crop: { originX: safeX, originY: safeY, width: Math.max(1, right - safeX), height: Math.max(1, bottom - safeY) } }], { compress: 0.92, format: ImageManipulator.SaveFormat.JPEG });
+      const sticker = await ImageManipulator.manipulateAsync(uri, [{
+        crop: {
+          originX: crop.originX,
+          originY: crop.originY,
+          width: crop.width,
+          height: crop.height
+        }
+      }], { compress: 0.92, format: ImageManipulator.SaveFormat.JPEG });
       cropped.push({ barcode: detection.barcode, photoUri: sticker.uri });
     } catch { /* Never attach the full sheet as a fallback crop. */ }
   }
