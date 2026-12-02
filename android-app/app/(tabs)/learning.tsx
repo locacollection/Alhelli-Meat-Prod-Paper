@@ -581,51 +581,52 @@ export default function LearningScreen() {
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
                           <View style={styles.panel}>
-                            <Text style={styles.panelTitle}>Detected barcode labels</Text>
+                            <Text style={styles.panelTitle}>Detected barcode labels · confirm individually</Text>
                             {trainingCodes.map((item, index) => (
-                              <Pressable key={item.barcode + index} onPress={() => { setSampleBarcode(item.barcode); setSampleMessage("Selected " + item.barcode + ". Enter its printed weight and total price below."); }} style={{ padding: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 8, marginTop: 6, flexDirection: "row", alignItems: "center" }}>
-                                <Image source={{ uri: item.photoUri }} style={{ width: 58, height: 70, borderRadius: 6, marginRight: 10 }} resizeMode="cover" />
-                                <View style={{ flex: 1 }}>
-                                  <Text style={styles.panelText}>Label {index + 1} · {item.status}</Text>
-                                  <Text style={styles.panelTitle}>{item.barcode}</Text>
-                                  <Text style={styles.panelText}>{item.weight_grams === null ? "Weight unread" : weight(item.weight_grams)} · {item.total_price_fils === null ? "Total unread" : money(item.total_price_fils)}</Text>
+                              <View key={item.barcode + index} style={{ padding: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 10, marginTop: 8 }}>
+                                <Pressable onPress={() => setPreviewPhotoUri(item.photoUri)} style={{ flexDirection: "row", alignItems: "center" }}>
+                                  <Image source={{ uri: item.photoUri }} style={{ width: 86, height: 104, borderRadius: 7, marginRight: 12 }} resizeMode="contain" />
+                                  <View style={{ flex: 1 }}>
+                                    <Text style={styles.panelText}>Label {index + 1} · {item.status}</Text>
+                                    <Text style={styles.panelTitle}>{item.barcode}</Text>
+                                    <Text style={styles.panelText}>{item.weight_grams === null ? "Weight unavailable" : weight(item.weight_grams)} · {item.total_price_fils === null ? "Total unavailable" : money(item.total_price_fils)}</Text>
+                                    <Text style={styles.link}>Tap image to enlarge</Text>
+                                  </View>
+                                  <Ionicons name="expand-outline" size={20} color={colors.green} />
+                                </Pressable>
+                                <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+                                  <Pressable disabled={savingSample || item.status === "Confirmed and saved"} onPress={() => void saveTrainingExample({ barcode: item.barcode, weight: item.weight_grams === null ? "" : (item.weight_grams / 1000).toFixed(3), total: item.total_price_fils === null ? "" : (item.total_price_fils / 1000).toFixed(3) })} style={[styles.rowAction, styles.confirmAction, (savingSample || item.status === "Confirmed and saved") && styles.disabled]}>
+                                    <Ionicons name="checkmark-circle-outline" size={16} color="#fff" />
+                                    <Text style={styles.confirmActionText}>{item.status === "Confirmed and saved" ? "Confirmed" : "Confirm & save"}</Text>
+                                  </Pressable>
+                                  <Pressable onPress={() => { setEditingBarcode(item.barcode); setSampleBarcode(item.barcode); setSampleWeight(item.weight_grams === null ? "" : (item.weight_grams / 1000).toFixed(3)); setSampleTotal(item.total_price_fils === null ? "" : (item.total_price_fils / 1000).toFixed(3)); setShowManualEdit(true); }} style={[styles.rowAction, styles.editAction]}>
+                                    <Ionicons name="create-outline" size={16} color={colors.green} />
+                                    <Text style={styles.editActionText}>Edit</Text>
+                                  </Pressable>
                                 </View>
-                                <Ionicons name={sampleBarcode === item.barcode ? "checkmark-circle" : "chevron-forward"} size={20} color={colors.green} />
-                              </Pressable>
+                              </View>
                             ))}
                           </View>
                         )}
-                        {!!trainingCodes.length && !!sampleBarcode && (
-                          <Pressable onPress={() => {
-                            const item = trainingCodes.find(code => code.barcode === sampleBarcode);
-                            if (item) {
-                              setSampleWeight(item.weight_grams === null ? "" : (item.weight_grams / 1000).toFixed(3));
-                              setSampleTotal(item.total_price_fils === null ? "" : (item.total_price_fils / 1000).toFixed(3));
-                            }
-                            setShowManualEdit(true);
-                          }} style={[styles.addPriceButton, { marginTop: 10 }]}>
-                            <Ionicons name="create-outline" size={18} color={colors.green} />
-                            <Text style={styles.addPriceButtonText}>Edit selected label information</Text>
-                          </Pressable>
-                        )}
-                        <Pressable onPress={() => { setSampleBarcode(""); setSampleWeight(""); setSampleTotal(""); setShowManualEdit(true); }} style={[styles.addPriceButton, { marginTop: 10 }]}>
-                          <Ionicons name="add-circle-outline" size={18} color={colors.green} />
-                          <Text style={styles.addPriceButtonText}>Enter label manually</Text>
-                        </Pressable>
+                        <Pressable onPress={() => { setSampleBarcode(""); setSampleWeight(""); setSampleTotal(""); setEditingBarcode(null); setShowManualEdit(true); }} style={[styles.addPriceButton, { marginTop: 10 }]}><Ionicons name="add-circle-outline" size={18} color={colors.green} /><Text style={styles.addPriceButtonText}>Enter label manually</Text></Pressable>
                         {showManualEdit && (
                           <View style={styles.panel}>
-                            <Text style={styles.panelTitle}>Edit label information</Text>
+                            <Text style={styles.panelTitle}>Edit label information · {editingBarcode || "Manual label"}</Text>
                             <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
-                            <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Calculated weight (kg)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
-                            <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Encoded total (BD)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
-                            <Pressable onPress={() => void saveTrainingExample()} disabled={savingSample} style={[styles.primaryButton, savingSample && styles.disabled]}>
-                              {savingSample ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Confirm & save edited label</Text>}
-                            </Pressable>
-                            <Pressable onPress={() => setShowManualEdit(false)} style={styles.addPriceButton}>
-                              <Text style={styles.addPriceButtonText}>Cancel editing</Text>
-                            </Pressable>
+                            <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Weight (kg)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+                            <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Total price (BD)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+                            <Pressable onPress={() => void saveTrainingExample()} disabled={savingSample} style={[styles.primaryButton, savingSample && styles.disabled]}>{savingSample ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Save edited label</Text>}</Pressable>
+                            <Pressable onPress={() => setShowManualEdit(false)} style={styles.addPriceButton}><Text style={styles.addPriceButtonText}>Cancel editing</Text></Pressable>
                           </View>
                         )}
+                        <Modal visible={!!previewPhotoUri} transparent animationType="fade" onRequestClose={() => setPreviewPhotoUri(null)}>
+                          <Pressable onPress={() => setPreviewPhotoUri(null)} style={styles.previewBackdrop}>
+                            <View style={styles.previewContent}>
+                              {previewPhotoUri && <Image source={{ uri: previewPhotoUri }} style={styles.previewImage} resizeMode="contain" />}
+                              <Pressable onPress={() => setPreviewPhotoUri(null)} style={styles.previewClose}><Ionicons name="close" size={24} color="#fff" /></Pressable>
+                            </View>
+                          </Pressable>
+                        </Modal>
                         {!!sampleMessage && <Text style={sampleMessage.startsWith("Label saved") || sampleMessage.startsWith("New price version created") ? styles.success : styles.error}>{sampleMessage}</Text>}
                         <Pressable onPress={() => setShowSavedExamples(value => !value)} style={[styles.addPriceButton, { marginTop: 16 }]}>
                           <Ionicons name={showSavedExamples ? "chevron-up" : "eye-outline"} size={18} color={colors.green} />
@@ -705,6 +706,15 @@ const styles = StyleSheet.create({
   priceVersionName: { color: colors.ink, fontSize: 12, fontWeight: "700" },
   priceVersionNameSelected: { color: colors.green },
   priceVersionMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  rowAction: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 40, borderRadius: radius.md, paddingHorizontal: 8 },
+  confirmAction: { backgroundColor: colors.green },
+  confirmActionText: { color: "#FFFFFF", fontSize: 11, fontWeight: "800" },
+  editAction: { borderWidth: 1, borderColor: colors.green },
+  editActionText: { color: colors.green, fontSize: 11, fontWeight: "800" },
+  previewBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.92)", alignItems: "center", justifyContent: "center", padding: 12 },
+  previewContent: { width: "100%", height: "90%", alignItems: "center", justifyContent: "center" },
+  previewImage: { width: "100%", height: "100%" },
+  previewClose: { position: "absolute", top: 8, right: 8, width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(0,0,0,0.6)", alignItems: "center", justifyContent: "center" },
   addPriceButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, minHeight: 43, borderWidth: 1, borderColor: colors.green, borderRadius: radius.md, marginTop: 14 },
   addPriceButtonText: { color: colors.green, fontSize: 12, fontWeight: "800" },
   newPricePanel: { padding: 12, borderRadius: radius.md, backgroundColor: colors.canvas, marginTop: 10 },
