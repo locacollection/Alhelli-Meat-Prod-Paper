@@ -121,25 +121,14 @@ export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecip
   if ("error" in decoded) return { ok: false as const, reason: decoded.error };
 
   if (decoded.code === recipe.issue.code) {
-    const inferred = inferOutputValues(entry.barcode, recipe);
-    if (!inferred.weight || !inferred.unit || !inferred.printed) {
-      return {
-        ok: false as const,
-        reason: "Confirmation blocked: this input barcode does not match exactly one saved unit-price version and weight for this PLU. Correct the saved price versions before continuing."
-      };
-    }
+    // Recipe input labels use their printed weight as the source of truth.
+    // Their encoded total price is intentionally irrelevant, so do not run
+    // output-label price-version inference against an input barcode.
     const grams = fixed3(entry.weight);
     if (grams === null || grams < 1 || grams > 10000 || grams % 5 !== 0) {
-      return { ok: false as const, reason: "Enter the printed input weight in kg using 0.005 kg increments." };
+      return { ok: false as const, reason: "Enter the printed input weight in kg using 0.005 kg increments (for example, 3.960)." };
     }
-    if (grams !== fixed3(inferred.weight)) {
-      return {
-        ok: false as const,
-        reason: "Confirmation blocked: entered input weight " + formatKg(grams) +
-          " kg does not match the barcode total and saved price versions. Expected " + inferred.weight + " kg."
-      };
-    }
-    return { ok: true as const, code: decoded.code, grams, priceIgnored: false };
+    return { ok: true as const, code: decoded.code, grams, priceIgnored: true };
   }
 
   // Confirmation must be based on exactly one barcode-derived weight AND
