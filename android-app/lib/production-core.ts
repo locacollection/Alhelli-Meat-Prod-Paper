@@ -76,7 +76,7 @@ export function decodeBarcode(raw: string, recipe: ProductionRecipe): DecodedBar
  * A result is usable only when the entire PLU history yields one version/weight pair. */
 export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
   const decoded = decodeBarcode(barcode, recipe);
-  if ("error" in decoded || decoded.code === recipe.issue.code) {
+  if ("error" in decoded) {
     return { weight: "", unit: "", printed: "" };
   }
 
@@ -121,11 +121,25 @@ export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecip
   if ("error" in decoded) return { ok: false as const, reason: decoded.error };
 
   if (decoded.code === recipe.issue.code) {
+    const inferred = inferOutputValues(entry.barcode, recipe);
+    if (!inferred.weight || !inferred.unit || !inferred.printed) {
+      return {
+        ok: false as const,
+        reason: "Confirmation blocked: this input barcode does not match exactly one saved unit-price version and weight for this PLU. Correct the saved price versions before continuing."
+      };
+    }
     const grams = fixed3(entry.weight);
     if (grams === null || grams < 1 || grams > 10000 || grams % 5 !== 0) {
-      return { ok: false as const, reason: "Input weight must be between 0.005 and 10.000 kg in 0.005 kg increments." };
+      return { ok: false as const, reason: "Enter the printed input weight in kg using 0.005 kg increments." };
     }
-    return { ok: true as const, code: decoded.code, grams, priceIgnored: true };
+    if (grams !== fixed3(inferred.weight)) {
+      return {
+        ok: false as const,
+        reason: "Confirmation blocked: entered input weight " + formatKg(grams) +
+          " kg does not match the barcode total and saved price versions. Expected " + inferred.weight + " kg."
+      };
+    }
+    return { ok: true as const, code: decoded.code, grams, priceIgnored: false };
   }
 
   // Confirmation must be based on exactly one barcode-derived weight AND

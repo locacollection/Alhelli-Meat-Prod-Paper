@@ -310,7 +310,7 @@ export default function ProductionScreen() {
             continue;
           }
           const isInput = item.result.code === selectedRecipe.issue.code;
-          const detectedValues = inferOutputValues(item.barcode, selectedRecipe);
+          const detectedValues = isInput ? { weight: "", unit: "", printed: "" } : inferOutputValues(item.barcode, selectedRecipe);
           additions.push({
             id: String(id++),
             barcode: item.barcode,
@@ -665,12 +665,12 @@ export default function ProductionScreen() {
                       <Text style={styles.photoButtonText}>Choose photo</Text>
                     </Pressable>
                   </View>
-                  {entryKind === "input" && <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Input label printed weight (kg)" placeholderTextColor={colors.muted} />}
+                  {entryKind === "input" && <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Input printed weight (kg)" placeholderTextColor={colors.muted} />}
                   <Pressable style={styles.primaryButton} onPress={addLabel}>
                     <Ionicons name="add" size={18} color="#fff" />
                     <Text style={styles.primaryText}>Add label for review</Text>
                   </Pressable>
-                  <Text style={styles.helper}>For output labels, Production Paper calculates weight, unit price and total from the EAN-13 barcode and every saved price version for that PLU. A label can be confirmed only when exactly one weight and one saved price version match. Ambiguous labels stay blocked until the saved price versions are corrected. Recipe input labels require their printed weight.</Text>
+                  <Text style={styles.helper}>For output labels, Production Paper calculates weight, unit price and total from the EAN-13 barcode and every saved price version for that PLU. A label can be confirmed only when exactly one weight and one saved price version match. Ambiguous labels stay blocked until the saved price versions are corrected. Recipe input labels require their printed weight, and that entered weight must also match the barcode total and exactly one saved price version.</Text>
                 </View>
 
                 <Animated.View style={[styles.panel, { transform: [{ scale: totalsPulse }] }]}>
@@ -839,7 +839,7 @@ export default function ProductionScreen() {
             {editingEntry?.photoUri ? <Image source={{ uri: editingEntry.photoUri }} style={styles.editStickerPreview} resizeMode="contain" /> : null}
             <View style={styles.editInstructions}>
               <Ionicons name="information-circle-outline" size={20} color={colors.green} />
-              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Output weight, unit price and total are recalculated from the barcode. Confirmation is blocked unless exactly one saved unit-price version and one weight match. Printed weight cannot be used to override an ambiguous barcode. Input labels still need their printed weight.</Text>
+              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Output weight, unit price and total are recalculated from the barcode. Confirmation is blocked unless exactly one saved unit-price version and one weight match. Printed weight cannot be used to override an ambiguous barcode. Input labels need their printed weight entered manually, and it must match the barcode total and exactly one saved price version.</Text>
             </View>
             {editingEntry?.kind === "input" && <>
               <Text style={styles.editFieldLabel}>Input printed weight (kg)</Text>
