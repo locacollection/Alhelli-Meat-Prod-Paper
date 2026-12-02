@@ -74,7 +74,7 @@ function labelCropRegion(imageWidth: number, imageHeight: number, box: Bounds, o
   y = clamp(y, 0, Math.max(0, imageHeight - 1));
   right = clamp(right, x + 1, imageWidth);
   bottom = clamp(bottom, y + 1, imageHeight);
-  return { originX: x, originY: y, width: right - x, height: bottom - y, recovered };
+  return { originX: x, originY: y, width: right - x, height: bottom - y };
 }
 
 /** Scans the full image and four tiles, maps tile coordinates back to the sheet,
