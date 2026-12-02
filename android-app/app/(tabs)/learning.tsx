@@ -62,6 +62,7 @@ export default function LearningScreen() {
   const [signingIn, setSigningIn] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [showTrainingProfiles, setShowTrainingProfiles] = useState(false);
+  const [showValidatedProfiles, setShowValidatedProfiles] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newCode, setNewCode] = useState("");
   const [newName, setNewName] = useState("");
@@ -152,11 +153,11 @@ export default function LearningScreen() {
     if (!supabase || !session?.user || creating) return;
     const code = newCode.trim();
     const baseName = newName.trim().replace(/\s+\(\d+\.\d{3} BD\)$/, "");
-    const unitPriceFils = Math.round(Number(newRate) * 1000);
+    const unitPriceFils = parseMilliAmount(newRate);
     if (!/^[\w -]{1,32}$/.test(code)) { setError("Enter an item/PLU code (up to 32 characters)."); return; }
     if (!baseName || baseName.length > 120) { setError("Enter an item name (up to 120 characters)."); return; }
     if (![1, 2, 5, 10].includes(newStep)) { setError("Choose a valid weight increment."); return; }
-    if (!Number.isInteger(unitPriceFils) || unitPriceFils < 1 || unitPriceFils > 999999) { setError("Enter a unit price between 0.001 and 999.999 BD/kg."); return; }
+    if (unitPriceFils === null || unitPriceFils < 1 || unitPriceFils > 999999) { setError("Enter a unit price between 0.001 and 999.999 BD/kg."); return; }
     if (![1, 5].includes(newRounding)) { setError("Choose 1 or 5 fils rounding."); return; }
     setCreating(true); setError("");
     const productName = baseName;
@@ -166,7 +167,7 @@ export default function LearningScreen() {
         .select("id").single();
       if (insertError) throw insertError;
       await loadProfiles();
-      setSelectedId(data.id); setShowCreate(false);
+      setSelectedId(""); setShowCreate(false);
       setNewCode(""); setNewName(""); setNewRate("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create learning profile.");
@@ -189,52 +190,36 @@ export default function LearningScreen() {
       setSampleMessage("That price version already exists. Select it to review or add training labels.");
       return;
     }
+
+    const sourceProfile = group.profiles.find(profile => profile.id === selectedId)
+      ?? group.profiles[group.profiles.length - 1];
+    if (!sourceProfile) {
+      setSampleMessage("Open a profile before adding a price version.");
+      return;
+    }
+
     setAddingPrice(true);
     setSampleMessage("Creating the new price version…");
     try {
-      const sorted = [...group.profiles].sort((a, b) => a.created_at.localeCompare(b.created_at));
-      const seriesId = sorted[0].price_series_id;
-      for (let index = 0; index < sorted.length; index++) {
-        const profile = sorted[index];
-        const { error: normalizeError } = await supabase.from("barcode_learning_profiles")
-          .update({
-            price_series_id: seriesId,
-            price_version: index + 1,
-            product_name: group.name,
-            updated_at: new Date().toISOString()
-          })
-          .eq("id", profile.id)
-          .eq("owner_id", session.user.id);
-        if (normalizeError) throw normalizeError;
+      const { data, error: createError } = await supabase.rpc("create_barcode_learning_price_version", {
+        p_profile_id: sourceProfile.id,
+        p_unit_price_fils: unitPriceFils
+      });
+      if (createError) throw createError;
+      if (typeof data !== "string" || !data) {
+        throw new Error("The database did not return the new price profile.");
       }
-      const source = sorted[sorted.length - 1];
-      const { data, error: insertError } = await supabase.from("barcode_learning_profiles")
-        .insert({
-          owner_id: session.user.id,
-          item_code: source.item_code,
-          product_name: group.name,
-          weight_step_grams: source.weight_step_grams,
-          unit_price_fils: unitPriceFils,
-          rounding_fils: source.rounding_fils,
-          barcode_prefix: "",
-          pattern_mode: "unknown",
-          review_status: "collecting",
-          sample_count: 0,
-          price_series_id: seriesId,
-          price_version: sorted.length + 1,
-          archived_at: null
-        })
-        .select("id")
-        .single();
-      if (insertError) throw insertError;
-      setSelectedId(data.id);
+
       setShowNewPrice(false);
       setNewVersionRate("");
-      setSampleBarcode(""); setSampleWeight(""); setSampleTotal("");
-      setTrainingPhotos([]); setTrainingCodes([]);
-      setSampleMessage("New price version created. Train it using labels printed at this price. Older versions and examples are unchanged.");
+      setSampleBarcode("");
+      setSampleWeight("");
+      setSampleTotal("");
+      setTrainingPhotos([]);
+      setTrainingCodes([]);
       await loadProfiles(true);
-      setSelectedId(data.id);
+      setSelectedId(data);
+      setSampleMessage("New price version created. Train it using labels printed at this price. Previous prices and their examples are kept in the history.");
     } catch (e) {
       setSampleMessage(e instanceof Error ? e.message : "Could not create the new price version.");
     } finally {
@@ -376,6 +361,44 @@ export default function LearningScreen() {
     else setPassword("");
   }
 
+  function renderCreateProfileSection() {
+    return (
+      <>
+        <View style={styles.createHeader}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.sectionTitle}>Create New Profile</Text>
+            <Text style={styles.sectionSub}>Start training a new product profile.</Text>
+          </View>
+          <Pressable onPress={() => { setShowCreate(value => !value); setError(""); }} style={styles.addButton}>
+            <Ionicons name={showCreate ? "close" : "add"} size={18} color="#FFFFFF" />
+            <Text style={styles.addButtonText}>{showCreate ? "Close" : "Create"}</Text>
+          </Pressable>
+        </View>
+        {showCreate && (
+          <View style={styles.panel}>
+            <Text style={styles.panelTitle}>Create New Learning Profile</Text>
+            <Text style={styles.panelText}>Set the PLU, product name, weight increment and unit price. Training labels can be added after creation.</Text>
+            <TextInput value={newCode} onChangeText={setNewCode} placeholder="Item code / PLU" placeholderTextColor={colors.muted} style={styles.input} maxLength={32} />
+            <TextInput value={newName} onChangeText={setNewName} placeholder="Product name" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
+            <TextInput value={newRate} onChangeText={setNewRate} placeholder="Unit price (BD/kg), e.g. 4.500" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+            <Text style={styles.formLabel}>Weight increment</Text>
+            <View style={styles.choiceRow}>
+              {[1, 2, 5, 10].map(step => <Pressable key={step} onPress={() => setNewStep(step)} style={[styles.choice, newStep === step && styles.choiceActive]}><Text style={[styles.choiceText, newStep === step && styles.choiceTextActive]}>{step} g</Text></Pressable>)}
+            </View>
+            <Text style={styles.formLabel}>Price rounding</Text>
+            <View style={styles.choiceRow}>
+              {[1, 5].map(rounding => <Pressable key={rounding} onPress={() => setNewRounding(rounding)} style={[styles.choice, newRounding === rounding && styles.choiceActive]}><Text style={[styles.choiceText, newRounding === rounding && styles.choiceTextActive]}>{rounding} fils</Text></Pressable>)}
+            </View>
+            <Pressable onPress={() => void createProfile()} disabled={creating} style={[styles.primaryButton, creating && styles.disabled]}>
+              {creating ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create learning profile</Text>}
+            </Pressable>
+            {!!error && <Text style={styles.error}>{error}</Text>}
+          </View>
+        )}
+      </>
+    );
+  }
+
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
       <Text style={styles.eyebrow}>ALHELLI • MEAT PRODUCTION</Text>
@@ -407,37 +430,33 @@ export default function LearningScreen() {
           ) : error ? (
             <View style={styles.panel}><Text style={styles.error}>{error}</Text><Pressable onPress={() => void loadProfiles(true)}><Text style={styles.link}>Try again</Text></Pressable></View>
           ) : profiles.length === 0 ? (
-            <View style={styles.panel}>
-              <Text style={styles.panelTitle}>No profiles found</Text>
-              <Text style={styles.panelText}>Create your first barcode learning profile to start training.</Text>
-              <Pressable onPress={() => setShowCreate(v => !v)} style={styles.primaryButton}><Text style={styles.primaryButtonText}>{showCreate ? "Close" : "Create new profile +"}</Text></Pressable>
-              {showCreate && (
-                <>
-                  <TextInput value={newCode} onChangeText={setNewCode} placeholder="Item code / PLU" placeholderTextColor={colors.muted} style={styles.input} maxLength={32} />
-                  <TextInput value={newName} onChangeText={setNewName} placeholder="Product name" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
-                  <TextInput value={newRate} onChangeText={setNewRate} placeholder="Unit price (BD/kg), e.g. 4.500" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
-                  <Text style={styles.formLabel}>Weight increment</Text>
-                  <View style={styles.choiceRow}>{[1, 2, 5, 10].map(step => <Pressable key={step} onPress={() => setNewStep(step)} style={[styles.choice, newStep === step && styles.choiceActive]}><Text style={[styles.choiceText, newStep === step && styles.choiceTextActive]}>{step} g</Text></Pressable>)}</View>
-                  <Text style={styles.formLabel}>Price rounding</Text>
-                  <View style={styles.choiceRow}>{[1, 5].map(rounding => <Pressable key={rounding} onPress={() => setNewRounding(rounding)} style={[styles.choice, newRounding === rounding && styles.choiceActive]}><Text style={[styles.choiceText, newRounding === rounding && styles.choiceTextActive]}>{rounding} fils</Text></Pressable>)}</View>
-                  <Pressable onPress={() => void createProfile()} disabled={creating} style={styles.primaryButton}>{creating ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create learning profile</Text>}</Pressable>
-                  {!!error && <Text style={styles.error}>{error}</Text>}
-                </>
-              )}
-            </View>
+            <>
+              {renderCreateProfileSection()}
+              <View style={styles.panel}>
+                <Text style={styles.panelTitle}>No profiles found</Text>
+                <Text style={styles.panelText}>Create your first barcode learning profile to start training.</Text>
+              </View>
+            </>
           ) : (
             <>
+              {renderCreateProfileSection()}
               <Text style={styles.sectionSub}>Open a validated profile or continue training a saved one.</Text>
               {[
-                { title: "Validated Profiles", groups: validatedGroups },
+                { title: "Verified Barcode Samples", groups: validatedGroups },
                 { title: "Profiles in Training", groups: trainingGroups }
               ].map(section => section.groups.length ? (
                 <View key={section.title} style={styles.profileSection}>
-                  {section.title === "Validated Profiles" ? (
-                    <>
-                      <Text style={styles.sectionTitle}>{section.title}</Text>
-                      <Text style={styles.sectionSub}>Barcode patterns that have passed validation.</Text>
-                    </>
+                  {section.title === "Verified Barcode Samples" ? (
+                    <Pressable onPress={() => setShowValidatedProfiles(value => !value)} style={styles.trainingSectionToggle}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.sectionTitle}>Verified Barcode Samples ({section.groups.length})</Text>
+                        <Text style={styles.sectionSub}>Validated barcode profiles and their saved samples.</Text>
+                      </View>
+                      <View style={styles.openProfileAction}>
+                        <Text style={styles.openProfileActionText}>{showValidatedProfiles ? "Close" : "Open"}</Text>
+                        <Ionicons name={showValidatedProfiles ? "chevron-up" : "chevron-forward"} size={16} color={colors.green} />
+                      </View>
+                    </Pressable>
                   ) : (
                     <Pressable onPress={() => setShowTrainingProfiles(value => !value)} style={styles.trainingSectionToggle}>
                       <View style={{ flex: 1 }}>
@@ -447,7 +466,7 @@ export default function LearningScreen() {
                       <Ionicons name={showTrainingProfiles ? "chevron-up" : "chevron-down"} size={20} color={colors.green} />
                     </Pressable>
                   )}
-                  {(section.title === "Validated Profiles" || showTrainingProfiles) && section.groups.map(group => {
+                  {(section.title === "Verified Barcode Samples" ? showValidatedProfiles : showTrainingProfiles) && section.groups.map(group => {
                 const profile = group.profiles.find(item => item.id === selectedId)
                   ?? [...group.profiles].reverse().find(item => item.review_status === "validated")
                   ?? group.profiles[group.profiles.length - 1];
@@ -455,13 +474,16 @@ export default function LearningScreen() {
                 const count = group.profiles.reduce((sum, version) => sum + examples.filter(example => example.profile_id === version.id).length, 0);
                 return (
                   <View key={group.key} style={[styles.profileCard, active && styles.profileSelected]}>
-                    <Pressable onPress={() => { setSelectedId(profile.id); setShowNewPrice(false); }} style={styles.profileTop}>
+                    <Pressable onPress={() => { setSelectedId(current => group.profiles.some(item => item.id === current) ? "" : profile.id); setShowNewPrice(false); }} style={styles.profileTop}>
                       <View style={styles.productIcon}><Ionicons name="pricetag-outline" size={19} color={colors.green} /></View>
                       <View style={styles.profileNameWrap}>
                         <Text style={styles.productName}>{group.name}</Text>
                         <Text style={styles.productCode}>PLU {group.item_code} · {group.profiles.length} price version{group.profiles.length === 1 ? "" : "s"}</Text>
                       </View>
-                      <Ionicons name={active ? "chevron-up" : "chevron-down"} size={18} color={colors.muted} />
+                      <View style={styles.openProfileAction}>
+                        <Text style={styles.openProfileActionText}>{active ? "Close" : "Open"}</Text>
+                        <Ionicons name={active ? "chevron-up" : "chevron-forward"} size={16} color={colors.green} />
+                      </View>
                     </Pressable>
                     {active && <View style={styles.priceVersionList}>
                       {group.profiles.map((version, index) => {
@@ -552,37 +574,7 @@ export default function LearningScreen() {
               })}
                 </View>
               ) : null)}
-              <View style={styles.createHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionTitle}>Create New Profile</Text>
-                  <Text style={styles.sectionSub}>Start training a new product profile. Existing profiles are listed below.</Text>
-                </View>
-                <Pressable onPress={() => { setShowCreate(v => !v); setError(""); }} style={styles.addButton}>
-                  <Ionicons name={showCreate ? "close" : "add"} size={18} color="#FFFFFF" />
-                  <Text style={styles.addButtonText}>{showCreate ? "Close" : "Create"}</Text>
-                </Pressable>
-              </View>
-              {showCreate && (
-                <View style={styles.panel}>
-                  <Text style={styles.panelTitle}>Create New Learning Profile</Text>
-                  <Text style={styles.panelText}>Set the PLU, product name, weight increment and unit price. Training labels can be added after creation.</Text>
-                  <TextInput value={newCode} onChangeText={setNewCode} placeholder="Item code / PLU" placeholderTextColor={colors.muted} style={styles.input} maxLength={32} />
-                  <TextInput value={newName} onChangeText={setNewName} placeholder="Product name" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
-                  <TextInput value={newRate} onChangeText={setNewRate} placeholder="Unit price (BD/kg), e.g. 4.500" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
-                  <Text style={styles.formLabel}>Weight increment</Text>
-                  <View style={styles.choiceRow}>
-                    {[1, 2, 5, 10].map(step => <Pressable key={step} onPress={() => setNewStep(step)} style={[styles.choice, newStep === step && styles.choiceActive]}><Text style={[styles.choiceText, newStep === step && styles.choiceTextActive]}>{step} g</Text></Pressable>)}
-                  </View>
-                  <Text style={styles.formLabel}>Price rounding</Text>
-                  <View style={styles.choiceRow}>
-                    {[1, 5].map(rounding => <Pressable key={rounding} onPress={() => setNewRounding(rounding)} style={[styles.choice, newRounding === rounding && styles.choiceActive]}><Text style={[styles.choiceText, newRounding === rounding && styles.choiceTextActive]}>{rounding} fils</Text></Pressable>)}
-                  </View>
-                  <Pressable onPress={() => void createProfile()} disabled={creating} style={[styles.primaryButton, creating && styles.disabled]}>
-                    {creating ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create learning profile</Text>}
-                  </Pressable>
-                  {!!error && <Text style={styles.error}>{error}</Text>}
-                </View>
-              )}
+
             </>
           )}
         </>
@@ -607,6 +599,8 @@ const styles = StyleSheet.create({
   backToProfilesText: { color: colors.green, fontSize: 12, fontWeight: "800" },
   addButton: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: colors.green, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10 },
   addButtonText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  openProfileAction: { flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 8 },
+  openProfileActionText: { color: colors.green, fontSize: 12, fontWeight: "800" },
   formLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 14, marginBottom: 7 },
   choiceRow: { flexDirection: "row", gap: 8 },
   choice: { flex: 1, alignItems: "center", paddingVertical: 10, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, backgroundColor: colors.canvas },
