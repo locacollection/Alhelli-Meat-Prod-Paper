@@ -8,7 +8,7 @@ import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import { colors, radius, spacing } from "../../theme";
-import { analyzeLearning, checkLearningSampleAgainstProfiles, decodeLearningBarcodePrice, inferLearningWeightGrams, type LearningSample } from "../../lib/barcode-learning-core";
+import { analyzeLearning, inferLearningSampleAgainstProfiles, type LearningSample } from "../../lib/barcode-learning-core";
 
 type Profile = {
   id: string;
@@ -291,14 +291,14 @@ export default function LearningScreen() {
     return Number.isSafeInteger(result) ? result : null;
   }
 
-  function validateAgainstSavedPriceVersions(sample: LearningSample) {
+  function inferAgainstSavedPriceVersions(barcode: string) {
     if (!selected) return { ok: false as const, reason: "Select a price profile first." };
     const versions = profiles.filter(profile => String(profile.item_code) === String(selected.item_code));
     const expectedPrefix = /^\\d{4}$/.test(String(selected.item_code))
       ? "96" + String(selected.item_code)
-      : String(selected.barcode_prefix || "").slice(0, 6);
-    return checkLearningSampleAgainstProfiles(
-      sample,
+      : String(selected.barcode_prefix || "").replace(/\\D/g, "").slice(0, 6);
+    return inferLearningSampleAgainstProfiles(
+      barcode,
       versions.map(profile => ({ ...profile, barcode_prefix: expectedPrefix }))
     );
   }
@@ -333,42 +333,18 @@ export default function LearningScreen() {
       for (let i=0;i<detectedLabels.length;i++) {
         const item = detectedLabels[i];
         setSampleMessage("Checking barcode total for PLU " + selected.item_code + " label " + (i+1) + " of " + detectedLabels.length + "…");
-        const total = decodeLearningBarcodePrice(item.barcode, selected.pattern_mode);
-        if (total === null) {
-          skippedUnverified++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: null, status: "Barcode total could not be verified. Edit this label if needed." });
+        const inferred = inferAgainstSavedPriceVersions(item.barcode);
+        if (!inferred.ok) {
+          if (inferred.reason.includes("could not be verified")) skippedUnverified++;
+          else skippedOtherPrice++;
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: null, status: inferred.reason });
           continue;
         }
-        const candidates = priceVersions.map(profile => ({
-          profile,
-          grams: inferLearningWeightGrams(total, profile.unit_price_fils, profile.weight_step_grams, profile.rounding_fils)
-        })).filter(candidate => candidate.grams !== null);
-        const possibleWeights = [...new Set(candidates.map(candidate => candidate.grams as number))];
-        if (!possibleWeights.length) {
-          skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: total,
-            status: "Barcode total does not match any saved unit price for this PLU." });
-          continue;
-        }
-        if (possibleWeights.length > 1) {
-          skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: total,
-            status: "Saved price versions produce different weights. Enter the printed weight manually; confirmation will check it against every saved price." });
-          continue;
-        }
-        const inferredGrams = possibleWeights[0];
-        const checked = validateAgainstSavedPriceVersions({
-          barcode: item.barcode, weight_grams: inferredGrams, total_price_fils: total
-        });
-        if (!checked.ok) {
-          skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: inferredGrams, total_price_fils: total, status: checked.reason });
-          continue;
-        }
+        const { checked } = inferred;
         const alreadySaved = examples.some(example => example.barcode === checked.checked.barcode &&
           Number(example.weight_grams) === checked.checked.weight && Number(example.total_price_fils) === checked.checked.price);
         reviewed.push({
-          ...item, weight_grams: inferredGrams, total_price_fils: checked.checked.price,
+          ...item, weight_grams: checked.weight, total_price_fils: checked.price,
           status: alreadySaved ? "Already saved" : "Ready for confirmation"
         });
       }
@@ -377,8 +353,8 @@ export default function LearningScreen() {
       setShowManualEdit(false); setEditingTrainingIndex(null);
       setSampleMessage(reviewed.length
         ? "Found " + reviewed.length + " PLU " + selected.item_code + " barcode label(s). " +
-          skippedOtherPrice + " need manual review or did not match a saved price; " +
-          skippedUnverified + " have an unverified barcode total. Confirm only after the calculated weight and barcode total match a saved price version."
+          skippedOtherPrice + " did not match exactly one saved price version; " +
+          skippedUnverified + " have an unverified barcode total. Matching weights and totals are calculated automatically from the barcode."
         : "No barcode labels for PLU " + selected.item_code + " were found. Other PLUs were skipped.");
 
     } catch(e) { setSampleMessage(e instanceof Error ? e.message : "Photo scan failed."); }
@@ -389,13 +365,9 @@ export default function LearningScreen() {
     if (!supabase || !session?.user || !selected || savingSample) return;
     const item = trainingCodes[index];
     if (!item) return;
-    if (item.weight_grams === null || item.total_price_fils === null) {
-      setSampleMessage("Edit this label and enter its printed weight before confirming.");
-      return;
-    }
-    const validation = validateAgainstSavedPriceVersions({
-      barcode: item.barcode, weight_grams: item.weight_grams, total_price_fils: item.total_price_fils
-    });
+    // Re-decode and re-infer at confirmation time. Never trust editable/displayed
+    // weight or total values from the review row.
+    const validation = inferAgainstSavedPriceVersions(item.barcode);
     if (!validation.ok) { setSampleMessage(validation.reason); return; }
     const { profile: targetProfile, checked } = validation;
     if (examples.some(example => example.barcode === checked.barcode &&
@@ -443,11 +415,7 @@ export default function LearningScreen() {
 
   async function saveTrainingExample() {
     if (!supabase || !session?.user || !selected || savingSample) return;
-    const grams = parseMilliAmount(sampleWeight);
-    const total = parseMilliAmount(sampleTotal);
-    if (grams === null || total === null) { setSampleMessage("Enter the printed weight and barcode total using three decimal places."); return; }
-    const candidate: LearningSample = { barcode: sampleBarcode.trim(), weight_grams: grams, total_price_fils: total };
-    const validation = validateAgainstSavedPriceVersions(candidate);
+    const validation = inferAgainstSavedPriceVersions(sampleBarcode.trim());
     if (!validation.ok) { setSampleMessage(validation.reason); return; }
     const { profile: targetProfile, checked } = validation;
     if (examples.some(item => item.barcode === checked.barcode &&
@@ -698,7 +666,7 @@ export default function LearningScreen() {
                                   </View>
                                 )}
                                 <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-                                  <Pressable onPress={() => editingTrainingIndex === index ? void confirmDetectedLabel(index) : void confirmDetectedLabel(index)} disabled={savingSample || item.status === "Already saved" || item.status === "Confirmed and saved"} style={[styles.primaryButton, { flex: 1, marginTop: 0 }, (savingSample || item.weight_grams === null || item.total_price_fils === null || item.status === "Already saved" || item.status === "Confirmed and saved") && styles.disabled]}>
+                                  <Pressable onPress={() => editingTrainingIndex === index ? void confirmDetectedLabel(index) : void confirmDetectedLabel(index)} disabled={savingSample || item.weight_grams === null || item.total_price_fils === null || item.status === "Already saved" || item.status === "Confirmed and saved"} style={[styles.primaryButton, { flex: 1, marginTop: 0 }, (savingSample || item.weight_grams === null || item.total_price_fils === null || item.status === "Already saved" || item.status === "Confirmed and saved") && styles.disabled]}>
                                     <Text style={styles.primaryButtonText}>{item.status === "Confirmed and saved" || item.status === "Already saved" ? "Confirmed" : "Confirm & save"}</Text>
                                   </Pressable>
                                   <Pressable onPress={() => setEditingTrainingIndex(editingTrainingIndex === index ? null : index)} style={[styles.addPriceButton, { flex: 1, marginTop: 0 }]}>
@@ -721,7 +689,7 @@ export default function LearningScreen() {
                             <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Calculated weight (kg)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
                             <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Encoded total (BD)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
                             <Pressable onPress={() => void saveTrainingExample()} disabled={savingSample} style={[styles.primaryButton, savingSample && styles.disabled]}>
-                              {savingSample ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Confirm & save edited label</Text>}
+                              {savingSample ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Calculate & save label</Text>}
                             </Pressable>
                             <Pressable onPress={() => setShowManualEdit(false)} style={styles.addPriceButton}>
                               <Text style={styles.addPriceButtonText}>Cancel editing</Text>
