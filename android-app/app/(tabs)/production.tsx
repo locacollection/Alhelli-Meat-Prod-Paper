@@ -5,7 +5,7 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
-import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
+import { scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanProgress } from "../../lib/barcode-sheet";
 
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
@@ -24,6 +24,18 @@ type ProfileRow = {
 };
 type RecipeRow = {
   id: string; name: string; issue_profile_id: string; output_profile_ids: string[];
+};
+type SheetScanStage = {
+  uri: string;
+  width: number;
+  height: number;
+  photoNumber: number;
+  photoTotal: number;
+  detections: Array<{ barcode: string; bounds: SheetBarcodeBounds }>;
+  activeBounds: SheetBarcodeBounds | null;
+  activeBarcode: string;
+  current: number;
+  total: number;
 };
 
 
@@ -47,10 +59,11 @@ export default function ProductionScreen() {
   const [signingIn, setSigningIn] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const scanLineY = useRef(new Animated.Value(0)).current;
-  const sheetScanAnim = useRef(new Animated.Value(0)).current;
+  const sheetMaskAnim = useRef(new Animated.Value(0.35)).current;
   const [scanned, setScanned] = useState(false);
   const [sheetScanning, setSheetScanning] = useState(false);
-  const [sheetScanProgress, setSheetScanProgress] = useState({ current: 0, total: 0 });
+  const [scanStage, setScanStage] = useState<SheetScanStage | null>(null);
+  const [scanImageLayout, setScanImageLayout] = useState({ width: 0, height: 0 });
   const [barcode, setBarcode] = useState("");
   const [weight, setWeight] = useState("");
   const [unit, setUnit] = useState("");
@@ -66,8 +79,7 @@ export default function ProductionScreen() {
   const [paperReference, setPaperReference] = useState("");
   const [savingPaper, setSavingPaper] = useState(false);
   const [savedPaperId, setSavedPaperId] = useState<string | null>(null);
-  const scrollRef = useRef<ScrollView>(null);
-  const [labelFormY, setLabelFormY] = useState(0);
+  const [editModalVisible, setEditModalVisible] = useState(false);
 
   const selectedRecipe = recipes.find(r => r.id === selectedId) ?? null;
   const totals = useMemo(
@@ -76,13 +88,17 @@ export default function ProductionScreen() {
   );
 
   useEffect(() => {
-    if (!sheetScanning) { sheetScanAnim.setValue(0); return; }
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(sheetScanAnim, { toValue: 1, duration: 1100, useNativeDriver: true }),
-      Animated.timing(sheetScanAnim, { toValue: 0, duration: 1100, useNativeDriver: true })
+    if (!scanStage?.activeBounds) {
+      sheetMaskAnim.setValue(0.35);
+      return;
+    }
+    const pulse = Animated.loop(Animated.sequence([
+      Animated.timing(sheetMaskAnim, { toValue: 1, duration: 420, useNativeDriver: true }),
+      Animated.timing(sheetMaskAnim, { toValue: 0.42, duration: 420, useNativeDriver: true })
     ]));
-    loop.start(); return () => loop.stop();
-  }, [sheetScanning, sheetScanAnim]);
+    pulse.start();
+    return () => pulse.stop();
+  }, [scanStage?.activeBounds, sheetMaskAnim]);
 
   const loadRecipes = useCallback(async () => {
     if (!supabase || !session?.user) {
@@ -206,15 +222,33 @@ export default function ProductionScreen() {
       }
       if (result.canceled || !result.assets?.length) { setMessage(""); return; }
       const assets = result.assets;
-      setSheetScanProgress({ current: 0, total: assets.length });
       let id = nextId;
       const additions: LabelEntry[] = [];
       let imageBarcodeCount = 0;
       for (let index = 0; index < assets.length; index++) {
         const asset = assets[index];
-        setSheetScanProgress({ current: index + 1, total: assets.length });
-        setMessage("Scanning photo " + (index + 1) + " of " + assets.length + " for barcodes…");
-        const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height);
+        setScanImageLayout({ width: 0, height: 0 });
+        setScanStage({
+          uri: asset.uri, width: asset.width, height: asset.height,
+          photoNumber: index + 1, photoTotal: assets.length,
+          detections: [], activeBounds: null, activeBarcode: "", current: 0, total: 0
+        });
+        setMessage("");
+        const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height, (progress: SheetScanProgress) => {
+          setScanStage(current => {
+            if (!current) return current;
+            if (progress.phase === "detected") {
+              return { ...current, detections: progress.detections, total: progress.detections.length, current: 0 };
+            }
+            return {
+              ...current,
+              activeBounds: progress.bounds,
+              activeBarcode: progress.barcode,
+              current: progress.current,
+              total: progress.total
+            };
+          });
+        });
         const decoded = detected.map(item => ({ ...item, result: decodeBarcode(item.barcode, selectedRecipe) }));
         imageBarcodeCount += detected.length;
         if (decoded.some(item => !("error" in item.result) && item.result.code === selectedRecipe.issue.code)) continue;
@@ -247,7 +281,8 @@ export default function ProductionScreen() {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
     } finally {
       setSheetScanning(false);
-      setSheetScanProgress({ current: 0, total: 0 });
+      setScanStage(null);
+      setScanImageLayout({ width: 0, height: 0 });
     }
   }
 
@@ -265,27 +300,21 @@ export default function ProductionScreen() {
     if ("error" in decoded) { setMessage(decoded.error); return; }
     const kind = decoded.code === selectedRecipe.issue.code ? "input" : entryKind;
     const entry: LabelEntry = {
-      id: editingId ?? String(nextId),
+      id: String(nextId),
       barcode: decoded.barcode,
       weight: field(weight),
       unit: field(unit),
       printed: field(printed),
       kind,
       sheetId: kind === "input" ? batchId.trim() || "Input batch 1" : "",
-      confirmed: false,
-      photoUri: editingId ? entries.find(item => item.id === editingId)?.photoUri : undefined
+      confirmed: false
     };
     const validation = verifyProductionLabel(entry, selectedRecipe);
     if (!validation.ok) { setMessage(validation.reason); return; }
     setSavedPaperId(null);
-    if (editingId) {
-      setEntries(current => current.map(item => item.id === editingId ? entry : item));
-      setMessage("Corrections saved. Review the sticker and confirm it before using the totals.");
-    } else {
-      setEntries(current => [...current, entry]);
-      setNextId(n => n + 1);
-      setMessage("Label added. Check its printed values, then confirm it below.");
-    }
+    setEntries(current => [...current, entry]);
+    setNextId(n => n + 1);
+    setMessage("Label added. Check its printed values, then confirm it below.");
     resetLabelFields();
   }
 
@@ -298,8 +327,41 @@ export default function ProductionScreen() {
     setEntryKind(entry.kind);
     setBatchId(entry.sheetId || "Input batch 1");
     setEditingId(entry.id);
-    setMessage("Edit the values against the physical sticker, then save corrections.");
-    scrollRef.current?.scrollTo({ y: Math.max(0, labelFormY - 12), animated: true });
+    setMessage("");
+    setEditModalVisible(true);
+  }
+
+  function cancelLabelEdit() {
+    setEditModalVisible(false);
+    setEditingId(null);
+    resetLabelFields();
+  }
+
+  function saveLabelEdit() {
+    if (!selectedRecipe || !editingId) return;
+    const decoded = decodeBarcode(barcode, selectedRecipe);
+    if ("error" in decoded) { setMessage(decoded.error); return; }
+    const kind = decoded.code === selectedRecipe.issue.code ? "input" : entryKind;
+    const existing = entries.find(item => item.id === editingId);
+    const updated: LabelEntry = {
+      id: editingId,
+      barcode: decoded.barcode,
+      weight: field(weight),
+      unit: field(unit),
+      printed: field(printed),
+      kind,
+      sheetId: kind === "input" ? batchId.trim() || "Input batch 1" : "",
+      confirmed: false,
+      photoUri: existing?.photoUri
+    };
+    const validation = verifyProductionLabel(updated, selectedRecipe);
+    if (!validation.ok) { setMessage(validation.reason); return; }
+    setEntries(current => current.map(item => item.id === editingId ? updated : item));
+    setSavedPaperId(null);
+    setMessage("Label corrections saved. Review and confirm the label before finalizing.");
+    setEditModalVisible(false);
+    setEditingId(null);
+    resetLabelFields();
   }
 
   function confirmLabel(entry: LabelEntry) {
@@ -373,6 +435,7 @@ export default function ProductionScreen() {
     }
   }
 
+  const editingEntry = entries.find(item => item.id === editingId) ?? null;
   const issueName = selectedRecipe?.issue.name ?? "Recipe input";
   const finishedText = selectedRecipe
     ? selectedRecipe.outputs.map(p => p.name + ": " + formatKg(totals?.outputGrams[p.code] ?? 0) + " kg").join("\n")
@@ -380,7 +443,7 @@ export default function ProductionScreen() {
 
   return (
     <View style={styles.page}>
-      <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.eyebrow}>ALHELLI • MEAT PRODUCTION</Text>
         <View style={styles.headingRow}>
           <View style={styles.icon}><Ionicons name="scale-outline" size={24} color={colors.green} /></View>
@@ -440,9 +503,9 @@ export default function ProductionScreen() {
                   <TextInput style={styles.input} value={paperReference} onChangeText={value => { setPaperReference(value); setSavedPaperId(null); }} placeholder="Document reference (optional)" placeholderTextColor={colors.muted} />
                 </View>
 
-                <View style={styles.panel} onLayout={event => setLabelFormY(event.nativeEvent.layout.y)}>
-                  <Text style={styles.sectionTitle}>{editingId ? "Edit production label" : "Add production label"}</Text>
-                  <Text style={styles.body}>Input: {issueName}. Finished labels must match one of the selected recipe outputs.</Text>
+                <View style={styles.panel}>
+                  <Text style={styles.sectionTitle}>Add a label manually</Text>
+                  <Text style={styles.body}>Enter a barcode and its printed values. Input labels are weight-only; finished labels must match the selected recipe outputs.</Text>
                   <View style={styles.sourceRow}>
                     <Pressable onPress={() => setEntryKind("normal")} style={[styles.sourceButton, entryKind === "normal" && styles.sourceActive]}>
                       <Text style={[styles.sourceText, entryKind === "normal" && styles.sourceTextActive]}>Normal output</Text>
@@ -471,13 +534,12 @@ export default function ProductionScreen() {
                       <Text style={styles.photoButtonText}>Choose photo</Text>
                     </Pressable>
                   </View>
-                  <Text style={styles.helper}>Select multiple label photos at once. Barcode detection runs across each photo and its image tiles. Weight and price are derived from barcode data and saved rate history.</Text><View style={{ marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: colors.greenSoft, overflow: "hidden" }}><View style={{ height: 5, backgroundColor: colors.line, borderRadius: 5 }}><Animated.View style={{ height: 5, width: "45%", backgroundColor: colors.green, borderRadius: 5, transform: [{ translateX: sheetScanAnim.interpolate({ inputRange: [0,1], outputRange: [-12, 160] }) }] }} /></View><Text style={{ color: colors.green, fontWeight: "700", marginTop: 8 }}>{sheetScanning ? (sheetScanProgress.total ? `Processing photo ${sheetScanProgress.current} of ${sheetScanProgress.total}` : "Preparing scan…") : "Barcode-first sheet scanning"}</Text></View>
                   <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Printed weight (kg), e.g. 5.995" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Unit price (BD/kg), outputs only" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="Total price (BD), outputs only" placeholderTextColor={colors.muted} />
                   <Pressable style={styles.primaryButton} onPress={addLabel}>
                     <Ionicons name="add" size={18} color="#fff" />
-                    <Text style={styles.primaryText}>{editingId ? "Save label corrections" : "Add label for review"}</Text>
+                    <Text style={styles.primaryText}>Add label for review</Text>
                   </Pressable>
                   <Text style={styles.helper}>The recipe input is weight-only. Its printed price does not affect production calculations.</Text>
                 </View>
@@ -553,6 +615,105 @@ export default function ProductionScreen() {
         )}
         {!!message && <Text style={styles.message}>{message}</Text>}
       </ScrollView>
+
+      <Modal visible={!!scanStage} animationType="fade" onRequestClose={() => setScanStage(null)}>
+        <View style={styles.sheetScanScreen}>
+          <View style={styles.sheetScanHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sheetScanTitle}>Scanning production sheet</Text>
+              <Text style={styles.sheetScanSubtitle}>
+                {scanStage?.total
+                  ? `Barcode ${scanStage.current || 0} of ${scanStage.total} · Photo ${scanStage.photoNumber} of ${scanStage.photoTotal}`
+                  : `Finding EAN-13 barcodes · Photo ${scanStage?.photoNumber ?? 1} of ${scanStage?.photoTotal ?? 1}`}
+              </Text>
+            </View>
+            <Pressable onPress={() => setScanStage(null)} hitSlop={10}>
+              <Ionicons name="close" size={27} color="#fff" />
+            </Pressable>
+          </View>
+          {scanStage && (
+            <View style={styles.sheetScanBody}>
+              <View
+                style={[styles.sheetImageFrame, { width: "100%", aspectRatio: scanStage.width / scanStage.height }]}
+                onLayout={event => setScanImageLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
+              >
+                <Image source={{ uri: scanStage.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" />
+                {scanImageLayout.width > 0 && scanImageLayout.height > 0 && scanStage.detections.map((detection, index) => {
+                  const active = scanStage.activeBarcode === detection.barcode &&
+                    scanStage.activeBounds?.x === detection.bounds.x &&
+                    scanStage.activeBounds?.y === detection.bounds.y;
+                  const left = detection.bounds.x / scanStage.width * scanImageLayout.width;
+                  const top = detection.bounds.y / scanStage.height * scanImageLayout.height;
+                  const width = detection.bounds.width / scanStage.width * scanImageLayout.width;
+                  const height = detection.bounds.height / scanStage.height * scanImageLayout.height;
+                  return (
+                    <Animated.View key={detection.barcode + "-" + index}
+                      style={[
+                        styles.barcodeGreenMask,
+                        { left, top, width: Math.max(width, 18), height: Math.max(height, 18) },
+                        active && { opacity: sheetMaskAnim, borderWidth: 3, backgroundColor: "rgba(25,190,105,0.30)" },
+                        !active && { opacity: 0.8 }
+                      ]}>
+                      <View style={styles.barcodeMaskTag}>
+                        <Ionicons name="checkmark-circle" size={13} color="#fff" />
+                        <Text style={styles.barcodeMaskText}>{index + 1}</Text>
+                      </View>
+                    </Animated.View>
+                  );
+                })}
+                {scanStage.detections.length === 0 && <Animated.View style={[styles.sheetScanLaser, { opacity: sheetMaskAnim }]} />}
+              </View>
+              <Text style={styles.sheetScanStatus}>
+                {scanStage.total
+                  ? (scanStage.activeBarcode ? `Reading label ${scanStage.current}: ${scanStage.activeBarcode}` : `${scanStage.total} barcode(s) detected. Preparing individual labels…`)
+                  : "Looking for barcodes across the sheet…"}
+              </Text>
+              <Text style={styles.sheetScanHint}>Each detected barcode is highlighted in green while its individual sticker is prepared.</Text>
+              <View style={styles.sheetScanProgressTrack}>
+                <View style={[styles.sheetScanProgressFill, { width: scanStage.total ? `${Math.round((scanStage.current / scanStage.total) * 100)}%` : "8%" }]} />
+              </View>
+            </View>
+          )}
+        </View>
+      </Modal>
+
+      <Modal visible={editModalVisible} animationType="slide" presentationStyle="fullScreen" onRequestClose={cancelLabelEdit}>
+        <View style={styles.editScreen}>
+          <View style={styles.editHeader}>
+            <Pressable onPress={cancelLabelEdit} hitSlop={10}><Ionicons name="arrow-back" size={24} color={colors.ink} /></Pressable>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.editTitle}>Edit production label</Text>
+              <Text style={styles.editSubtitle}>Correct the information using the physical sticker as reference.</Text>
+            </View>
+          </View>
+          <ScrollView contentContainerStyle={styles.editContent} keyboardShouldPersistTaps="handled">
+            {editingEntry?.photoUri ? <Image source={{ uri: editingEntry.photoUri }} style={styles.editStickerPreview} resizeMode="contain" /> : null}
+            <View style={styles.editInstructions}>
+              <Ionicons name="information-circle-outline" size={20} color={colors.green} />
+              <Text style={styles.editInstructionsText}>Check the barcode, printed weight, unit price and total price on the sticker. Saving corrections will return the label to Review Required until you confirm it.</Text>
+            </View>
+            <Text style={styles.editFieldLabel}>Barcode (13 digits)</Text>
+            <TextInput style={styles.input} value={barcode} onChangeText={setBarcode} keyboardType="number-pad" maxLength={13} placeholder="Enter EAN-13 barcode" placeholderTextColor={colors.muted} />
+            <Text style={styles.editFieldLabel}>Printed weight (kg)</Text>
+            <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="For example, 5.995" placeholderTextColor={colors.muted} />
+            <Text style={styles.editFieldLabel}>Unit price (BD/kg)</Text>
+            <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="For example, 2.500" placeholderTextColor={colors.muted} />
+            <Text style={styles.editFieldLabel}>Total price (BD)</Text>
+            <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="For example, 14.975" placeholderTextColor={colors.muted} />
+            {entryKind === "input" && (
+              <>
+                <Text style={styles.editFieldLabel}>Input batch reference</Text>
+                <TextInput style={styles.input} value={batchId} onChangeText={setBatchId} placeholder="Input batch reference" placeholderTextColor={colors.muted} />
+              </>
+            )}
+            {!!message && <Text style={styles.editError}>{message}</Text>}
+            <View style={styles.editActions}>
+              <Pressable style={styles.editCancelButton} onPress={cancelLabelEdit}><Text style={styles.editCancelText}>Cancel</Text></Pressable>
+              <Pressable style={styles.editSaveButton} onPress={saveLabelEdit}><Text style={styles.editSaveText}>Save corrections</Text></Pressable>
+            </View>
+          </ScrollView>
+        </View>
+      </Modal>
 
       <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => setCameraOpen(false)}>
         <View style={styles.cameraScreen}>
@@ -644,6 +805,35 @@ const styles = StyleSheet.create({
   confirmText: { color: colors.green, fontSize: 11, fontWeight: "800" },
   editText: { color: colors.ink, fontSize: 11, fontWeight: "700" },
   message: { color: colors.green, fontSize: 12, lineHeight: 18, paddingHorizontal: 3, marginBottom: 12 },
+  sheetScanScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
+  sheetScanHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingBottom: 16 },
+  sheetScanTitle: { color: "#fff", fontSize: 18, fontWeight: "800" },
+  sheetScanSubtitle: { color: "#B9C9BE", fontSize: 12, marginTop: 5 },
+  sheetScanBody: { flex: 1, paddingHorizontal: 14, justifyContent: "center", alignItems: "center" },
+  sheetImageFrame: { position: "relative", maxHeight: 470, overflow: "hidden", borderRadius: 14, backgroundColor: "#202B24" },
+  barcodeGreenMask: { position: "absolute", borderWidth: 2, borderColor: "#35E68B", borderRadius: 5, backgroundColor: "rgba(25,190,105,0.13)" },
+  barcodeMaskTag: { position: "absolute", top: -1, left: -1, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 4, paddingVertical: 2, borderBottomRightRadius: 6, backgroundColor: "#07964F" },
+  barcodeMaskText: { color: "#fff", fontSize: 9, fontWeight: "800" },
+  sheetScanLaser: { position: "absolute", top: "50%", left: 0, right: 0, height: 3, backgroundColor: "#35E68B", shadowColor: "#35E68B", shadowOpacity: 1, shadowRadius: 10, elevation: 5 },
+  sheetScanStatus: { color: "#fff", fontSize: 14, fontWeight: "700", textAlign: "center", marginTop: 20 },
+  sheetScanHint: { color: "#B9C9BE", fontSize: 11, lineHeight: 17, textAlign: "center", marginTop: 8, paddingHorizontal: 14 },
+  sheetScanProgressTrack: { width: "100%", height: 6, borderRadius: 6, backgroundColor: "#34443A", marginTop: 18, overflow: "hidden" },
+  sheetScanProgressFill: { height: 6, borderRadius: 6, backgroundColor: "#35E68B" },
+  editScreen: { flex: 1, backgroundColor: colors.canvas, paddingTop: Platform.OS === "android" ? 36 : 54 },
+  editHeader: { flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 20, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: colors.line },
+  editTitle: { color: colors.ink, fontSize: 20, fontWeight: "800" },
+  editSubtitle: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 3 },
+  editContent: { padding: spacing.lg, paddingBottom: 40 },
+  editStickerPreview: { width: "100%", height: 190, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: "#fff", marginBottom: 14 },
+  editInstructions: { flexDirection: "row", gap: 9, padding: 13, borderRadius: radius.md, backgroundColor: colors.greenSoft, marginBottom: 12, alignItems: "flex-start" },
+  editInstructionsText: { flex: 1, color: colors.ink, fontSize: 12, lineHeight: 18 },
+  editFieldLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 11 },
+  editActions: { flexDirection: "row", gap: 10, marginTop: 20 },
+  editCancelButton: { flex: 1, minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" },
+  editCancelText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
+  editSaveButton: { flex: 1.4, minHeight: 48, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
+  editSaveText: { color: "#fff", fontSize: 13, fontWeight: "800" },
+  editError: { color: colors.danger, fontSize: 12, marginTop: 12 },
   cameraScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
   cameraHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 20, paddingBottom: 18 },
   cameraHeading: { color: "#fff", fontSize: 18, fontWeight: "700" },
