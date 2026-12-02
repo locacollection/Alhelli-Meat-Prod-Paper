@@ -193,6 +193,30 @@
 @media(max-width:760px){.site-head .header-row{display:block}.site-head .learning-nav{justify-content:flex-start;margin-top:14px;gap:5px}.site-head .learning-nav a.nav-primary{font-size:12px;padding:8px 10px}.site-head .learning-nav .nav-more summary{font-size:12px;padding:8px 10px}.site-head .learning-nav .nav-tools{left:0;right:auto}}
 @media(max-width:420px){.site-head .learning-nav a.nav-primary{font-size:11px;padding:7px 8px}}
 
+/* Clean two-step profile landing screen */
+.profile-chooser{max-width:900px;margin:20px auto 12px;padding:22px}
+.profile-chooser>.learn-panel-head{margin-bottom:18px}
+.profile-chooser h1{font-size:clamp(23px,3vw,30px);margin:0}
+.profile-chooser h2{font-size:16px;margin:0 0 8px}
+.verified-profiles{display:block;margin:0 0 18px;padding:0;border:0}
+.verified-profiles .learn-panel-head{margin-bottom:10px}
+.verified-profiles-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:9px}
+.verified-profile-button{display:grid;gap:5px;text-align:left;justify-content:start;min-height:66px;padding:12px}
+.verified-profile-button strong{font-size:13px;overflow-wrap:anywhere}
+.verified-profile-button small{font-size:11px;opacity:.8}
+.learn-untrained-profiles{border-top:1px solid #e0e9e2;padding-top:16px}
+.learn-untrained-profiles .learn-field{max-width:620px;margin-top:10px}
+.create-profile-entry{max-width:900px;margin:12px auto 22px;padding:20px 22px;display:flex;align-items:center;justify-content:space-between;gap:18px}
+.create-profile-entry h2{font-size:18px;margin:0 0 5px}
+.create-profile-entry p{margin:0}
+.create-profile-entry .btn{flex:none;min-width:190px;min-height:48px}
+#learnCreateEntry[hidden]{display:none!important}
+@media(max-width:600px){
+ .profile-chooser{padding:17px;margin:14px auto 10px}
+ .create-profile-entry{padding:17px;margin:10px auto 16px;align-items:stretch;flex-direction:column}
+ .create-profile-entry .btn{width:100%}
+}
+
 /* Profile-first learning flow */
 .profile-chooser{max-width:820px;margin:22px auto;padding:24px}
 .profile-chooser h1{font-size:clamp(23px,3vw,30px);margin:0}
