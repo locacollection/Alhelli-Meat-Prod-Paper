@@ -5,7 +5,7 @@ const parser=require("../barcode-learning-labels.js");
 const photo=require("../barcode-learning-scan.js");
 const core=require("../barcode-learning-core.js");
 const samples=require("../fish-barcode-samples.js");
-const p=samples.PRODUCTS["6668"];
+const p={...samples.PRODUCTS["6668"],unit_price_fils:8750}; // The photographed test sticker uses the older 8.750 BD/kg rate.
 function word(text,x,y,confidence=95){
   return {text,confidence,bbox:{x0:x-16,x1:x+16,y0:y-7,y1:y+7}};
 }
