@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { supabase } from "../lib/supabase";
@@ -59,6 +59,19 @@ export default function ProductionHistoryScreen() {
     }
   }, [user]);
 
+  async function deletePaper(paper: Paper) {
+    if (!supabase) return;
+    Alert.alert("Delete production paper?", "This permanently deletes this saved paper and its stored label details.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: async () => {
+        const { error } = await supabase.from("meat_production_papers").delete().eq("id", paper.id);
+        if (error) { setError(error.message); return; }
+        setPapers(current => current.filter(item => item.id !== paper.id));
+        if (expanded === paper.id) setExpanded(null);
+      }}
+    ]);
+  }
+
   useEffect(() => { void load(); }, [load]);
 
   return (
@@ -78,7 +91,7 @@ export default function ProductionHistoryScreen() {
           <Pressable style={styles.cardHeader} onPress={() => setExpanded(open ? null : paper.id)}>
             <View style={styles.dateIcon}><Ionicons name="calendar-outline" size={19} color={colors.green} /></View>
             <View style={styles.cardTitleArea}><Text style={styles.date}>{paper.production_date}</Text><Text style={styles.plant}>{paper.plant}</Text>{paper.paper_reference ? <Text style={styles.reference}>Ref: {paper.paper_reference}</Text> : null}</View>
-            <Ionicons name={open ? "chevron-up" : "chevron-down"} size={19} color={colors.muted} />
+            <View style={styles.cardControls}><Pressable onPress={() => deletePaper(paper)} hitSlop={10} accessibilityLabel="Delete production paper"><Ionicons name="trash-outline" size={18} color={colors.danger} /></Pressable><Ionicons name={open ? "chevron-up" : "chevron-down"} size={19} color={colors.muted} /></View>
           </Pressable>
           <View style={styles.stats}>
             <View style={styles.stat}><Text style={styles.statLabel}>Input</Text><Text style={styles.statValue}>{kg(paper.issue_weight_grams)} kg</Text></View>
@@ -111,7 +124,7 @@ const styles = StyleSheet.create({
   empty: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 25, alignItems: "center", gap: 10 },
   emptyTitle: { color: colors.ink, fontSize: 15, fontWeight: "700" }, error: { padding: 15, backgroundColor: colors.surface, borderRadius: radius.md, gap: 8 }, errorText: { color: colors.danger }, retry: { color: colors.green, fontWeight: "700" },
   card: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 15, marginBottom: 12 },
-  cardHeader: { flexDirection: "row", alignItems: "center", gap: 10 }, dateIcon: { width: 38, height: 38, backgroundColor: colors.greenSoft, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  cardHeader: { flexDirection: "row", alignItems: "center", gap: 10 }, cardControls: { flexDirection: "row", alignItems: "center", gap: 14 }, dateIcon: { width: 38, height: 38, backgroundColor: colors.greenSoft, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   cardTitleArea: { flex: 1 }, date: { color: colors.ink, fontSize: 15, fontWeight: "700" }, plant: { color: colors.muted, fontSize: 12, marginTop: 3 }, reference: { color: colors.muted, fontSize: 10, marginTop: 2 },
   stats: { flexDirection: "row", gap: 5, marginTop: 15 }, stat: { flex: 1, backgroundColor: colors.canvas, borderRadius: radius.md, padding: 9 }, statLabel: { color: colors.muted, fontSize: 10 }, statValue: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 3 },
   valueRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.line }, valueLabel: { color: colors.muted, fontSize: 12 }, value: { color: colors.green, fontSize: 15, fontWeight: "800" },
