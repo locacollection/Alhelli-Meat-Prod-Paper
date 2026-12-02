@@ -62,6 +62,7 @@ export default function LearningScreen() {
   const [signingIn, setSigningIn] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [showTrainingProfiles, setShowTrainingProfiles] = useState(false);
+  const [showValidatedProfiles, setShowValidatedProfiles] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newCode, setNewCode] = useState("");
   const [newName, setNewName] = useState("");
@@ -441,15 +442,21 @@ export default function LearningScreen() {
               {renderCreateProfileSection()}
               <Text style={styles.sectionSub}>Open a validated profile or continue training a saved one.</Text>
               {[
-                { title: "Validated Profiles", groups: validatedGroups },
+                { title: "Verified Barcode Samples", groups: validatedGroups },
                 { title: "Profiles in Training", groups: trainingGroups }
               ].map(section => section.groups.length ? (
                 <View key={section.title} style={styles.profileSection}>
-                  {section.title === "Validated Profiles" ? (
-                    <>
-                      <Text style={styles.sectionTitle}>{section.title}</Text>
-                      <Text style={styles.sectionSub}>Barcode patterns that have passed validation.</Text>
-                    </>
+                  {section.title === "Verified Barcode Samples" ? (
+                    <Pressable onPress={() => setShowValidatedProfiles(value => !value)} style={styles.trainingSectionToggle}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.sectionTitle}>Verified Barcode Samples ({section.groups.length})</Text>
+                        <Text style={styles.sectionSub}>Validated barcode profiles and their saved samples.</Text>
+                      </View>
+                      <View style={styles.openProfileAction}>
+                        <Text style={styles.openProfileActionText}>{showValidatedProfiles ? "Close" : "Open"}</Text>
+                        <Ionicons name={showValidatedProfiles ? "chevron-up" : "chevron-forward"} size={16} color={colors.green} />
+                      </View>
+                    </Pressable>
                   ) : (
                     <Pressable onPress={() => setShowTrainingProfiles(value => !value)} style={styles.trainingSectionToggle}>
                       <View style={{ flex: 1 }}>
@@ -459,7 +466,7 @@ export default function LearningScreen() {
                       <Ionicons name={showTrainingProfiles ? "chevron-up" : "chevron-down"} size={20} color={colors.green} />
                     </Pressable>
                   )}
-                  {(section.title === "Validated Profiles" || showTrainingProfiles) && section.groups.map(group => {
+                  {(section.title === "Verified Barcode Samples" ? showValidatedProfiles : showTrainingProfiles) && section.groups.map(group => {
                 const profile = group.profiles.find(item => item.id === selectedId)
                   ?? [...group.profiles].reverse().find(item => item.review_status === "validated")
                   ?? group.profiles[group.profiles.length - 1];
