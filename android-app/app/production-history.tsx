@@ -60,11 +60,13 @@ export default function ProductionHistoryScreen() {
   }, [user]);
 
   async function deletePaper(paper: Paper) {
-    if (!supabase) return;
+    if (!supabase || !user?.id) return;
+    const db = supabase;
+    const ownerId = user.id;
     Alert.alert("Delete production paper?", "This permanently deletes this saved paper and its stored label details.", [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: async () => {
-        const { error } = await supabase.from("meat_production_papers").delete().eq("id", paper.id).eq("owner_id", user?.id ?? "");
+        const { error } = await db.from("meat_production_papers").delete().eq("id", paper.id).eq("owner_id", ownerId);
         if (error) { setError(error.message); return; }
         setPapers(current => current.filter(item => item.id !== paper.id));
         if (expanded === paper.id) setExpanded(null);
