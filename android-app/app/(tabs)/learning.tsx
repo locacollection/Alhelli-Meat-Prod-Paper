@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View
+  ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -79,6 +79,8 @@ export default function LearningScreen() {
   const [sampleMessage, setSampleMessage] = useState("");
   const [showSavedExamples, setShowSavedExamples] = useState(false);
   const [showManualEdit, setShowManualEdit] = useState(false);
+  const [editingBarcode, setEditingBarcode] = useState<string | null>(null);
+  const [previewPhotoUri, setPreviewPhotoUri] = useState<string | null>(null);
   const [trainingPhotos, setTrainingPhotos] = useState<string[]>([]);
   const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }>>([]);
   const [trainingScanBusy, setTrainingScanBusy] = useState(false);
@@ -344,7 +346,7 @@ export default function LearningScreen() {
         ];
         const analysis = analyzeLearning(allSamples, selected);
         const { error: updateError } = await supabase.from("barcode_learning_profiles")
-          .update({ barcode_prefix: analysis.barcode_prefix, pattern_mode: analysis.mode,
+          .update({ barcode_prefix: analysis.barcode_prefix || selected.barcode_prefix, pattern_mode: analysis.mode,
             review_status: analysis.status, sample_count: allSamples.length, updated_at: new Date().toISOString() })
           .eq("id", selected.id).eq("owner_id", session.user.id);
         if (updateError) throw updateError;
