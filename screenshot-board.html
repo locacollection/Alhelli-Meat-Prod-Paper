@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#183c32"><meta name="description" content="Private temporary screenshot board for website and app references.">
+<title>Screenshot Reference Board | Meat Production</title>
+<link rel="stylesheet" href="scanner.css?v=screenshot-board-1"><link rel="stylesheet" href="screenshot-board.css?v=screenshot-board-1">
+</head><body>
+<header class="site-head noprint"><div class="container header-row">
+<div class="brand"><div class="brandmark">MP</div><div><strong>Meat Production</strong><small>Screenshot Reference Board</small></div></div>
+<nav class="app-nav" aria-label="Main navigation"><a class="nav-main-link" href="./index.html">Production Paper</a><a class="nav-main-link" href="./barcode-learning.html">Barcode Learning</a><a class="nav-main-link is-current" href="./screenshot-board.html" aria-current="page">Screenshot Board</a></nav>
+</div></header>
+<main class="container screenshot-page">
+<section class="panel screenshot-intro"><div class="screenshot-kicker">TEMPORARY WORKSPACE</div><h1>Screenshot Reference Board</h1>
+<p>Upload screenshots of the website or app, then add a short note describing what you want checked. Open a screenshot here for reference, or copy a temporary link and paste it into your ChatGPT conversation so I can inspect the same image.</p>
+<div class="screenshot-rules"><span>Private to your signed-in account</span><span>Automatically expires after 7 days</span><span>Maximum 15 MB per image</span></div></section>
+<section class="panel screenshot-upload-panel"><div class="section-top"><div><h2>Add a screenshot</h2><p class="fineprint">Upload one image at a time. Avoid including passwords, customer information or other sensitive data.</p></div></div>
+<form id="screenshotUploadForm" class="screenshot-form">
+<label>Short title<input id="screenshotTitle" type="text" maxlength="120" placeholder="e.g. Barcode Learning page on mobile"></label>
+<label>What should I look at?<textarea id="screenshotNotes" maxlength="2000" rows="3" placeholder="Describe the issue, point to the area, or explain what you expected to happen."></textarea></label>
+<label class="screenshot-file-label" for="screenshotFile"><span class="screenshot-file-icon" aria-hidden="true">＋</span><span><strong id="screenshotFileName">Choose screenshot</strong><small>PNG, JPG, WEBP or GIF</small></span><input id="screenshotFile" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden></label>
+<div class="screenshot-upload-actions"><button id="screenshotUploadButton" class="btn" type="submit" disabled>Upload screenshot</button><span id="screenshotUploadStatus" class="screenshot-status" role="status" aria-live="polite"></span></div>
+</form></section>
+<section id="screenshotAuthPanel" class="panel screenshot-auth-panel"><h2>Sign in to use your private board</h2><p class="fineprint">Use the same staff account as Barcode Learning. Your screenshots are not visible to other users.</p>
+<form id="screenshotLoginForm" class="screenshot-login-form"><label>Email<input id="screenshotEmail" type="email" autocomplete="username" required></label><label>Password<input id="screenshotPassword" type="password" autocomplete="current-password" required></label><button id="screenshotLoginButton" class="btn" type="submit">Sign in</button></form><p id="screenshotLoginStatus" class="screenshot-status" role="status" aria-live="polite"></p></section>
+<section id="screenshotGalleryPanel" class="panel screenshot-gallery-panel" hidden><div class="section-top screenshot-gallery-head"><div><h2>Your screenshots</h2><p id="screenshotGalleryInfo" class="fineprint">Loading your temporary references…</p></div><div class="screenshot-account"><span id="screenshotSignedInAs"></span><button id="screenshotSignOut" class="mini" type="button">Sign out</button></div></div>
+<div id="screenshotGallery" class="screenshot-gallery"></div><p id="screenshotGalleryStatus" class="screenshot-status" role="status" aria-live="polite"></p></section>
+</main>
+<dialog id="screenshotPreviewDialog" class="screenshot-preview-dialog" aria-labelledby="screenshotPreviewTitle"><div class="screenshot-preview-head"><div><h2 id="screenshotPreviewTitle">Screenshot</h2><p id="screenshotPreviewNotes"></p></div><button id="screenshotPreviewClose" class="mini" type="button">Close</button></div><img id="screenshotPreviewImage" alt="Uploaded screenshot reference"></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script><script src="screenshot-board.js?v=screenshot-board-1"></script>
+</body></html>
