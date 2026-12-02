@@ -96,7 +96,7 @@ export default function ProductionScreen() {
       Animated.timing(totalsPulse, { toValue: 0.975, duration: 110, useNativeDriver: true }),
       Animated.spring(totalsPulse, { toValue: 1, speed: 18, bounciness: 5, useNativeDriver: true })
     ]).start();
-  }, [entries.length, totalsPulse]);
+  }, [entries, totalsPulse]);
 
 
   useEffect(() => {
