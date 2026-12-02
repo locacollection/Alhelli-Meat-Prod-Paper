@@ -16,7 +16,7 @@ type CatalogResult = {
 };
 
 const money = (fils: number) => (Number(fils) / 1000).toFixed(3) + " BD";
-const cleanProductName = (name: string) => name.replace(/\\s+\\(\\d+\\.\\d{3} BD\\)$/, "").trim();
+const cleanProductName = (name: string) => name.replace(/\s+\(\d+\.\d{3} BD\)$/, "").trim();
 const kg = (grams: number) => (Number(grams) / 1000).toFixed(3) + " kg";
 
 export default function BarcodeCatalogScreen() {
