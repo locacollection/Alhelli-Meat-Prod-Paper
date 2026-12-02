@@ -9,7 +9,7 @@ import { colors, radius, spacing } from "../theme";
 type Profile = { id: string; item_code: string; product_name: string; unit_price_fils: number; review_status: string; sample_count: number; archived_at: string | null; price_version: number; created_at: string };
 type Recipe = { id: string; name: string; issue_profile_id: string; output_profile_ids: string[]; updated_at?: string };
 const price = (fils: number) => (Number(fils || 0) / 1000).toFixed(3) + " BD";
-const cleanProductName = (name: string) => name.replace(/\\s+\\(\\d+\\.\\d{3} BD\\)$/, "").trim();
+const cleanProductName = (name: string) => name.replace(/\s+\(\d+\.\d{3} BD\)$/, "").trim();
 const productKey = (profile: Profile) => String(profile.item_code) + "::" + cleanProductName(profile.product_name).toLocaleLowerCase();
 
 export default function RecipeManagerScreen() {
