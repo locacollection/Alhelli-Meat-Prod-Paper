@@ -1,0 +1,10 @@
+{
+  "group_id": "66a7dc7b-cc54-4af6-830e-239d04ec39fa",
+  "title": "confirm Label Not Working",
+  "notes": "Confirm Label button not click able, \nalso text is Displayed \nPlease open edit panel , verify the printed weight against the enlarged crop, then confirm \n\nbut we don't need to do these step because we can already manually see the Label and printed information, so we just have to click confirm button instead of Opening each Edit label",
+  "created_at": "2026-12-02T18:04:20.758Z",
+  "expires_at": "2026-12-09T18:04:17.612Z",
+  "files": [
+    "screenshots/1796839457612_66a7dc7b-cc54-4af6-830e-239d04ec39fa_1.jpg"
+  ]
+}
