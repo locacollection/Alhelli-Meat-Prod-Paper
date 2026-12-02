@@ -218,9 +218,10 @@ export default function LearningScreen() {
       // may not have barcode_prefix populated, so recover it from a saved
       // confirmed barcode before falling back to the standard EAN prefix + PLU.
       const sourceExample = examples.find(example => example.profile_id === sourceProfile.id);
-      const derivedPrefix = sourceProfile.barcode_prefix ||
-        (sourceExample?.barcode ? sourceExample.barcode.slice(0, 6) : "") ||
-        (/^\\d{4}$/.test(sourceProfile.item_code) ? "96" + sourceProfile.item_code : "");
+      const derivedPrefix =
+        (/^\\d{4}$/.test(String(sourceProfile.item_code)) ? "96" + String(sourceProfile.item_code) : "") ||
+        String(sourceProfile.barcode_prefix || "").replace(/\\D/g, "").slice(0, 6) ||
+        (sourceExample?.barcode ? String(sourceExample.barcode).slice(0, 6) : "");
       const { error: prefixError } = await supabase.from("barcode_learning_profiles")
         .update({
           barcode_prefix: derivedPrefix,
@@ -316,7 +317,12 @@ export default function LearningScreen() {
     setTrainingScanBusy(true);
     setSampleMessage("Select one or more label sheets…");
     try {
-      const expectedPrefix = selected.barcode_prefix || (/^\d{4}$/.test(selected.item_code) ? "96" + selected.item_code : "");
+      // The barcode family prefix is the fixed leading "96" + four-digit PLU.
+      // Older price versions can contain stale prefixes (including verifier/price
+      // digits), so never let those values hide valid labels during batch scanning.
+      const pluPrefix = /^\d{4}$/.test(String(selected.item_code)) ? "96" + String(selected.item_code) : "";
+      const savedPrefix = String(selected.barcode_prefix || "").replace(/\D/g, "");
+      const expectedPrefix = pluPrefix || savedPrefix.slice(0, 6);
       if (!expectedPrefix) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, exif: true, allowsEditing: false, allowsMultipleSelection: true, selectionLimit: 20 });
       if (result.canceled || !result.assets?.length) { setSampleMessage(""); return; }
