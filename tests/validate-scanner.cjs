@@ -428,12 +428,47 @@ assert.deepEqual(Array.from(orderBarcodeRegions([
 ]),x=>x.barcode),["left","right"],"Single-label columns remain left-to-right");
 assert.equal(classifyPhotoBarcodes([normalCodes[0],encodeFromPrinted("6777",5000,3190)]),"bone");
 
-assert.deepEqual(Array.from(classifyPhotoRows(normalCodes)),["normal","normal"]);
-assert.deepEqual(Array.from(classifyPhotoRows(boneCodes)),["bone","bone"]);
-assert.deepEqual(Array.from(classifyPhotoRows([...normalCodes,...boneCodes])),
-  ["normal","normal","bone","bone"]);
-assert.deepEqual(Array.from(classifyPhotoRows([...normalCodes,encodeFromPrinted("6777",3230,3190)])),
-  ["normal","normal","bone"]);
+// Pairing is geometric: each recipe input can pair only with the first
+// configured output below it in the same column. Standalone outputs remain
+// normal production even when they occur later in scan order.
+const recipeSheetCodes=[
+  ["6781","6780","6780","6777","6781"],
+  ["6780","6777","6780","6780"],
+  ["6780","6781","6781","6777","6780"]
+];
+const recipeSheet=[];
+for(let column=0;column<recipeSheetCodes.length;column++){
+  for(let row=0;row<recipeSheetCodes[column].length;row++){
+    recipeSheet.push({
+      barcode:encodeFromPrinted(recipeSheetCodes[column][row],
+        recipeSheetCodes[column][row]==="6777"?5000:3000,
+        recipeSheetCodes[column][row]==="6777"?3190:4500),
+      x:[60,260,460][column]+(row%2?80:0),y:row*100,w:80,h:24
+    });
+  }
+}
+const orderedRecipeSheet=orderBarcodeRegions(recipeSheet,1000);
+assert.deepEqual(Array.from(orderedRecipeSheet,x=>[x.column,x.row]),[
+  [1,1],[1,2],[1,3],[1,4],[1,5],
+  [2,1],[2,2],[2,3],[2,4],
+  [3,1],[3,2],[3,3],[3,4],[3,5]
+],"Staggered stickers must remain in their physical columns");
+const recipeKinds=classifyPhotoRows(orderedRecipeSheet);
+assert.equal(recipeKinds.filter(kind=>kind==="bone").length,6,
+  "Three recipe inputs and their three same-column outputs form exactly three pairs");
+assert.deepEqual(Array.from(orderedRecipeSheet.map((r,i)=>[
+  decode(r.barcode).code,recipeKinds[i]
+])),[
+  ["6781","normal"],["6780","normal"],["6780","normal"],["6777","bone"],["6781","bone"],
+  ["6780","normal"],["6777","bone"],["6780","bone"],["6780","normal"],
+  ["6780","normal"],["6781","normal"],["6781","normal"],["6777","bone"],["6780","bone"]
+],"Only the output immediately below an input in its own column is paired");
+const unpairedInput=orderBarcodeRegions([
+  {barcode:encodeFromPrinted("6777",5000,3190),x:50,y:10,w:80,h:24},
+  {barcode:encodeFromPrinted("6780",3000,4500),x:260,y:100,w:80,h:24}
+],600);
+assert.deepEqual(Array.from(classifyPhotoRows(unpairedInput)),["bone","normal"],
+  "An output in another column cannot complete an input pair");
 assert.equal(catalogFromBarcode("9667777103054").grams,3230,
   "This photograph's original 6777 label must read 3.230 kg, not 0.140.");
 const highConfidenceError=matchPrintedOCR(

@@ -394,7 +394,7 @@ function closeEntryPreview(){
 }
 
 function persist(){
-  try{localStorage.setItem(STORAGE,JSON.stringify(entries.map(({id,barcode,weight,weightSource,unit,unitSource,printed,printedSource,ocrConflict,ocrWarning,ocrChecked,photoName,ocrProduct,confirmed,autoConfirmed,source,cropKey,cropKind,kind,sheetId})=>({id,barcode,weight,weightSource,unit,unitSource,printed,printedSource,ocrConflict,ocrWarning,ocrChecked,photoName,ocrProduct,confirmed,autoConfirmed,source,cropKey,cropKind,kind,sheetId}))))}catch(err){show("scanMsg","Could not store browser session: "+err.message,"warn")}
+  try{localStorage.setItem(STORAGE,JSON.stringify(entries.map(({id,barcode,weight,weightSource,unit,unitSource,printed,printedSource,ocrConflict,ocrWarning,ocrChecked,photoName,ocrProduct,confirmed,autoConfirmed,source,cropKey,cropKind,kind,sheetId,sheetColumn,sheetRow,sheetOrder})=>({id,barcode,weight,weightSource,unit,unitSource,printed,printedSource,ocrConflict,ocrWarning,ocrChecked,photoName,ocrProduct,confirmed,autoConfirmed,source,cropKey,cropKind,kind,sheetId,sheetColumn,sheetRow,sheetOrder}))))}catch(err){show("scanMsg","Could not store browser session: "+err.message,"warn")}
 }
 function startBlankSheet(){
   // Refresh always begins a new production paper. Never restore labels
@@ -429,7 +429,9 @@ function buildRow(entry,i){
   const head=document.createElement("div");head.className="label-card-head";
   const headerText=document.createElement("div");headerText.className="label-card-heading";
   const sequence=document.createElement("span");sequence.className="label-sequence";
-  sequence.textContent="LABEL "+(i+1);
+  sequence.textContent=entry.sheetOrder?
+    "SCAN "+entry.sheetOrder+" · COLUMN "+entry.sheetColumn+" · ROW "+entry.sheetRow:
+    "LABEL "+(i+1);
   const identity=document.createElement("div");identity.className="label-identity identity-"+(product||"unknown");
   const itemCode=document.createElement("strong");itemCode.className="label-item-code";itemCode.textContent=product||"????";
   const role=document.createElement("span");role.className="label-item-role";
@@ -737,6 +739,17 @@ function appendBoneReviewGroup(container,sheetId,rows){
   }
   container.append(section);
 }
+function appendSheetSequenceGroup(container,sheetId,rows){
+  if(!rows.length)return;
+  const section=document.createElement("details");
+  section.className="auto-verified production-review-group sheet-sequence-group";
+  const summary=document.createElement("summary");
+  summary.textContent=(sheetId==="__manual__"?"Manually added labels":"Sheet "+sheetId)+
+    " · "+rows.length+" labels · column-wise scan order";
+  section.append(summary);
+  for(const row of rows)section.append(buildRow(row.entry,row.index));
+  container.append(section);
+}
 function render(){
   const container=$("labels");container.replaceChildren();
   if(!entries.length){
@@ -744,24 +757,21 @@ function render(){
     p.textContent="No labels";
     container.append(p);
   }else{
-    const normal=[],boneSheets=new Map(),needsReview=[];
+    const sheets=new Map();
     entries.forEach((entry,index)=>{
-      const row={entry,index};
-      if(!entry.confirmed||!verifyProductionEntry(entry).ok){needsReview.push(row);return}
-      if(sourceKind(entry)==="normal")normal.push(row);
-      else{
-        const key=entry.sheetId||"Unassigned bone-in sheet";
-        if(!boneSheets.has(key))boneSheets.set(key,[]);
-        boneSheets.get(key).push(row);
-      }
+      const key=entry.sheetId||"__manual__";
+      if(!sheets.has(key))sheets.set(key,[]);
+      sheets.get(key).push({entry,index});
     });
-    if(normal.length)appendReviewGroup(container,"Normal production",normal);
-    for(const [sheetId,rows] of boneSheets)appendBoneReviewGroup(container,sheetId,rows);
-    if(needsReview.length){
-      const tip=document.createElement("p");tip.className="review-heading";
-      tip.textContent=needsReview.length+" label"+(needsReview.length===1?" needs":"s need")+" attention";
-      container.append(tip);
-      for(const row of needsReview)container.append(buildRow(row.entry,row.index));
+    for(const [sheetId,rows] of sheets){
+      rows.sort((a,b)=>{
+        const aOrder=Number(a.entry.sheetOrder),bOrder=Number(b.entry.sheetOrder);
+        if(aOrder>0&&bOrder>0)return aOrder-bOrder;
+        if(aOrder>0)return -1;
+        if(bOrder>0)return 1;
+        return a.index-b.index;
+      });
+      appendSheetSequenceGroup(container,sheetId,rows);
     }
   }
   refreshSummary();
@@ -847,7 +857,9 @@ function addLabel(entry={}){
     printed:derived.printed||"",printedSource:derived.printedSource||"manual",
     ocrConflict:derived.ocrConflict||"",ocrWarning:derived.ocrWarning||"",ocrChecked:!!derived.ocrChecked,
     photoName:derived.photoName||"",ocrProduct:derived.ocrProduct||null,kind:derived.kind==="bone"?"bone":"normal",sheetId:derived.sheetId||"", cropKey:derived.cropKey||"",cropKind:derived.cropKind||"",cropUrl:derived.cropUrl||"",
-    confirmed:!!derived.confirmed,autoConfirmed:!!derived.autoConfirmed,source:derived.source||"manual"});
+    confirmed:!!derived.confirmed,autoConfirmed:!!derived.autoConfirmed,source:derived.source||"manual",
+    sheetColumn:Number(derived.sheetColumn)||0,sheetRow:Number(derived.sheetRow)||0,
+    sheetOrder:Number(derived.sheetOrder)||0});
   persist();render();
   return entries[entries.length-1];
 }
@@ -1029,13 +1041,37 @@ function newSheetId(file){
 function classifyPhotoBarcodes(barcodes){
   return barcodes.some(barcode=>decode(barcode).code===issueCode())?"bone":"normal";
 }
-function classifyPhotoRows(barcodes){
-  // A photo can contain normal retail labels followed by an unrelated
-  // original 6777 sticker. Do not force earlier 6780/6781 labels into a
-  // bone-in batch just because a 6777 appears later in the image.
-  const firstOriginal=barcodes.findIndex(barcode=>decode(barcode).code===issueCode());
-  return barcodes.map((_,index)=>
-    firstOriginal<0||index<firstOriginal?"normal":"bone");
+function classifyPhotoRows(regions){
+  // Only the recipe input and the first recipe output below it in the SAME
+  // physical column form a bone-removal pair. All other output stickers stay
+  // normal production, even when they appear later in scan order.
+  const items=[...(regions||[])];
+  const kinds=items.map(()=>"normal");
+  const columns=new Map();
+  items.forEach((region,index)=>{
+    const column=Number(region.column)||1;
+    if(!columns.has(column))columns.set(column,[]);
+    columns.get(column).push({region,index});
+  });
+  for(const rows of columns.values()){
+    rows.sort((a,b)=>
+      (Number(a.region.row)||a.region.y+a.region.h/2||a.index)-
+      (Number(b.region.row)||b.region.y+b.region.h/2||b.index));
+    for(let i=0;i<rows.length;i++){
+      const input=rows[i];
+      if(decode(input.region.barcode).code!==issueCode())continue;
+      kinds[input.index]="bone";
+      for(let j=i+1;j<rows.length;j++){
+        const next=rows[j];
+        if(decode(next.region.barcode).code===issueCode())break;
+        if(isOutputCode(decode(next.region.barcode).code)){
+          kinds[next.index]="bone";
+          break;
+        }
+      }
+    }
+  }
+  return kinds;
 }
 function trailingBonePairSuggestion(records){
   // Never guess a reverse-order 6777 → 6780 pairing. Offer explicit
@@ -1135,11 +1171,22 @@ function nearby(a,b){const dx=(a.x+a.w/2)-(b.x+b.w/2);const dy=(a.y+a.h/2)-(b.y+
 // top to bottom, then move left-to-right to the next column. BarcodeDetector
 // returns an arbitrary/row-major order, so cluster detections by horizontal
 // position before sorting each column vertically.
-function orderBarcodeRegions(regions){
-  const items=[...(regions||[])];
-  if(items.length<2)return items;
-  const widths=items.map(r=>Number(r.w)||0).filter(w=>w>0).sort((a,b)=>a-b);
-  const medianWidth=widths.length?widths[Math.floor(widths.length/2)]:40;
+function medianNumber(values){
+  const sorted=values.filter(Number.isFinite).sort((a,b)=>a-b);
+  if(!sorted.length)return 0;
+  const middle=Math.floor(sorted.length/2);
+  return sorted.length%2?sorted[middle]:(sorted[middle-1]+sorted[middle])/2;
+}
+// A physical sheet is scanned column-by-column, not row-by-row. Group using
+// barcode centre positions with a width-aware tolerance so modestly staggered
+// labels remain in the same column. Keep a median anchor to avoid centroid
+// drift when several labels are slightly offset.
+function orderBarcodeRegions(regions,canvasWidth=0){
+  const items=[...(regions||[])].filter(r=>
+    Number.isFinite(Number(r.x))&&Number.isFinite(Number(r.y))&&
+    Number(r.w)>0&&Number(r.h)>0);
+  if(items.length<2)return items.map((region,index)=>({...region,column:1,row:index+1,scanOrder:index+1}));
+  const medianWidth=medianNumber(items.map(r=>Number(r.w)))||40;
   const columns=[];
   const byX=[...items].sort((a,b)=>(a.x+a.w/2)-(b.x+b.w/2));
   for(const region of byX){
@@ -1147,21 +1194,27 @@ function orderBarcodeRegions(regions){
     let best=null,bestDistance=Infinity;
     for(const column of columns){
       const distance=Math.abs(center-column.center);
-      const tolerance=Math.max(24,Math.min(medianWidth,Number(region.w)||medianWidth)*.85);
+      const tolerance=Math.max(24,medianWidth*1.2,
+        (Number(region.w)||medianWidth)*.9,Number(canvasWidth)*.012);
       if(distance<=tolerance&&distance<bestDistance){
         best=column;bestDistance=distance;
       }
     }
-    if(!best){
-      best={center,members:[]};
-      columns.push(best);
-    }
+    if(!best){best={center,centers:[],members:[]};columns.push(best);}
     best.members.push(region);
-    best.center=best.members.reduce((sum,item)=>sum+item.x+item.w/2,0)/best.members.length;
+    best.centers.push(center);
+    best.center=medianNumber(best.centers);
   }
   columns.sort((a,b)=>a.center-b.center);
-  return columns.flatMap(column=>column.members.sort((a,b)=>
-    (a.y+a.h/2)-(b.y+b.h/2)||(a.x+a.w/2)-(b.x+b.w/2)));
+  const ordered=[];
+  for(let columnIndex=0;columnIndex<columns.length;columnIndex++){
+    const members=[...columns[columnIndex].members].sort((a,b)=>
+      (a.y+a.h/2)-(b.y+b.h/2)||(a.x+a.w/2)-(b.x+b.w/2));
+    members.forEach((region,rowIndex)=>ordered.push({
+      ...region,column:columnIndex+1,row:rowIndex+1,scanOrder:ordered.length+1
+    }));
+  }
+  return ordered;
 }
 async function detectAll(canvas){
   if(!("BarcodeDetector" in window))return [];
@@ -1191,7 +1244,7 @@ async function detectAll(canvas){
     }
     if(results.length>30)break;
   }
-  return orderBarcodeRegions(results);
+  return orderBarcodeRegions(results,canvas.width);
 }
 // Crop by the barcode's position, not the whole sticker sheet.
 // AlHelli's price, weight and barcode appear in separate consistent rows.
@@ -1382,8 +1435,7 @@ async function scanPhotos(){
         setScanStageCanvas(canvas);
         const regions=await detectAll(canvas);
         setScanTargets(regions,canvas);
-        const effectiveKind=classifyPhotoBarcodes(regions.map(r=>r.barcode));
-        const perLabelKinds=classifyPhotoRows(regions.map(r=>r.barcode));
+        const perLabelKinds=classifyPhotoRows(regions);
         if(!regions.length){
           // OCR fallback is not the primary scanning path. A correctly read 13
           // digit number still uses the barcode catalog to resolve its weight.
@@ -1412,7 +1464,7 @@ async function scanPhotos(){
               continue;
             }
             // PRIMARY: Add barcode and catalog-derived weight before OCR starts.
-            const entry=addLabel({barcode:region.barcode,kind:perLabelKinds[j],sheetId,photoName:file.name,source:"Barcode + 5 g catalog"});
+            const entry=addLabel({barcode:region.barcode,kind:perLabelKinds[j],sheetId,photoName:file.name,source:"Barcode + 5 g catalog",sheetColumn:region.column,sheetRow:region.row,sheetOrder:region.scanOrder});
             if(window.SheetCropEditor?.mapScanRect){
               const editor=window.SheetCropEditor;
               entry.sheetBox=editor.mapScanRect(
