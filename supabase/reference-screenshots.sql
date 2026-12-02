@@ -1,9 +1,10 @@
 -- Private temporary screenshot board.
--- This schema is already applied to the linked Supabase project.
+-- Existing projects receive the group_id column through the idempotent ALTER below.
 BEGIN;
 CREATE TABLE IF NOT EXISTS public.reference_screenshots (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  group_id uuid NOT NULL DEFAULT gen_random_uuid(),
   title text NOT NULL DEFAULT '',
   notes text NOT NULL DEFAULT '',
   storage_path text NOT NULL UNIQUE,
@@ -12,7 +13,12 @@ CREATE TABLE IF NOT EXISTS public.reference_screenshots (
   CONSTRAINT reference_screenshots_title_length CHECK (char_length(title) <= 120),
   CONSTRAINT reference_screenshots_notes_length CHECK (char_length(notes) <= 2000)
 );
+ALTER TABLE public.reference_screenshots ADD COLUMN IF NOT EXISTS group_id uuid;
+UPDATE public.reference_screenshots SET group_id = gen_random_uuid() WHERE group_id IS NULL;
+ALTER TABLE public.reference_screenshots ALTER COLUMN group_id SET DEFAULT gen_random_uuid();
+ALTER TABLE public.reference_screenshots ALTER COLUMN group_id SET NOT NULL;
 CREATE INDEX IF NOT EXISTS reference_screenshots_user_expiry_idx ON public.reference_screenshots(user_id, expires_at DESC);
+CREATE INDEX IF NOT EXISTS reference_screenshots_user_group_idx ON public.reference_screenshots(user_id, group_id, created_at DESC);
 ALTER TABLE public.reference_screenshots ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS reference_screenshots_select_own ON public.reference_screenshots;
 DROP POLICY IF EXISTS reference_screenshots_insert_own ON public.reference_screenshots;
