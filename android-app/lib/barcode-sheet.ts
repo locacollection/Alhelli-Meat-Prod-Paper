@@ -90,7 +90,8 @@ export async function scanAndCropSheetLabels(
   uri: string,
   imageWidth: number,
   imageHeight: number,
-  onProgress?: (progress: SheetScanProgress) => void
+  onProgress?: (progress: SheetScanProgress) => void,
+  expectedPrefix?: string
 ): Promise<CroppedSheetLabel[]> {
   if (imageWidth <= 0 || imageHeight <= 0) return [];
   const detections: Array<{ barcode: string; bounds: Bounds }> = [];
@@ -100,7 +101,7 @@ export async function scanAndCropSheetLabels(
       if (item.format !== 32) continue;
       const barcode = String(item.rawValue || item.value || "").replace(/\s/g, "");
       const box = item.boundingBox;
-      if (!/^\d{13}$/.test(barcode) || !box || !Number.isFinite(box.x) || !Number.isFinite(box.y) || box.width <= 0 || box.height <= 0) continue;
+      if (!/^\d{13}$/.test(barcode) || (expectedPrefix && !barcode.startsWith(expectedPrefix)) || !box || !Number.isFinite(box.x) || !Number.isFinite(box.y) || box.width <= 0 || box.height <= 0) continue;
       const bounds = { x: offsetX + box.x * scaleX, y: offsetY + box.y * scaleY, width: box.width * scaleX, height: box.height * scaleY };
       if (!detections.some(existing => existing.barcode === barcode && overlapsSameBarcode(existing.bounds, bounds))) detections.push({ barcode, bounds });
     }
