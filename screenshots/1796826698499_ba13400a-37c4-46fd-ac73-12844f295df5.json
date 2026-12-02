@@ -1,0 +1,10 @@
+{
+  "group_id": "ba13400a-37c4-46fd-ac73-12844f295df5",
+  "title": "Straining New Profile and Crop rotation fix",
+  "notes": "The latest change was made and the issue is that it detected all barcodes with same PLU instead of the unit price we want to train for, ie i have already Trained profile for Pakistani beef With Bone plu 6777 , and unit price 3.500, but when i train The price of 3.190 for plu 6777, it also detects the already saved Unit price labels of 3.500 per kg. which should not do that. make this change also for training new Profile and scanning the examples from multiple different label sheets and only detecting the barcodes with given saved PLU. also if i select the rotated image, the croping system dono rotate it correctly, which is not good, it should fix the rotation and crop the label on image. the reference image is attached",
+  "created_at": "2026-12-02T14:31:41.278Z",
+  "expires_at": "2026-12-09T14:31:38.499Z",
+  "files": [
+    "screenshots/1796826698499_ba13400a-37c4-46fd-ac73-12844f295df5_1.jpg"
+  ]
+}
