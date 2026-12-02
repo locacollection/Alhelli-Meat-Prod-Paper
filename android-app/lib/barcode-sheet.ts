@@ -66,17 +66,10 @@ function labelCropRegion(imageWidth: number, imageHeight: number, box: Bounds, o
       else if (deltaX > 0 && edge < right) right = clamp(Math.floor(edge - 4), 0, imageWidth);
     }
   }
-  const baseWidth = Math.max(1, raw.right - raw.x);
-  const baseHeight = Math.max(1, raw.bottom - raw.y);
-  let recovered = false;
-  if (right - x < Math.min(baseWidth, Math.max(realWidth * 1.85, width * 1.55))) {
-    x = raw.x; right = raw.right; recovered = true;
-  }
-  if (bottom - y < Math.min(baseHeight, Math.max(width * 0.93, box.height * 2.5))) {
-    y = raw.y; bottom = raw.bottom; recovered = true;
-  }
-  if (right <= x + 1) { x = raw.x; right = raw.right; recovered = true; }
-  if (bottom <= y + 1) { y = raw.y; bottom = raw.bottom; recovered = true; }
+  // Never expand back across a neighbouring barcode to recover a larger
+  // thumbnail. A narrow crop is safer than including another product label.
+  if (right <= x + 1) { x = raw.x; right = Math.min(raw.right, raw.x + Math.max(2, realWidth * 1.4)); }
+  if (bottom <= y + 1) { y = raw.y; bottom = Math.min(raw.bottom, raw.y + Math.max(2, box.height * 1.4)); }
   x = clamp(x, 0, Math.max(0, imageWidth - 1));
   y = clamp(y, 0, Math.max(0, imageHeight - 1));
   right = clamp(right, x + 1, imageWidth);
@@ -128,15 +121,22 @@ export async function scanAndCropSheetLabels(
   imageWidth = uprightWidth;
   imageHeight = uprightHeight;
   const detections: Array<{ barcode: string; bounds: Bounds }> = [];
+  const geometryDetections: Array<{ barcode: string; bounds: Bounds }> = [];
   const addDetections = async (scanUri: string, offsetX: number, offsetY: number, scaleX: number, scaleY: number) => {
     const items = await readDetections(scanUri);
     for (const item of items) {
       if (item.format !== 32) continue;
       const barcode = String(item.rawValue || item.value || "").replace(/\s/g, "");
       const box = item.boundingBox;
-      if (!/^\d{13}$/.test(barcode) || (expectedPrefix && !barcode.startsWith(expectedPrefix)) || !box || !Number.isFinite(box.x) || !Number.isFinite(box.y) || box.width <= 0 || box.height <= 0) continue;
+      if (!/^\\d{13}$/.test(barcode) || !box || !Number.isFinite(box.x) || !Number.isFinite(box.y) || box.width <= 0 || box.height <= 0) continue;
       const bounds = { x: offsetX + box.x * scaleX, y: offsetY + box.y * scaleY, width: box.width * scaleX, height: box.height * scaleY };
-      if (!detections.some(existing => existing.barcode === barcode && overlapsSameBarcode(existing.bounds, bounds))) detections.push({ barcode, bounds });
+      // Keep every EAN position for crop boundaries, including neighbouring PLUs.
+      // Only the target PLU is returned for training.
+      if (!geometryDetections.some(existing => existing.barcode === barcode && overlapsSameBarcode(existing.bounds, bounds)))
+        geometryDetections.push({ barcode, bounds });
+      if (expectedPrefix && !barcode.startsWith(expectedPrefix)) continue;
+      if (!detections.some(existing => existing.barcode === barcode && overlapsSameBarcode(existing.bounds, bounds)))
+        detections.push({ barcode, bounds });
     }
   };
   await addDetections(scanUri, 0, 0, 1, 1);
@@ -150,7 +150,7 @@ export async function scanAndCropSheetLabels(
     } catch { /* Continue with other tiles. */ }
   }
   const cropped: CroppedSheetLabel[] = [];
-  const allBounds = detections.map(item => item.bounds);
+  const allBounds = geometryDetections.map(item => item.bounds);
   onProgress?.({ phase: "detected", detections: detections.map(item => ({ barcode: item.barcode, bounds: item.bounds })) });
   for (let index = 0; index < detections.length; index++) {
     const detection = detections[index];
@@ -188,16 +188,26 @@ export async function scanAndCropSheetLabels(
         const crop = labelCropRegion(rotated.width, rotated.height, box, neighbours);
         const sticker = await ImageManipulator.manipulateAsync(rotated.uri, [{
           crop: { originX: crop.originX, originY: crop.originY, width: crop.width, height: crop.height }
-        }], { compress: 0.92, format: ImageManipulator.SaveFormat.JPEG });
-        let score = 0;
-        try {
-          const recognized = await TextRecognition.recognize(sticker.uri);
-          const text = String(recognized.text || "").toUpperCase();
-          score = text.length + (/WEIGHT|WT|الوزن/.test(text) ? 30 : 0) +
-            (/TOTAL|إجمالي السعر/.test(text) ? 20 : 0) +
-            (/BEEF|PAKISTAN|ALHELLI/.test(text) ? 15 : 0);
-        } catch { score = 0; }
-        if (!best || score > best.score) best = { uri: sticker.uri, score };
+        }], { compress: 0.94, format: ImageManipulator.SaveFormat.JPEG });
+        // Try all four readable orientations after isolating the sticker.
+        for (const stickerTurn of [0, 90, 180, 270]) {
+          const candidate = stickerTurn === 0 ? sticker : await ImageManipulator.manipulateAsync(
+            sticker.uri, [{ rotate: stickerTurn }],
+            { compress: 0.94, format: ImageManipulator.SaveFormat.JPEG }
+          );
+          let score = 0;
+          try {
+            const recognized = await TextRecognition.recognize(candidate.uri);
+            const text = String(recognized.text || "").toUpperCase();
+            const lines = text.split(/\\r?\\n/).filter(line => line.trim()).length;
+            score = text.length + lines * 4 +
+              (/(?:NET\\s*)?WEIGHT|\\bWT\\b|الوزن/.test(text) ? 35 : 0) +
+              (/TOTAL|إجمالي السعر/.test(text) ? 25 : 0) +
+              (/BEEF|PAKISTAN|ALHELLI/.test(text) ? 20 : 0) +
+              (candidate.width >= candidate.height ? 3 : 0);
+          } catch { score = 0; }
+          if (!best || score > best.score) best = { uri: candidate.uri, score };
+        }
       } catch { /* Try the opposite orientation before abandoning this label. */ }
     }
     if (best) cropped.push({ barcode: detection.barcode, photoUri: best.uri });
