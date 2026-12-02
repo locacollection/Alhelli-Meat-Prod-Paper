@@ -116,6 +116,19 @@ export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
   };
 }
 
+export function inferOutputUnitPrice(barcode: string, grams: number, recipe: ProductionRecipe): number | null {
+  const decoded = decodeBarcode(barcode, recipe);
+  if ("error" in decoded || decoded.code === recipe.issue.code ||
+      !Number.isSafeInteger(grams) || grams < 1 || grams > 10000 || grams % 5 !== 0) return null;
+  const rates = [...new Set(recipe.rates[decoded.code] ?? [])]
+    .filter(rate => Number.isInteger(rate) && rate > 0);
+  const matches = rates.filter(rate =>
+    roundedPrice(grams, rate) === decoded.price &&
+    encodeFromPrinted(decoded.code, grams, rate) === decoded.barcode
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecipe) {
   const decoded = decodeBarcode(entry.barcode, recipe);
   if ("error" in decoded) return { ok: false as const, reason: decoded.error };
