@@ -289,9 +289,9 @@ export default function LearningScreen() {
       .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
       .replace(/٫/g, ".").replace(/،/g, ",");
     const patterns = [
-      /(?:NET\\s*)?WEIGHT\\s*[:：]?\\s*(\\d{1,2}[.,]\\d{1,3})/i,
-      /\\bWT\\.?\\s*[:：]?\\s*(\\d{1,2}[.,]\\d{1,3})/i,
-      /الوزن\\s*[:：]?\\s*(\\d{1,2}[.,]\\d{1,3})/
+      /(?:NET\s*)?WEIGHT\s*[:：]?\s*(\d{1,2}[.,]\d{1,3})/i,
+      /\bWT\.?\s*[:：]?\s*(\d{1,2}[.,]\d{1,3})/i,
+      /الوزن\s*[:：]?\s*(\d{1,2}[.,]\d{1,3})/
     ];
     for (const pattern of patterns) {
       const match = normalized.match(pattern);
@@ -369,6 +369,58 @@ export default function LearningScreen() {
 
     } catch(e) { setSampleMessage(e instanceof Error ? e.message : "Photo scan failed."); }
     finally { setTrainingScanBusy(false); }
+  }
+
+  async function confirmDetectedLabel(index: number) {
+    if (!supabase || !session?.user || !selected || savingSample) return;
+    const item = trainingCodes[index];
+    if (!item) return;
+    if (item.weight_grams === null || item.total_price_fils === null) {
+      setSampleMessage("Edit this label and enter its printed weight before confirming.");
+      return;
+    }
+    const checked = checkLearningSample({
+      barcode: item.barcode, weight_grams: item.weight_grams, total_price_fils: item.total_price_fils
+    }, selected);
+    if (!checked.ok) { setSampleMessage(checked.reason); return; }
+    if (selectedExamples.some(example => example.barcode === checked.barcode &&
+      Number(example.weight_grams) === checked.weight && Number(example.total_price_fils) === checked.price)) {
+      setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, status: "Already saved" } : label));
+      setSampleMessage("This exact label is already saved.");
+      return;
+    }
+    setSavingSample(true);
+    setSampleMessage("Saving confirmed label…");
+    try {
+      const { error: insertError } = await supabase.from("barcode_learning_examples").insert({
+        owner_id: session.user.id, profile_id: selected.id, barcode: checked.barcode,
+        weight_grams: checked.weight, total_price_fils: checked.price, verified_from_label: true
+      });
+      if (insertError) throw insertError;
+      const allSamples: LearningSample[] = [
+        ...selectedExamples.map(example => ({
+          barcode: example.barcode, weight_grams: Number(example.weight_grams),
+          total_price_fils: Number(example.total_price_fils)
+        })),
+        { barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price }
+      ];
+      const analysis = analyzeLearning(allSamples, selected);
+      const { error: updateError } = await supabase.from("barcode_learning_profiles")
+        .update({
+          barcode_prefix: analysis.barcode_prefix || selected.barcode_prefix,
+          pattern_mode: analysis.mode === "unknown" ? selected.pattern_mode : analysis.mode,
+          review_status: analysis.status, sample_count: allSamples.length, updated_at: new Date().toISOString()
+        }).eq("id", selected.id).eq("owner_id", session.user.id);
+      if (updateError) throw updateError;
+      setTrainingCodes(current => current.map((label, i) =>
+        i === index ? { ...label, status: "Confirmed and saved" } : label
+      ));
+      setSampleMessage("Label " + (index + 1) + " confirmed and saved. " +
+        (analysis.error || "Training status: " + statusLabel(analysis.status) + "."));
+      await loadProfiles(true);
+    } catch (e) {
+      setSampleMessage(e instanceof Error ? e.message : "Could not confirm this label.");
+    } finally { setSavingSample(false); }
   }
 
   async function saveTrainingExample() {
@@ -612,30 +664,36 @@ export default function LearningScreen() {
                           <View style={styles.panel}>
                             <Text style={styles.panelTitle}>Detected barcode labels</Text>
                             {trainingCodes.map((item, index) => (
-                              <Pressable key={item.barcode + index} onPress={() => { setSampleBarcode(item.barcode); setSampleMessage("Selected " + item.barcode + ". Enter its printed weight and total price below."); }} style={{ padding: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 8, marginTop: 6, flexDirection: "row", alignItems: "center" }}>
-                                <Image source={{ uri: item.photoUri }} style={{ width: 58, height: 70, borderRadius: 6, marginRight: 10 }} resizeMode="cover" />
-                                <View style={{ flex: 1 }}>
-                                  <Text style={styles.panelText}>Label {index + 1} · {item.status}</Text>
-                                  <Text style={styles.panelTitle}>{item.barcode}</Text>
-                                  <Text style={styles.panelText}>{item.weight_grams === null ? "Weight unread" : weight(item.weight_grams)} · {item.total_price_fils === null ? "Total unread" : money(item.total_price_fils)}</Text>
+                              <View key={item.barcode + index} style={{ padding: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 8, marginTop: 8 }}>
+                                <View style={{ flexDirection: "row", alignItems: "center" }}>
+                                  <Pressable onPress={() => setPreviewUri(item.photoUri)} accessibilityLabel={"Enlarge label " + (index + 1)}>
+                                    <Image source={{ uri: item.photoUri }} style={{ width: 78, height: 96, borderRadius: 7, marginRight: 11 }} resizeMode="contain" />
+                                  </Pressable>
+                                  <View style={{ flex: 1 }}>
+                                    <Text style={styles.panelText}>Label {index + 1} · {item.status}</Text>
+                                    <Text style={styles.panelTitle}>{item.barcode}</Text>
+                                    <Text style={styles.panelText}>{item.weight_grams === null ? "Weight unread" : weight(item.weight_grams)} · {item.total_price_fils === null ? "Total unread" : money(item.total_price_fils)}</Text>
+                                  </View>
                                 </View>
-                                <Ionicons name={sampleBarcode === item.barcode ? "checkmark-circle" : "chevron-forward"} size={20} color={colors.green} />
-                              </Pressable>
+                                {editingTrainingIndex === index && (
+                                  <View style={{ marginTop: 8 }}>
+                                    <TextInput value={item.barcode} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, barcode: value.replace(/\D/g, "").slice(0,13) } : label))} placeholder="13-digit barcode" keyboardType="number-pad" maxLength={13} style={styles.input} />
+                                    <TextInput value={item.weight_grams === null ? "" : (item.weight_grams / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, weight_grams: parseMilliAmount(value) } : label))} placeholder="Printed weight (kg)" keyboardType="decimal-pad" style={styles.input} />
+                                    <TextInput value={item.total_price_fils === null ? "" : (item.total_price_fils / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, total_price_fils: parseMilliAmount(value) } : label))} placeholder="Barcode total (BD)" keyboardType="decimal-pad" style={styles.input} />
+                                  </View>
+                                )}
+                                <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+                                  <Pressable onPress={() => editingTrainingIndex === index ? void confirmDetectedLabel(index) : void confirmDetectedLabel(index)} disabled={savingSample || item.status === "Already saved" || item.status === "Confirmed and saved"} style={[styles.primaryButton, { flex: 1, marginTop: 0 }, (savingSample || item.weight_grams === null || item.total_price_fils === null || item.status === "Already saved" || item.status === "Confirmed and saved") && styles.disabled]}>
+                                    <Text style={styles.primaryButtonText}>{item.status === "Confirmed and saved" || item.status === "Already saved" ? "Confirmed" : "Confirm & save"}</Text>
+                                  </Pressable>
+                                  <Pressable onPress={() => setEditingTrainingIndex(editingTrainingIndex === index ? null : index)} style={[styles.addPriceButton, { flex: 1, marginTop: 0 }]}>
+                                    <Ionicons name="create-outline" size={16} color={colors.green} />
+                                    <Text style={styles.addPriceButtonText}>{editingTrainingIndex === index ? "Close edit" : "Edit label"}</Text>
+                                  </Pressable>
+                                </View>
+                              </View>
                             ))}
                           </View>
-                        )}
-                        {!!trainingCodes.length && !!sampleBarcode && (
-                          <Pressable onPress={() => {
-                            const item = trainingCodes.find(code => code.barcode === sampleBarcode);
-                            if (item) {
-                              setSampleWeight(item.weight_grams === null ? "" : (item.weight_grams / 1000).toFixed(3));
-                              setSampleTotal(item.total_price_fils === null ? "" : (item.total_price_fils / 1000).toFixed(3));
-                            }
-                            setShowManualEdit(true);
-                          }} style={[styles.addPriceButton, { marginTop: 10 }]}>
-                            <Ionicons name="create-outline" size={18} color={colors.green} />
-                            <Text style={styles.addPriceButtonText}>Edit selected label information</Text>
-                          </Pressable>
                         )}
                         <Pressable onPress={() => { setSampleBarcode(""); setSampleWeight(""); setSampleTotal(""); setShowManualEdit(true); }} style={[styles.addPriceButton, { marginTop: 10 }]}>
                           <Ionicons name="add-circle-outline" size={18} color={colors.green} />
@@ -690,6 +748,12 @@ export default function LearningScreen() {
           )}
         </>
       )}
+      <Modal visible={!!previewUri} transparent animationType="fade" onRequestClose={() => setPreviewUri(null)}>
+        <Pressable onPress={() => setPreviewUri(null)} style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.92)", justifyContent: "center", alignItems: "center", padding: 18 }}>
+          {!!previewUri && <Image source={{ uri: previewUri }} style={{ width: "100%", height: "82%" }} resizeMode="contain" />}
+          <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "700", marginTop: 14 }}>Tap anywhere to close</Text>
+        </Pressable>
+      </Modal>
       <Text style={styles.footer}>Manage saved barcode profiles and their confirmed training examples.</Text>
     </ScrollView>
   );
