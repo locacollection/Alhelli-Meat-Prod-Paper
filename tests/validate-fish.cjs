@@ -51,12 +51,12 @@ assert.equal(snap.label_count,3);
 assert.equal(snap.label_details[0].product_code,"6376");
 assert.equal(snap.label_details[1].product_code,"6668");
 assert.equal(snap.label_details[2].product_code,"7144");
-assert.ok(snap.label_details.every(x=>x.weight_grams%2===0));
+assert.ok(snap.label_details.every(x=>Number.isInteger(x.weight_grams)));
 assert.equal(core.parseDecimal("3.436"),3436);
 assert.equal(core.parseDecimal("2.442"),2442);
 assert.equal(core.parseDecimal("0.968"),968);
 assert.equal(core.parseDecimal("0.026"),26);
-assert.equal(core.validateEntry(row("6668",2441)).ok,false);
+assert.equal(core.validateEntry(row("6668",2441)).ok,true,"Fish production accepts exact 1 g increments.");
 assert.equal(core.validateEntry(row("6668",2442)).ok,true);
 assert.equal(core.validEAN("9667800031057"),true);
 assert.equal(core.validateEntry(row("6668",2442,{barcode:"9667800031057"})).ok,false,
@@ -78,8 +78,8 @@ assert.equal(core.calculate([
   row("6376",3436),row("6668",2442),row("7144",968),
   row("6376",1000),row("6668",800),row("7144",220)
 ]).ok,false,"Later batches cannot have more output than original");
-assert.throws(()=>core.snapshot([row("6376",3435),row("6668",2442),row("7144",968)],
-  {production_date:"2026-11-15"}),/2 g/);
+assert.doesNotThrow(()=>core.snapshot([row("6376",3435),row("6668",2442),row("7144",968)],
+  {production_date:"2026-11-15"}),"Fish production snapshots accept exact 1 g increments.");
 assert.throws(()=>core.snapshot(sample,{production_date:"bad date"}),/date/);
 assert.equal(core.calculate([row("6376",3436),row("6668",2442,{total_price_fils:1000}),row("7144",968)]).unpriced_outputs,1);
 const fakeMap=new Map();
@@ -137,4 +137,4 @@ assert.ok(store);
 assert.equal(store.verifySnapshot(appSnapshot).wastage_weight_grams,26);
 assert.equal(store.pdfName(appSnapshot),"Salmon-Fish-Production-2026-11-15.pdf");
 assert.throws(()=>store.verifySnapshot({...appSnapshot,wastage_weight_grams:28}),/balance/);
-console.log("Fish tests passed: 2 g labels, 6376 → 6668 + 7144 + 0.026 kg wastage, UI, snapshots and paper integrity.");
+console.log("Fish tests passed: 1 g labels, 6376 → 6668 + 7144 + 0.026 kg wastage, UI, snapshots and paper integrity.");
