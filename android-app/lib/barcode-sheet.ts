@@ -4,7 +4,7 @@ import * as ImageManipulator from "expo-image-manipulator";
 
 type Bounds = { x: number; y: number; width: number; height: number };
 type DetectedBarcode = { format: number; value?: string | null; rawValue?: string | null; boundingBox?: Bounds | null };
-export type CroppedSheetLabel = { barcode: string; photoUri: string };
+export type CroppedSheetLabel = { barcode: string; photoUri: string; bounds: Bounds; column: number; row: number; scanOrder: number };
 export type SheetBarcodeBounds = Bounds;
 export type SheetScanProgress =
   | { phase: "detected"; detections: Array<{ barcode: string; bounds: Bounds }> }
@@ -149,11 +149,34 @@ export async function scanAndCropSheetLabels(
       await addDetections(tile.uri, originX, originY, width / tile.width, height / tile.height);
     } catch { /* Continue with other tiles. */ }
   }
+  const widths = detections.map(item => item.bounds.width).sort((a, b) => a - b);
+  const medianWidth = widths.length ? widths[Math.floor(widths.length / 2)] : imageWidth * 0.03;
+  const columnTolerance = Math.max(24, medianWidth * 0.85, imageWidth * 0.018);
+  const columns: Array<{ center: number; items: typeof detections }> = [];
+  for (const detection of [...detections].sort((a, b) =>
+    (a.bounds.x + a.bounds.width / 2) - (b.bounds.x + b.bounds.width / 2)
+  )) {
+    const center = detection.bounds.x + detection.bounds.width / 2;
+    let column = columns.find(item => Math.abs(item.center - center) <= columnTolerance);
+    if (!column) { column = { center, items: [] }; columns.push(column); }
+    column.items.push(detection);
+    column.center = column.items.reduce((sum, item) => sum + item.bounds.x + item.bounds.width / 2, 0) / column.items.length;
+  }
+  columns.sort((a, b) => a.center - b.center);
+  const orderedDetections: Array<{ barcode: string; bounds: Bounds; column: number; row: number; scanOrder: number }> = [];
+  for (let columnIndex = 0; columnIndex < columns.length; columnIndex++) {
+    const orderedInColumn = [...columns[columnIndex].items].sort((a, b) =>
+      (a.bounds.y + a.bounds.height / 2) - (b.bounds.y + b.bounds.height / 2)
+    );
+    for (let rowIndex = 0; rowIndex < orderedInColumn.length; rowIndex++) {
+      orderedDetections.push({ ...orderedInColumn[rowIndex], column: columnIndex + 1, row: rowIndex + 1, scanOrder: orderedDetections.length + 1 });
+    }
+  }
   const cropped: CroppedSheetLabel[] = [];
   const allBounds = geometryDetections.map(item => item.bounds);
-  onProgress?.({ phase: "detected", detections: detections.map(item => ({ barcode: item.barcode, bounds: item.bounds })) });
-  for (let index = 0; index < detections.length; index++) {
-    const detection = detections[index];
+  onProgress?.({ phase: "detected", detections: orderedDetections.map(item => ({ barcode: item.barcode, bounds: item.bounds })) });
+  for (let index = 0; index < orderedDetections.length; index++) {
+    const detection = orderedDetections[index];
     onProgress?.({
       phase: "cropping",
       current: index + 1,
@@ -210,7 +233,7 @@ export async function scanAndCropSheetLabels(
         }
       } catch { /* Try the opposite orientation before abandoning this label. */ }
     }
-    if (best) cropped.push({ barcode: detection.barcode, photoUri: best.uri });
+    if (best) cropped.push({ barcode: detection.barcode, photoUri: best.uri, bounds: detection.bounds, column: detection.column, row: detection.row, scanOrder: detection.scanOrder });
   }
   return cropped;
 }
