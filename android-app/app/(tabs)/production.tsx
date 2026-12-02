@@ -435,7 +435,7 @@ export default function ProductionScreen() {
     resetLabelFields();
   }
 
-  function saveLabelEdit() {
+  async function saveLabelEdit() {
     if (!selectedRecipe || !editingId) return;
     const existing = entries.find(item => item.id === editingId);
     if (!existing) return;
@@ -452,6 +452,41 @@ export default function ProductionScreen() {
       setMessage("This weight does not match the barcode's encoded total at any saved unit price for this PLU. Recheck the printed weight.");
       return;
     }
+
+    // For PLUs with multiple price versions, the barcode total alone can
+    // mathematically match a different saved rate when an incorrect weight is
+    // entered. Cross-check the entered value against OCR from the actual label.
+    if (!isInput) {
+      const priceVersions = [...new Set(selectedRecipe.rates[decoded.code] ?? [])]
+        .filter(rate => Number.isInteger(rate) && rate > 0);
+      if (priceVersions.length > 1) {
+        if (!existing.photoUri) {
+          setMessage("This PLU has multiple price versions. Rescan the label so its printed weight can be verified before saving.");
+          return;
+        }
+        try {
+          const recognized = await TextRecognition.recognize(existing.photoUri);
+          const ocrWeight = readOcrWeightGrams(recognized.text);
+          if (ocrWeight === null) {
+            setMessage("Could not read the printed weight from this label. Please rescan a clear, close-up photo before saving.");
+            return;
+          }
+          if (ocrWeight !== grams) {
+            setMessage("The entered weight (" + formatKg(grams) + " kg) does not match the printed weight (" + formatKg(ocrWeight) + " kg). Correct the weight before saving.");
+            return;
+          }
+          const ocrRate = readOcrUnitPriceFils(recognized.text);
+          if (ocrRate !== null && ocrRate !== derivedRate) {
+            setMessage("The unit price read from the printed label does not match the price derived from the barcode total. Check the label and weight.");
+            return;
+          }
+        } catch {
+          setMessage("Could not verify the printed weight using OCR. Rescan a clear, close-up photo before saving.");
+          return;
+        }
+      }
+    }
+
     const updated: LabelEntry = {
       ...existing,
       weight: formatKg(grams),
