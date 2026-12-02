@@ -527,7 +527,7 @@ export default function ProductionScreen() {
             {selectedRecipe && (
               <>
                 <View style={styles.panel}>
-                  <Text style={styles.sectionTitle}>Production paper details</Text>
+                  <View style={styles.panelHeader}><Text style={styles.sectionTitle}>Production paper details</Text><Pressable onPress={() => setProductionStep("recipe")}><Text style={styles.historyButtonText}>Change recipe</Text></Pressable></View>
                   <TextInput style={styles.input} value={paperDate} onChangeText={value => { setPaperDate(value); setSavedPaperId(null); }} placeholder="Production date (YYYY-MM-DD)" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperPlant} onChangeText={value => { setPaperPlant(value); setSavedPaperId(null); }} placeholder="Plant / location" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperStaff} onChangeText={value => { setPaperStaff(value); setSavedPaperId(null); }} placeholder="Staff name" placeholderTextColor={colors.muted} />
@@ -535,8 +535,8 @@ export default function ProductionScreen() {
                 </View>
 
                 <View style={styles.panel}>
-                  <Text style={styles.sectionTitle}>Add a label manually</Text>
-                  <Text style={styles.body}>Enter a barcode and its printed values. Input labels are weight-only; finished labels must match the selected recipe outputs.</Text>
+                  <Text style={styles.sectionTitle}>Scan sheets or add barcodes</Text>
+                  <Text style={styles.body}>Scan a full sheet to detect and crop labels automatically, or add a barcode manually below.</Text>
                   <Text style={styles.manualEntryTitle}>Add a barcode manually</Text>\n                  <View style={styles.sourceRow}>
                     <Pressable onPress={() => setEntryKind("normal")} style={[styles.sourceButton, entryKind === "normal" && styles.sourceActive]}>
                       <Text style={[styles.sourceText, entryKind === "normal" && styles.sourceTextActive]}>Normal output</Text>
