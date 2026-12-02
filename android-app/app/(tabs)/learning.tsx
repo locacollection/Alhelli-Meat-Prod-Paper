@@ -216,8 +216,8 @@ export default function LearningScreen() {
       // confirmed barcode before falling back to the standard EAN prefix + PLU.
       const sourceExample = examples.find(example => example.profile_id === sourceProfile.id);
       const derivedPrefix =
-        (/^\\d{4}$/.test(String(sourceProfile.item_code)) ? "96" + String(sourceProfile.item_code) : "") ||
-        String(sourceProfile.barcode_prefix || "").replace(/\\D/g, "").slice(0, 6) ||
+        (/^\d{4}$/.test(String(sourceProfile.item_code)) ? "96" + String(sourceProfile.item_code) : "") ||
+        String(sourceProfile.barcode_prefix || "").replace(/\D/g, "").slice(0, 6) ||
         (sourceExample?.barcode ? String(sourceExample.barcode).slice(0, 6) : "");
       const { error: prefixError } = await supabase.from("barcode_learning_profiles")
         .update({
@@ -292,9 +292,9 @@ export default function LearningScreen() {
   function inferAgainstSavedPriceVersions(barcode: string) {
     if (!selected) return { ok: false as const, reason: "Select a price profile first." };
     const versions = profiles.filter(profile => String(profile.item_code) === String(selected.item_code));
-    const expectedPrefix = /^\\d{4}$/.test(String(selected.item_code))
+    const expectedPrefix = /^\d{4}$/.test(String(selected.item_code))
       ? "96" + String(selected.item_code)
-      : String(selected.barcode_prefix || "").replace(/\\D/g, "").slice(0, 6);
+      : String(selected.barcode_prefix || "").replace(/\D/g, "").slice(0, 6);
     return inferLearningSampleAgainstProfiles(
       barcode,
       versions.map(profile => ({ ...profile, barcode_prefix: expectedPrefix }))
