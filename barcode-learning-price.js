@@ -151,8 +151,9 @@ async function openHistory(){
     holder.replaceChildren();
     for(const version of data||[]){
       const card=node("article","learn-price-history-row"),details=node("div","");
-      details.append(node("strong","",version.product_name||
-        core.formatAmount(version.unit_price_fils)+" BD"+
+      details.append(node("strong","",
+        (version.product_name||version.item_code||"Product")+" · "+
+        core.formatAmount(version.unit_price_fils)+" BD/kg"+
         (version.archived_at?" · Previous price":" · Active price")));
       details.append(node("small","",(version.sample_count||0)+
         " label(s) · "+(version.review_status==="validated"?"Pattern validated":"Pattern "+version.review_status)+
