@@ -206,7 +206,6 @@ export default function ProductionScreen() {
       return;
     }
     setSheetScanning(true);
-    setSheetScanProgress({ current: 0, total: 0 });
     setMessage("Opening image selection…");
     try {
       let result: ImagePicker.ImagePickerResult;
