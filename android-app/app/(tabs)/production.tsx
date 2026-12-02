@@ -6,6 +6,7 @@ import {
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanProgress } from "../../lib/barcode-sheet";
+import { useRouter } from "expo-router";
 
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
@@ -48,11 +49,13 @@ const todayDate = () => {
 // Individual sticker crops are produced by the shared geometry-aware scanner.
 
 export default function ProductionScreen() {
+  const router = useRouter();
   const { configured, session } = useAuth();
   const [permission, requestPermission] = useCameraPermissions();
   const [loading, setLoading] = useState(false);
   const [recipes, setRecipes] = useState<ProductionRecipe[]>([]);
   const [selectedId, setSelectedId] = useState("");
+  const [productionStep, setProductionStep] = useState<"home" | "recipe" | "work">("home");
   const [message, setMessage] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -145,7 +148,7 @@ export default function ProductionScreen() {
           };
         }).filter((r): r is ProductionRecipe => Boolean(r));
       setRecipes(built);
-      setSelectedId(current => built.some(r => r.id === current) ? current : built[0]?.id ?? "");
+      setSelectedId(current => built.some(r => r.id === current) ? current : "");
       if (!built.length) setMessage("No usable recipes found. Sign in and create a recipe in Barcode Learning on the existing system.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load production recipes.");
@@ -471,27 +474,56 @@ export default function ProductionScreen() {
 
         {session && (
           <>
-            <View style={styles.panel}>
-              <View style={styles.panelHeader}>
-                <Text style={styles.sectionTitle}>Choose Recipe</Text>
-                <Pressable onPress={() => void loadRecipes()} hitSlop={10}><Ionicons name="refresh" size={19} color={colors.green} /></Pressable>
+            {productionStep === "home" && (
+              <View style={styles.panel}>
+                <View style={styles.homeHeroIcon}><Ionicons name="document-text-outline" size={28} color={colors.green} /></View>
+                <Text style={styles.sectionTitle}>Ready to start production?</Text>
+                <Text style={styles.body}>Create a new paper, choose the recipe, then scan a sheet or enter barcodes. Nothing is preselected.</Text>
+                <Pressable style={styles.primaryButton} onPress={() => {
+                  setEntries([]); setNextId(1); setSelectedId(""); setSavedPaperId(null); setMessage(""); setProductionStep("recipe");
+                }}>
+                  <Ionicons name="add-circle-outline" size={19} color="#fff" /><Text style={styles.primaryText}>Create production paper</Text>
+                </Pressable>
+                <Pressable style={styles.historyButton} onPress={() => router.push("/production-history" as any)}>
+                  <Ionicons name="time-outline" size={18} color={colors.green} /><Text style={styles.historyButtonText}>View saved production papers</Text>
+                </Pressable>
+                <Pressable style={styles.historyButton} onPress={() => router.push("/recipe-manager" as any)}>
+                  <Ionicons name="book-outline" size={18} color={colors.green} /><Text style={styles.historyButtonText}>Manage recipes</Text>
+                </Pressable>
               </View>
-              {loading ? <ActivityIndicator color={colors.green} /> : recipes.length ? (
-                <View style={styles.recipeList}>
-                  {recipes.map(recipe => (
-                    <Pressable key={recipe.id} onPress={() => { setSelectedId(recipe.id); setEntries([]); setMessage(""); setSavedPaperId(null); }}
-                      style={[styles.recipeOption, selectedId === recipe.id && styles.recipeSelected]}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.recipeName, selectedId === recipe.id && styles.selectedText]}>{recipe.name}</Text>
-                        <Text style={[styles.recipeMeta, selectedId === recipe.id && styles.selectedMeta]}>{recipe.issue.code} · {recipe.outputs.map(p => p.code).join(" / ")}</Text>
-                      </View>
-                      {selectedId === recipe.id && <Ionicons name="checkmark-circle" size={20} color="#fff" />}
-                    </Pressable>
-                  ))}
+            )}
+            {productionStep === "recipe" && (
+              <View style={styles.panel}>
+                <View style={styles.panelHeader}>
+                  <Pressable onPress={() => setProductionStep("home")} style={styles.backStep}><Ionicons name="arrow-back" size={18} color={colors.green} /><Text style={styles.historyButtonText}>Back</Text></Pressable>
+                  <Pressable onPress={() => void loadRecipes()} hitSlop={10}><Ionicons name="refresh" size={19} color={colors.green} /></Pressable>
                 </View>
-              ) : <Text style={styles.body}>No recipes available for this account.</Text>}
-            </View>
-
+                <Text style={styles.sectionTitle}>Select a recipe</Text>
+                <Text style={styles.body}>Choose the production recipe for this paper. You can change it before scanning any labels.</Text>
+                {loading ? <ActivityIndicator color={colors.green} /> : recipes.length ? (
+                  <View style={styles.recipeList}>
+                    {recipes.map(recipe => (
+                      <Pressable key={recipe.id} onPress={() => {
+                        setSelectedId(recipe.id); setEntries([]); setMessage(""); setSavedPaperId(null); setProductionStep("work");
+                      }} style={styles.recipeOption}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.recipeName}>{recipe.name}</Text>
+                          <Text style={styles.recipeMeta}>Input: {recipe.issue.name} · Outputs: {recipe.outputs.map(p => p.name).join(", ")}</Text>
+                        </View>
+                        <Ionicons name="chevron-forward" size={19} color={colors.green} />
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : (
+                  <View style={styles.emptyRecipe}>
+                    <Text style={styles.body}>No usable recipes are saved yet.</Text>
+                    <Pressable style={styles.primaryButton} onPress={() => router.push("/recipe-manager" as any)}>
+                      <Ionicons name="add" size={18} color="#fff" /><Text style={styles.primaryText}>Create a recipe</Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+            )}
             {selectedRecipe && (
               <>
                 <View style={styles.panel}>
@@ -505,7 +537,7 @@ export default function ProductionScreen() {
                 <View style={styles.panel}>
                   <Text style={styles.sectionTitle}>Add a label manually</Text>
                   <Text style={styles.body}>Enter a barcode and its printed values. Input labels are weight-only; finished labels must match the selected recipe outputs.</Text>
-                  <View style={styles.sourceRow}>
+                  <Text style={styles.manualEntryTitle}>Add a barcode manually</Text>\n                  <View style={styles.sourceRow}>
                     <Pressable onPress={() => setEntryKind("normal")} style={[styles.sourceButton, entryKind === "normal" && styles.sourceActive]}>
                       <Text style={[styles.sourceText, entryKind === "normal" && styles.sourceTextActive]}>Normal output</Text>
                     </Pressable>
@@ -589,7 +621,7 @@ export default function ProductionScreen() {
                           <View style={styles.labelNumber}><Text style={styles.labelNumberText}>{index + 1}</Text></View>
                           <View style={{ flex: 1 }}>
                             <Text style={styles.labelProduct}>{product?.name ?? "Unrecognized label"}</Text>
-                            <Text style={styles.labelMeta}>{entry.barcode} · {entry.weight} kg · {entry.kind === "input" ? "Input batch" : "Normal"}</Text>
+                            <Text style={styles.labelMeta}>{entry.barcode} · {entry.kind === "input" ? "Input batch" : "Output label"}</Text>\n                            <View style={styles.labelWeightPill}><Text style={styles.labelWeightCaption}>PRINTED WEIGHT</Text><Text style={styles.labelWeightValue}>{entry.weight || "Not read"} kg</Text></View>
                             <Text style={[styles.labelStatus, entry.confirmed ? styles.labelConfirmed : styles.labelPending]}>
                               {entry.confirmed ? "Confirmed for production" : "Review required"}
                             </Text>
@@ -758,6 +790,12 @@ const styles = StyleSheet.create({
   primaryButton: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, marginTop: 12 },
   primaryText: { color: "#fff", fontWeight: "700", fontSize: 14 },
   recipeList: { gap: 8 },
+  homeHeroIcon: { width: 58, height: 58, borderRadius: 18, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 16 },
+  historyButton: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 8, borderRadius: radius.md, backgroundColor: colors.greenSoft },
+  historyButtonText: { color: colors.green, fontSize: 12, fontWeight: "800" },
+  backStep: { flexDirection: "row", alignItems: "center", gap: 6 },
+  emptyRecipe: { paddingTop: 8 },
+  manualEntryTitle: { color: colors.ink, fontSize: 12, fontWeight: "800", marginTop: 16, marginBottom: 4 },
   recipeOption: { flexDirection: "row", alignItems: "center", padding: 13, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
   recipeSelected: { backgroundColor: colors.green, borderColor: colors.green },
   recipeName: { color: colors.ink, fontSize: 13, fontWeight: "700" },
@@ -796,6 +834,9 @@ const styles = StyleSheet.create({
   labelNumberText: { color: colors.green, fontSize: 11, fontWeight: "700" },
   labelProduct: { color: colors.ink, fontSize: 12, fontWeight: "700" },
   labelMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  labelWeightPill: { alignSelf: "flex-start", minWidth: 126, backgroundColor: colors.greenSoft, borderRadius: radius.md, paddingVertical: 8, paddingHorizontal: 12, marginTop: 8, borderWidth: 1, borderColor: colors.green },
+  labelWeightCaption: { color: colors.green, fontSize: 8, fontWeight: "900", letterSpacing: 1 },
+  labelWeightValue: { color: colors.green, fontSize: 20, fontWeight: "900", fontVariant: ["tabular-nums"], marginTop: 2 },
   labelStatus: { fontSize: 10, fontWeight: "700", marginTop: 5 },
   labelConfirmed: { color: colors.green },
   labelPending: { color: colors.amber },
