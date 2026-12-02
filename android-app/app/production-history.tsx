@@ -18,7 +18,7 @@ type Paper = {
   wastage_weight_grams: number;
   finished_value_fils: number;
   label_count: number;
-  label_details: Array<{ barcode: string; product_name: string; weight_grams: number; source: string }>;
+  label_details: Array<{ barcode: string; product_code?: string; product_name: string; weight_grams: number; source: string; sheet_column?: number | null; sheet_row?: number | null }>;
   created_at: string;
 };
 
@@ -89,6 +89,18 @@ export default function ProductionHistoryScreen() {
       {!loading && !error && papers.length === 0 && <View style={styles.empty}><Ionicons name="document-text-outline" size={34} color={colors.muted} /><Text style={styles.emptyTitle}>No saved production papers</Text><Text style={styles.muted}>Once a completed paper is saved, it will appear here.</Text></View>}
       {papers.map(paper => {
         const open = expanded === paper.id;
+        const labels = paper.label_details ?? [];
+        const outputTotals = new Map<string, { name: string; grams: number }>();
+        for (const label of labels) {
+          if (label.source === "bone") continue;
+          const key = label.product_code || label.product_name;
+          const current = outputTotals.get(key) || { name: label.product_name, grams: 0 };
+          current.grams += Number(label.weight_grams || 0);
+          outputTotals.set(key, current);
+        }
+        const finishedGrams = labels.length
+          ? [...outputTotals.values()].reduce((sum, item) => sum + item.grams, 0)
+          : paper.minced_weight_grams + paper.boneless_weight_grams;
         return <View key={paper.id} style={styles.card}>
           <Pressable style={styles.cardHeader} onPress={() => setExpanded(open ? null : paper.id)}>
             <View style={styles.dateIcon}><Ionicons name="calendar-outline" size={19} color={colors.green} /></View>
@@ -97,7 +109,7 @@ export default function ProductionHistoryScreen() {
           </Pressable>
           <View style={styles.stats}>
             <View style={styles.stat}><Text style={styles.statLabel}>Input</Text><Text style={styles.statValue}>{kg(paper.issue_weight_grams)} kg</Text></View>
-            <View style={styles.stat}><Text style={styles.statLabel}>Finished</Text><Text style={styles.statValue}>{kg(paper.minced_weight_grams + paper.boneless_weight_grams)} kg</Text></View>
+            <View style={styles.stat}><Text style={styles.statLabel}>Finished</Text><Text style={styles.statValue}>{kg(finishedGrams)} kg</Text></View>
             <View style={styles.stat}><Text style={styles.statLabel}>Wastage</Text><Text style={styles.statValue}>{kg(paper.wastage_weight_grams)} kg</Text></View>
           </View>
           <View style={styles.valueRow}><Text style={styles.valueLabel}>Finished value</Text><Text style={styles.value}>{money(paper.finished_value_fils)}</Text></View>
@@ -105,11 +117,12 @@ export default function ProductionHistoryScreen() {
             <Text style={styles.detailHeading}>Paper details</Text>
             <Text style={styles.detailLine}>Staff: {paper.staff_name || "Not specified"}</Text>
             <Text style={styles.detailLine}>Labels: {paper.label_count}</Text>
-            <Text style={styles.detailLine}>Minced: {kg(paper.minced_weight_grams)} kg</Text>
-            <Text style={styles.detailLine}>Boneless: {kg(paper.boneless_weight_grams)} kg</Text>
-            <Text style={styles.detailHeading}>Labels ({paper.label_details?.length ?? 0})</Text>
-            {(paper.label_details ?? []).map((label, index) => <View style={styles.label} key={index}>
-              <Text style={styles.labelName}>{label.product_name}</Text><Text style={styles.labelMeta}>{label.barcode} · {kg(label.weight_grams)} kg · {label.source === "bone" ? "Input batch" : "Output"}</Text>
+            <Text style={styles.detailHeading}>Finished products</Text>
+            {[...outputTotals.values()].map((output, index) => <Text style={styles.detailLine} key={index}>{output.name}: {kg(output.grams)} kg</Text>)}
+            <Text style={styles.detailHeading}>Labels ({labels.length})</Text>
+            {labels.map((label, index) => <View style={styles.label} key={index}>
+              <Text style={styles.labelName}>{label.product_name}</Text>
+              <Text style={styles.labelMeta}>{label.barcode} · {kg(label.weight_grams)} kg · {label.source === "bone" ? "Input product" : "Output product"}{label.sheet_column ? " · Column " + label.sheet_column + (label.sheet_row ? ", row " + label.sheet_row : "") : ""}</Text>
             </View>)}
           </View>}
         </View>;
