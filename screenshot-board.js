@@ -1,132 +1,27 @@
-(()=>{
-"use strict";
-const PROJECT_URL="https://tvaqcbzmzpyltbbelwbw.supabase.co",PUBLIC_KEY="sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr";
-const BUCKET="temporary-reference-screenshots",TABLE="reference_screenshots",MAX_BYTES=15*1024*1024,MAX_FILES=10;
-const $=id=>document.getElementById(id),client=window.supabase.createClient(PROJECT_URL,PUBLIC_KEY);
-let currentUser=null,busy=false,selectedFiles=[];
-const say=(id,text,error=false)=>{const el=$(id);el.textContent=text||"";el.classList.toggle("is-error",!!error)};
-const fmtDate=value=>new Date(value).toLocaleString([],{dateStyle:"medium",timeStyle:"short"});
-const safeName=value=>String(value||"").replaceAll("/","_").replaceAll(String.fromCharCode(92),"_").replace(/[?%*:|"<>]/g,"_").slice(0,100);
-const imageExtensions={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif"};
-function updateUploadButton(){$("screenshotUploadButton").disabled=!currentUser||!selectedFiles.length||busy}
-function renderSelectedFiles(){
-  const list=$("screenshotSelectedFiles");list.replaceChildren();
-  $("screenshotFileName").textContent=selectedFiles.length?selectedFiles.length+" photo"+(selectedFiles.length===1?"":"s")+" selected":"Choose screenshots";
-  selectedFiles.forEach((file,index)=>{
-    const item=document.createElement("div");item.className="screenshot-selected-file";
-    const name=document.createElement("span");name.textContent=file.name+" · "+(file.size/1024/1024).toFixed(1)+" MB";
-    const remove=document.createElement("button");remove.type="button";remove.className="mini";remove.textContent="Remove";remove.setAttribute("aria-label","Remove "+file.name);
-    remove.addEventListener("click",()=>{selectedFiles.splice(index,1);renderSelectedFiles();updateUploadButton()});
-    item.append(name,remove);list.append(item);
-  });
-  updateUploadButton();
-}
-function setSignedIn(user){currentUser=user||null;$("screenshotAuthPanel").hidden=!!user;$("screenshotUploadForm").hidden=!user;$("screenshotGalleryPanel").hidden=!user;if(user){$("screenshotSignedInAs").textContent=user.email||"Signed in";void loadScreenshots()}else{$("screenshotGallery").replaceChildren();$("screenshotGalleryInfo").textContent="Sign in to view your temporary references."}updateUploadButton()}
-async function cleanupExpired(){
-  const now=new Date().toISOString(),{data,error}=await client.from(TABLE).select("id,storage_path").lt("expires_at",now);
-  if(error)throw error;if(!data?.length)return 0;
-  const {error:storageError}=await client.storage.from(BUCKET).remove(data.map(x=>x.storage_path));if(storageError)throw storageError;
-  const {error:delError}=await client.from(TABLE).delete().in("id",data.map(x=>x.id));if(delError)throw delError;return data.length;
-}
-async function loadScreenshots(){
-  if(!currentUser)return;$("screenshotGallery").replaceChildren();$("screenshotGalleryInfo").textContent="Loading your temporary references…";say("screenshotGalleryStatus","");
-  try{
-    const removed=await cleanupExpired();
-    const {data,error}=await client.from(TABLE).select("id,group_id,title,notes,storage_path,created_at,expires_at").eq("user_id",currentUser.id).gt("expires_at",new Date().toISOString()).order("created_at",{ascending:false}).limit(500);
-    if(error)throw error;
-    const groups=new Map();
-    for(const row of data||[]){
-      const key=row.group_id||row.id;
-      if(!groups.has(key))groups.set(key,{group_id:key,title:row.title,notes:row.notes,created_at:row.created_at,expires_at:row.expires_at,images:[]});
-      groups.get(key).images.push(row);
-    }
-    const records=[...groups.values()],photoCount=(data||[]).length;
-    $("screenshotGalleryInfo").textContent=records.length+" entr"+(records.length===1?"y":"ies")+" · "+photoCount+" photo"+(photoCount===1?"":"s")+" · each entry expires after 7 days";
-    if(removed)say("screenshotGalleryStatus",removed+" expired photo"+(removed===1?" was":"s were")+" cleaned up.");
-    if(!records.length){const empty=document.createElement("div");empty.className="screenshot-empty";empty.textContent="No screenshot entries yet. Upload one or more photos above to start a reference thread.";$("screenshotGallery").append(empty);return}
-    for(const record of records)await renderCard(record);
-  }catch(error){$("screenshotGalleryInfo").textContent="Could not load the screenshot board.";say("screenshotGalleryStatus",error.message||String(error),true)}
-}
-async function renderCard(record){
-  const card=document.createElement("article");card.className="screenshot-card";
-  const images=document.createElement("div");images.className="screenshot-card-images";
-  for(const photo of record.images){
-    const {data,error}=await client.storage.from(BUCKET).createSignedUrl(photo.storage_path,3600);
-    if(error){say("screenshotGalleryStatus","A screenshot preview could not be loaded: "+error.message,true);continue}
-    const image=document.createElement("img");image.className="screenshot-card-image";image.src=data.signedUrl;image.alt=record.title||"Uploaded screenshot";image.loading="lazy";
-    image.addEventListener("click",()=>openPreview(record,data.signedUrl));images.append(image);
-  }
-  const body=document.createElement("div");body.className="screenshot-card-body";
-  const title=document.createElement("h3");title.textContent=record.title||"Screenshot entry";
-  const notes=document.createElement("p");notes.textContent=record.notes||"No notes added.";
-  const meta=document.createElement("div");meta.className="screenshot-card-meta";meta.textContent=record.images.length+" photo"+(record.images.length===1?"":"s")+" · uploaded "+fmtDate(record.created_at)+" · expires "+fmtDate(record.expires_at);
-  const actions=document.createElement("div");actions.className="screenshot-card-actions";
-  const share=document.createElement("button");share.type="button";share.className="mini";share.textContent="Copy links for ChatGPT";share.addEventListener("click",()=>void copyShareLinks(record,share));
-  const remove=document.createElement("button");remove.type="button";remove.className="mini is-danger";remove.textContent="Delete entry";remove.addEventListener("click",()=>void deleteScreenshotEntry(record,remove));
-  actions.append(share,remove);body.append(title,notes,meta,actions);card.append(images,body);$("screenshotGallery").append(card);
-}
-function openPreview(record,url){$("screenshotPreviewTitle").textContent=record.title||"Screenshot entry";$("screenshotPreviewNotes").textContent=record.notes||"";$("screenshotPreviewImage").src=url;const dialog=$("screenshotPreviewDialog");if(typeof dialog.showModal==="function")dialog.showModal();else dialog.setAttribute("open","")}
-async function copyShareLinks(record,button){
-  button.disabled=true;button.textContent="Preparing links…";
-  try{
-    const links=[];
-    for(let i=0;i<record.images.length;i++){
-      const {data,error}=await client.storage.from(BUCKET).createSignedUrl(record.images[i].storage_path,86400);
-      if(error)throw error;links.push("Photo "+(i+1)+": "+data.signedUrl);
-    }
-    const message="Screenshot reference: "+(record.title||"Screenshot entry")+(record.notes?"\nWhat to inspect: "+record.notes:"")+"\n"+links.join("\n")+"\nLinks are private and valid for 24 hours.";
-    if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(message);button.textContent="Links copied";say("screenshotGalleryStatus","Copied "+links.length+" private photo links, valid for 24 hours. Paste the full message into your ChatGPT conversation.")}
-    else{window.prompt("Copy the complete screenshot reference and all photo links:",message);button.textContent="Copy links for ChatGPT"}
-  }catch(error){button.textContent="Copy links for ChatGPT";say("screenshotGalleryStatus",error.message||String(error),true)}
-  finally{button.disabled=false;setTimeout(()=>{if(button.isConnected)button.textContent="Copy links for ChatGPT"},2200)}
-}
-async function deleteScreenshotEntry(record,button){
-  if(!window.confirm("Delete this entry and all "+record.images.length+" attached photo"+(record.images.length===1?"":"s")+"?"))return;
-  button.disabled=true;
-  try{
-    const paths=record.images.map(photo=>photo.storage_path),ids=record.images.map(photo=>photo.id);
-    const {error:storageError}=await client.storage.from(BUCKET).remove(paths);if(storageError)throw storageError;
-    const {error}=await client.from(TABLE).delete().in("id",ids).eq("user_id",currentUser.id);if(error)throw error;
-    await loadScreenshots();say("screenshotGalleryStatus","Screenshot entry and all attached photos deleted.");
-  }catch(error){button.disabled=false;say("screenshotGalleryStatus","Could not delete screenshot entry: "+(error.message||error),true)}
-}
-$("screenshotFile").addEventListener("change",()=>{
-  const incoming=Array.from($("screenshotFile").files||[]);$("screenshotFile").value="";
-  if(selectedFiles.length+incoming.length>MAX_FILES){say("screenshotUploadStatus","You can attach up to "+MAX_FILES+" photos to one entry.",true);return}
-  for(const file of incoming){
-    if(!imageExtensions[file.type]){say("screenshotUploadStatus",file.name+" is not a supported image. Choose JPG, PNG, WEBP or GIF.",true);return}
-    if(file.size>MAX_BYTES){say("screenshotUploadStatus",file.name+" is larger than 15 MB.",true);return}
-    if(!selectedFiles.some(existing=>existing.name===file.name&&existing.size===file.size&&existing.lastModified===file.lastModified))selectedFiles.push(file);
-  }
-  renderSelectedFiles();say("screenshotUploadStatus",selectedFiles.length+" photo"+(selectedFiles.length===1?"":"s")+" ready to upload.");
-});
-$("screenshotUploadForm").addEventListener("submit",async event=>{
-  event.preventDefault();if(!currentUser||busy)return;
-  if(!selectedFiles.length)return say("screenshotUploadStatus","Choose at least one image first.",true);
-  busy=true;updateUploadButton();$("screenshotUploadButton").textContent="Uploading…";say("screenshotUploadStatus","Uploading "+selectedFiles.length+" photos securely…");
-  const groupId=crypto.randomUUID(),title=$("screenshotTitle").value.trim()||safeName(selectedFiles[0].name.replace(/\.[^.]+$/,"")),notes=$("screenshotNotes").value.trim(),uploadedPaths=[];
-  try{
-    for(const file of selectedFiles){
-      const extension=imageExtensions[file.type],path=currentUser.id+"/"+crypto.randomUUID()+"."+extension;
-      const {error}=await client.storage.from(BUCKET).upload(path,file,{cacheControl:"3600",upsert:false,contentType:file.type});
-      if(error)throw error;uploadedPaths.push(path);
-    }
-    const expiresAt=new Date(Date.now()+7*24*60*60*1000).toISOString();
-    const rows=uploadedPaths.map(path=>({user_id:currentUser.id,group_id:groupId,title,notes,storage_path:path,expires_at:expiresAt}));
-    const {error:insertError}=await client.from(TABLE).insert(rows);
-    if(insertError)throw insertError;
-    $("screenshotUploadForm").reset();selectedFiles=[];renderSelectedFiles();
-    say("screenshotUploadStatus","Entry uploaded with "+uploadedPaths.length+" photo"+(uploadedPaths.length===1?"":"s")+". You can copy all its links from the entry below.");
-    await loadScreenshots();
-  }catch(error){
-    if(uploadedPaths.length)await client.storage.from(BUCKET).remove(uploadedPaths);
-    say("screenshotUploadStatus","Upload failed: "+(error.message||error),true);
-  }finally{busy=false;$("screenshotUploadButton").textContent="Upload screenshots";updateUploadButton()}
-});
-$("screenshotLoginForm").addEventListener("submit",async event=>{event.preventDefault();const button=$("screenshotLoginButton");button.disabled=true;say("screenshotLoginStatus","Signing in…");const {data,error}=await client.auth.signInWithPassword({email:$("screenshotEmail").value.trim(),password:$("screenshotPassword").value});$("screenshotPassword").value="";button.disabled=false;if(error)return say("screenshotLoginStatus",error.message,true);say("screenshotLoginStatus","Signed in.");setSignedIn(data.user)});
-$("screenshotSignOut").addEventListener("click",async()=>{const {error}=await client.auth.signOut();if(error)return say("screenshotGalleryStatus",error.message,true);setSignedIn(null)});
-$("screenshotPreviewClose").addEventListener("click",()=> $("screenshotPreviewDialog").close());
-$("screenshotPreviewDialog").addEventListener("click",event=>{if(event.target===$("screenshotPreviewDialog"))$("screenshotPreviewDialog").close()});
-client.auth.getSession().then(({data,error})=>{if(error)say("screenshotLoginStatus",error.message,true);setSignedIn(data.session?.user||null)});
-client.auth.onAuthStateChange((_event,session)=>setSignedIn(session?.user||null));
+(()=>{"use strict";
+const REPO="locacollection/Alhelli-Meat-Prod-Paper",BRANCH="main",ROOT="screenshots",MAX_BYTES=15*1024*1024,MAX_FILES=10,RETENTION_DAYS=7;
+const $=id=>document.getElementById(id),API="https://api.github.com";
+let token="",tree=[],selectedFiles=[],busy=false;
+const extensions={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif"};
+const say=(id,message,error=false)=>{const el=$(id);el.textContent=message||"";el.classList.toggle("is-error",!!error)};
+const headers=()=>({"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28",...(token?{Authorization:"Bearer "+token}:{})});
+const pathUrl=path=>path.split("/").map(encodeURIComponent).join("/");
+const rawUrl=path=>"https://raw.githubusercontent.com/"+REPO+"/"+BRANCH+"/"+pathUrl(path);
+async function api(path,options={}){const response=await fetch(API+path,{...options,headers:{...headers(),...(options.headers||{})}});let data={};try{data=await response.json()}catch{}if(!response.ok)throw new Error(data.message||("GitHub returned HTTP "+response.status));return data}
+async function getTree(){const data=await api("/repos/"+REPO+"/git/trees/"+BRANCH+"?recursive=1");if(data.truncated)throw new Error("The repository tree is too large to list completely.");tree=(data.tree||[]).filter(item=>item.type==="blob"&&item.path.startsWith(ROOT+"/"));return tree}
+function selected(){const el=$( "screenshotSelectedFiles");el.replaceChildren();$("screenshotFileName").textContent=selectedFiles.length?selectedFiles.length+" photo"+(selectedFiles.length===1?"":"s")+" selected":"Choose screenshots";selectedFiles.forEach((file,index)=>{const row=document.createElement("div");row.className="screenshot-selected-file";const name=document.createElement("span");name.textContent=file.name+" · "+(file.size/1048576).toFixed(1)+" MB";const remove=document.createElement("button");remove.type="button";remove.className="mini";remove.textContent="Remove";remove.addEventListener("click",()=>{selectedFiles.splice(index,1);selected();});row.append(name,remove);el.append(row)});$("screenshotUploadButton").disabled=!token||!selectedFiles.length||busy}
+function bytesToBase64(buffer){const bytes=new Uint8Array(buffer);let binary="";const step=0x8000;for(let i=0;i<bytes.length;i+=step)binary+=String.fromCharCode(...bytes.subarray(i,Math.min(i+step,bytes.length)));return btoa(binary)}
+async function putFile(path,content,message){return api("/repos/"+REPO+"/contents/"+pathUrl(path),{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({message,content,branch:BRANCH})})}
+async function removeFile(path,sha,message){return api("/repos/"+REPO+"/contents/"+pathUrl(path),{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({message,sha,branch:BRANCH})})}
+async function connect(){const input=$("githubToken").value.trim();if(!input)return say("githubStatus","Paste a fine-grained GitHub token first.",true);token=input;say("githubStatus","Checking repository access…");$("connectGithub").disabled=true;try{await api("/repos/"+REPO);await api("/repos/"+REPO+"/contents");$("screenshotUploadPanel").hidden=false;$("githubToken").value="";$("githubToken").placeholder="Connected in this tab";$("githubToken").disabled=true;$("connectGithub").textContent="Disconnect";say("githubStatus","Connected. The token stays in this page's memory and is not saved.");selected();await refresh()}catch(error){token="";say("githubStatus",error.message+" Check that the token is for this repository and has Contents read/write.",true)}finally{$("connectGithub").disabled=false}}
+function disconnect(){token="";$("githubToken").disabled=false;$("githubToken").placeholder="github_pat_…";$("githubToken").value="";$("connectGithub").textContent="Connect to repository";$("screenshotUploadPanel").hidden=true;say("githubStatus","Disconnected. The token has been cleared from this page.");selected();void refresh()}
+async function refresh(){const gallery=$("screenshotGallery");gallery.replaceChildren();$("screenshotGalleryInfo").textContent="Loading repository screenshots…";say("screenshotGalleryStatus","");try{const entries=await getTree(),metadata=entries.filter(item=>/^screenshots\/\d{13}_[a-f0-9-]+\.json$/i.test(item.path));const records=[];for(const item of metadata){try{const response=await fetch(rawUrl(item.path),{cache:"no-store"});if(!response.ok)continue;const record=await response.json();if(Date.parse(record.expires_at)>Date.now())records.push({...record,metaPath:item.path,metaSha:item.sha})}catch{}}records.sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));const photos=records.reduce((sum,r)=>sum+(r.files||[]).length,0);$("screenshotGalleryInfo").textContent=records.length+" entr"+(records.length===1?"y":"ies")+" · "+photos+" photos · public repository files · auto-cleanup runs daily";if(!records.length){const empty=document.createElement("div");empty.className="screenshot-empty";empty.textContent="No active screenshot entries. Upload screenshots above when you're ready.";gallery.append(empty);return}for(const record of records)renderCard(record)}catch(error){$("screenshotGalleryInfo").textContent="Could not load repository screenshots.";say("screenshotGalleryStatus",error.message,true)}}
+function renderCard(record){const card=document.createElement("article");card.className="screenshot-card";const images=document.createElement("div");images.className="screenshot-card-images";(record.files||[]).forEach(path=>{const img=document.createElement("img");img.className="screenshot-card-image";img.src=rawUrl(path);img.alt=record.title||"Uploaded screenshot";img.loading="lazy";img.addEventListener("click",()=>openPreview(record,path));images.append(img)});const body=document.createElement("div");body.className="screenshot-card-body";const title=document.createElement("h3");title.textContent=record.title||"Screenshot entry";const notes=document.createElement("p");notes.textContent=record.notes||"No notes added.";const meta=document.createElement("div");meta.className="screenshot-card-meta";meta.textContent=(record.files||[]).length+" photo"+((record.files||[]).length===1?"":"s")+" · uploaded "+new Date(record.created_at).toLocaleString()+" · expires "+new Date(record.expires_at).toLocaleString();const actions=document.createElement("div");actions.className="screenshot-card-actions";const copy=document.createElement("button");copy.type="button";copy.className="mini";copy.textContent="Copy links for ChatGPT";copy.addEventListener("click",()=>copyLinks(record));actions.append(copy);if(token){const del=document.createElement("button");del.type="button";del.className="mini is-danger";del.textContent="Delete entry";del.addEventListener("click",()=>void deleteEntry(record,del));actions.append(del)}body.append(title,notes,meta,actions);card.append(images,body);$("screenshotGallery").append(card)}
+function openPreview(record,path){$("screenshotPreviewTitle").textContent=record.title||"Screenshot";$("screenshotPreviewNotes").textContent=record.notes||"";$("screenshotPreviewImage").src=rawUrl(path);const dialog=$("screenshotPreviewDialog");if(dialog.showModal)dialog.showModal();else dialog.setAttribute("open","")}
+async function copyLinks(record){const links=(record.files||[]).map((path,index)=>"Screenshot "+(index+1)+": "+rawUrl(path));const message="Screenshot reference: "+(record.title||"Screenshot entry")+(record.notes?"\nWhat to inspect: "+record.notes:"")+"\n"+links.join("\n")+"\nThese images are stored in the public GitHub repository.";try{await navigator.clipboard.writeText(message);say("screenshotGalleryStatus","Copied "+links.length+" permanent raw repository image links. Paste them into your ChatGPT conversation.")}catch{window.prompt("Copy these screenshot links:",message)}}
+async function deleteEntry(record,button){if(!token)return;if(!confirm("Delete this screenshot entry and all its image files from the latest repository version? Copies in Git history may remain publicly accessible."))return;button.disabled=true;try{const paths=[...(record.files||[]),record.metaPath];for(const path of paths){const item=tree.find(x=>x.path===path);if(item)await removeFile(path,item.sha,"Delete temporary screenshot reference "+record.group_id)}say("screenshotGalleryStatus","Entry removed from the latest repository version. Earlier Git history may still contain the files.");await refresh()}catch(error){say("screenshotGalleryStatus","Delete failed: "+error.message,true);button.disabled=false}}
+$("screenshotFile").addEventListener("change",()=>{const incoming=Array.from($("screenshotFile").files||[]);$("screenshotFile").value="";if(selectedFiles.length+incoming.length>MAX_FILES)return say("screenshotUploadStatus","You can attach up to "+MAX_FILES+" photos to one entry.",true);for(const file of incoming){if(!extensions[file.type])return say("screenshotUploadStatus",file.name+" is not a supported image.",true);if(file.size>MAX_BYTES)return say("screenshotUploadStatus",file.name+" is larger than 15 MB.",true);if(!selectedFiles.some(f=>f.name===file.name&&f.size===file.size&&f.lastModified===file.lastModified))selectedFiles.push(file)}selected();say("screenshotUploadStatus",selectedFiles.length+" photo(s) ready to upload.")});
+$("screenshotUploadForm").addEventListener("submit",async event=>{event.preventDefault();if(!token||busy||!selectedFiles.length)return;busy=true;selected();$("screenshotUploadButton").textContent="Uploading…";const group=crypto.randomUUID(),expiry=Date.now()+RETENTION_DAYS*86400000,prefix=expiry+"_"+group,title=$("screenshotTitle").value.trim()||selectedFiles[0].name.replace(/\.[^.]+$/,""),notes=$("screenshotNotes").value.trim(),paths=[];try{for(let i=0;i<selectedFiles.length;i++){const file=selectedFiles[i],ext=extensions[file.type],path=ROOT+"/"+prefix+"_"+(i+1)+"."+ext;const base64=bytesToBase64(await file.arrayBuffer());say("screenshotUploadStatus","Uploading photo "+(i+1)+" of "+selectedFiles.length+"…");await putFile(path,base64,"Add temporary screenshot reference");paths.push(path)}const record={group_id:group,title,notes,created_at:new Date().toISOString(),expires_at:new Date(expiry).toISOString(),files:paths};await putFile(ROOT+"/"+prefix+".json",btoa(unescape(encodeURIComponent(JSON.stringify(record,null,2)))),"Add screenshot reference details");$("screenshotUploadForm").reset();selectedFiles=[];selected();say("screenshotUploadStatus","Uploaded "+paths.length+" screenshot(s) to the repository. The entry will be cleaned up after seven days.");await refresh()}catch(error){say("screenshotUploadStatus","Upload failed: "+error.message+". Any already-uploaded files can be removed from the repository board.",true)}finally{busy=false;$("screenshotUploadButton").textContent="Upload to GitHub";selected()}});
+$("connectGithub").addEventListener("click",()=>token?disconnect():connect());$("refreshScreenshots").addEventListener("click",()=>void refresh());$("screenshotPreviewClose").addEventListener("click",()=>$("screenshotPreviewDialog").close());$("screenshotPreviewDialog").addEventListener("click",event=>{if(event.target===$("screenshotPreviewDialog"))$("screenshotPreviewDialog").close()});
+void refresh();
 })();
