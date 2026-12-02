@@ -4,6 +4,10 @@ import * as ImageManipulator from "expo-image-manipulator";
 type Bounds = { x: number; y: number; width: number; height: number };
 type DetectedBarcode = { format: number; value?: string | null; rawValue?: string | null; boundingBox?: Bounds | null };
 export type CroppedSheetLabel = { barcode: string; photoUri: string };
+export type SheetBarcodeBounds = Bounds;
+export type SheetScanProgress =
+  | { phase: "detected"; detections: Array<{ barcode: string; bounds: Bounds }> }
+  | { phase: "cropping"; current: number; total: number; barcode: string; bounds: Bounds };
 
 function readDetections(uri: string): Promise<DetectedBarcode[]> {
   return BarcodeScanning.scan(uri) as Promise<DetectedBarcode[]>;
@@ -82,7 +86,12 @@ function labelCropRegion(imageWidth: number, imageHeight: number, box: Bounds, o
 /** Scans the full image and four tiles, maps tile coordinates back to the sheet,
  * deduplicates overlapping detections, and crops one complete sticker per barcode.
  */
-export async function scanAndCropSheetLabels(uri: string, imageWidth: number, imageHeight: number): Promise<CroppedSheetLabel[]> {
+export async function scanAndCropSheetLabels(
+  uri: string,
+  imageWidth: number,
+  imageHeight: number,
+  onProgress?: (progress: SheetScanProgress) => void
+): Promise<CroppedSheetLabel[]> {
   if (imageWidth <= 0 || imageHeight <= 0) return [];
   const detections: Array<{ barcode: string; bounds: Bounds }> = [];
   const addDetections = async (scanUri: string, offsetX: number, offsetY: number, scaleX: number, scaleY: number) => {
@@ -108,7 +117,16 @@ export async function scanAndCropSheetLabels(uri: string, imageWidth: number, im
   }
   const cropped: CroppedSheetLabel[] = [];
   const allBounds = detections.map(item => item.bounds);
-  for (const detection of detections) {
+  onProgress?.({ phase: "detected", detections: detections.map(item => ({ barcode: item.barcode, bounds: item.bounds })) });
+  for (let index = 0; index < detections.length; index++) {
+    const detection = detections[index];
+    onProgress?.({
+      phase: "cropping",
+      current: index + 1,
+      total: detections.length,
+      barcode: detection.barcode,
+      bounds: detection.bounds
+    });
     const crop = labelCropRegion(imageWidth, imageHeight, detection.bounds, allBounds);
     try {
       const sticker = await ImageManipulator.manipulateAsync(uri, [{
