@@ -132,24 +132,38 @@ export function inferOutputUnitPrice(barcode: string, grams: number, recipe: Pro
 export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecipe) {
   const decoded = decodeBarcode(entry.barcode, recipe);
   if ("error" in decoded) return { ok: false as const, reason: decoded.error };
-  const grams = fixed3(entry.weight);
-  if (grams === null || grams < 1 || grams > 10000 || grams % 5 !== 0) {
-    return { ok: false as const, reason: "Weight must be between 0.001 and 10.000 kg in 0.005 kg increments." };
-  }
+
   if (decoded.code === recipe.issue.code) {
+    const grams = fixed3(entry.weight);
+    if (grams === null || grams < 1 || grams > 10000 || grams % 5 !== 0) {
+      return { ok: false as const, reason: "Input weight must be between 0.005 and 10.000 kg in 0.005 kg increments." };
+    }
     return { ok: true as const, code: decoded.code, grams, priceIgnored: true };
   }
+
+  // Confirmation must be based on exactly one barcode-derived weight AND
+  // exactly one saved unit-price version. A typed or OCR-read weight must
+  // never select one candidate from an otherwise ambiguous barcode.
+  const inferred = inferOutputValues(entry.barcode, recipe);
+  if (!inferred.weight || !inferred.unit || !inferred.printed) {
+    return {
+      ok: false as const,
+      reason: "Confirmation blocked: this barcode matches more than one saved unit-price/weight combination for this PLU. Correct the saved price versions so exactly one match remains."
+    };
+  }
+
+  const grams = fixed3(entry.weight);
   const unit = fixed3(entry.unit);
   const printed = fixed3(entry.printed);
-  if (unit === null || unit <= 0) return { ok: false as const, reason: "Enter the unit price printed on this label." };
-  if (printed === null || printed !== decoded.price) {
-    return { ok: false as const, reason: "Printed total price does not match the barcode." };
+  if (grams !== fixed3(inferred.weight) ||
+      unit !== fixed3(inferred.unit) ||
+      printed !== fixed3(inferred.printed)) {
+    return {
+      ok: false as const,
+      reason: "Confirmation blocked: the weight, unit price and total must exactly match the single combination calculated from this barcode and the saved price versions."
+    };
   }
-  if (roundedPrice(grams, unit) !== decoded.price ||
-      encodeFromPrinted(decoded.code, grams, unit) !== decoded.barcode) {
-    return { ok: false as const, reason: "Weight, unit price and barcode do not match this sticker." };
-  }
-  return { ok: true as const, code: decoded.code, grams, unit, printed, priceIgnored: false };
+  return { ok: true as const, code: decoded.code, grams: grams as number, unit: unit as number, printed: printed as number, priceIgnored: false };
 }
 
 export type ProductionTotals = {
