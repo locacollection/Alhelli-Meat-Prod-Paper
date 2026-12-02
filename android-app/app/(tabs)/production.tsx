@@ -303,7 +303,10 @@ export default function ProductionScreen() {
       setEntries(current => [...current, ...additions]);
       setNextId(id);
       setSavedPaperId(null);
-      const needsEditing = additions.filter(item => !item.weight || !item.unit || !item.printed).length;
+      const needsEditing = additions.filter(item => {
+        const decoded = decodeBarcode(item.barcode, selectedRecipe);
+        return "error" in decoded || !item.weight || (decoded.code !== selectedRecipe.issue.code && (!item.unit || !item.printed));
+      }).length;
       const inputCount = additions.filter(item => item.kind === "input").length;
       setMessage(additions.length + " recipe label(s) detected across " + assets.length + " photo(s), scanned column-by-column from top to bottom." +
         (inputCount ? " " + inputCount + " input label(s) detected. Each needs a matching output label below it in the same column." : "") +
@@ -330,7 +333,7 @@ export default function ProductionScreen() {
     if (!selectedRecipe) return;
     const decoded = decodeBarcode(barcode, selectedRecipe);
     if ("error" in decoded) { setMessage(decoded.error); return; }
-    const kind = decoded.code === selectedRecipe.issue.code ? "input" : entryKind;
+    const kind = decoded.code === selectedRecipe.issue.code ? "input" : "normal";
     const entry: LabelEntry = {
       id: String(nextId),
       barcode: decoded.barcode,
@@ -377,7 +380,7 @@ export default function ProductionScreen() {
     if (!selectedRecipe || !editingId) return;
     const decoded = decodeBarcode(barcode, selectedRecipe);
     if ("error" in decoded) { setMessage(decoded.error); return; }
-    const kind = decoded.code === selectedRecipe.issue.code ? "input" : entryKind;
+    const kind = decoded.code === selectedRecipe.issue.code ? "input" : "normal";
     const existing = entries.find(item => item.id === editingId);
     const updated: LabelEntry = {
       id: editingId,
