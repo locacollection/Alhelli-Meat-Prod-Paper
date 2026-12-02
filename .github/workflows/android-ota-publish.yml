@@ -11,6 +11,7 @@ on:
       - "android-app/components/**"
       - "android-app/assets/**"
       - "android-app/theme.ts"
+      - ".github/workflows/android-ota-publish.yml"
 
 permissions:
   contents: read
