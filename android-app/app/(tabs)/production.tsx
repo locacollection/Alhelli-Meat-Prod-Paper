@@ -4,6 +4,7 @@ import {
   ScrollView, StyleSheet, Text, TextInput, View
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
+import TextRecognition from "@react-native-ml-kit/text-recognition";
 import * as ImagePicker from "expo-image-picker";
 import { scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanProgress } from "../../lib/barcode-sheet";
 import { useRouter } from "expo-router";
@@ -14,7 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import {
-  calculateProduction, decodeBarcode, formatKg, formatMoney, inferOutputValues, verifyProductionLabel,
+  calculateProduction, decodeBarcode, formatKg, formatMoney, inferOutputValues, inferOutputUnitPrice, verifyProductionLabel,
   type LabelEntry, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import { colors, radius, spacing } from "../../theme";
@@ -41,6 +42,31 @@ type SheetScanStage = {
 
 
 const field = (value: string) => value.trim();
+const parseLabelAmount = (value: string) => {
+  const normalized = String(value || "").trim().replace(",", ".");
+  if (!/^\d{1,3}(?:\.\d{1,3})?$/.test(normalized)) return null;
+  const [whole, fraction = ""] = normalized.split(".");
+  const amount = Number(whole) * 1000 + Number(fraction.padEnd(3, "0"));
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+};
+const readOcrWeightGrams = (text: string) => {
+  const normalized = String(text || "").replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit))).replace(/٫/g, ".");
+  const match = normalized.match(/(?:NET\s*)?WEIGHT\s*[:：]?\s*(\d{1,2}[.,]\d{1,3})/i)
+    || normalized.match(/\bWT\.?\s*[:：]?\s*(\d{1,2}[.,]\d{1,3})/i)
+    || normalized.match(/الوزن\s*[:：]?\s*(\d{1,2}[.,]\d{1,3})/);
+  if (!match) return null;
+  const grams = Math.round(Number(match[1].replace(",", ".")) * 1000);
+  return Number.isSafeInteger(grams) && grams > 0 && grams <= 10000 && grams % 5 === 0 ? grams : null;
+};
+const readOcrUnitPriceFils = (text: string) => {
+  const normalized = String(text || "").replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit))).replace(/٫/g, ".");
+  const match = normalized.match(/(?:UNIT\s*PRICE|PRICE\s*(?:\/|PER)\s*KG|RATE)\s*[:：]?\s*(\d{1,3}[.,]\d{1,3})/i)
+    || normalized.match(/(\d{1,3}[.,]\d{1,3})\s*(?:BD\s*\/\s*KG|\/\s*KG)/i);
+  if (!match) return null;
+  return parseLabelAmount(match[1]);
+};
 const todayDate = () => {
   const now = new Date();
   return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
@@ -75,6 +101,7 @@ export default function ProductionScreen() {
   const [entryKind, setEntryKind] = useState<"normal" | "input">("normal");
   const [batchId, setBatchId] = useState("Input batch 1");
   const [entries, setEntries] = useState<LabelEntry[]>([]);
+  const [labelView, setLabelView] = useState<"review" | "unconfirmed" | "confirmed">("review");
   const [nextId, setNextId] = useState(1);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [paperDate, setPaperDate] = useState(todayDate());
@@ -90,6 +117,14 @@ export default function ProductionScreen() {
     () => selectedRecipe ? calculateProduction(entries, selectedRecipe) : null,
     [entries, selectedRecipe]
   );
+  const labelGroups = useMemo(() => {
+    const confirmed = entries.filter(entry => entry.confirmed);
+    const unconfirmed = entries.filter(entry => !entry.confirmed && !entry.weight && !entry.unit && !entry.printed);
+    const review = entries.filter(entry => !entry.confirmed && Boolean(entry.weight || entry.unit || entry.printed));
+    return { confirmed, unconfirmed, review };
+  }, [entries]);
+  const visibleLabels = labelGroups[labelView];
+
   useEffect(() => {
     if (!entries.length) return;
     Animated.sequence([
@@ -281,10 +316,37 @@ export default function ProductionScreen() {
             continue;
           }
           const isInput = item.result.code === selectedRecipe.issue.code;
+          let detectedValues = inferOutputValues(item.barcode, selectedRecipe);
+          const priceVersions = [...new Set(selectedRecipe.rates[item.result.code] ?? [])]
+            .filter(rate => Number.isInteger(rate) && rate > 0);
+          // OCR runs only for a PLU that has multiple configured unit-price versions.
+          if (!isInput && priceVersions.length > 1) {
+            try {
+              const recognized = await TextRecognition.recognize(item.photoUri);
+              const ocrWeight = readOcrWeightGrams(recognized.text);
+              const ocrRate = readOcrUnitPriceFils(recognized.text);
+              if (ocrWeight !== null) {
+                const encodedRate = inferOutputUnitPrice(item.barcode, ocrWeight, selectedRecipe);
+                if (encodedRate !== null && (ocrRate === null || ocrRate === encodedRate)) {
+                  detectedValues = {
+                    weight: formatKg(ocrWeight),
+                    unit: formatMoney(encodedRate),
+                    printed: formatMoney(item.result.price)
+                  };
+                } else if (encodedRate !== null) {
+                  detectedValues = {
+                    weight: formatKg(ocrWeight),
+                    unit: formatMoney(encodedRate),
+                    printed: formatMoney(item.result.price)
+                  };
+                }
+              }
+            } catch { /* Keep unresolved labels in the review queue. */ }
+          }
           additions.push({
             id: String(id++),
             barcode: item.barcode,
-            ...inferOutputValues(item.barcode, selectedRecipe),
+            ...detectedValues,
             kind: isInput ? "input" : "normal",
             sheetId,
             sheetColumn: item.column,
@@ -303,6 +365,7 @@ export default function ProductionScreen() {
         return;
       }
       setEntries(current => [...current, ...additions]);
+      setLabelView("review");
       setNextId(id);
       setSavedPaperId(null);
       const needsEditing = additions.filter(item => {
@@ -363,8 +426,8 @@ export default function ProductionScreen() {
     setSavedPaperId(null);
     setBarcode(entry.barcode);
     setWeight(entry.weight);
-    setUnit(entry.unit);
-    setPrinted(entry.printed);
+    setUnit("");
+    setPrinted("");
     setEntryKind(entry.kind);
     setBatchId(entry.sheetId || "Input batch 1");
     setEditingId(entry.id);
@@ -380,30 +443,34 @@ export default function ProductionScreen() {
 
   function saveLabelEdit() {
     if (!selectedRecipe || !editingId) return;
-    const decoded = decodeBarcode(barcode, selectedRecipe);
-    if ("error" in decoded) { setMessage(decoded.error); return; }
-    const kind = decoded.code === selectedRecipe.issue.code ? "input" : "normal";
     const existing = entries.find(item => item.id === editingId);
+    if (!existing) return;
+    const decoded = decodeBarcode(existing.barcode, selectedRecipe);
+    if ("error" in decoded) { setMessage(decoded.error); return; }
+    const grams = parseLabelAmount(weight);
+    if (grams === null || grams > 10000 || grams % 5 !== 0) {
+      setMessage("Enter the printed weight in kg using 0.005 kg increments.");
+      return;
+    }
+    const isInput = decoded.code === selectedRecipe.issue.code;
+    const derivedRate = isInput ? null : inferOutputUnitPrice(existing.barcode, grams, selectedRecipe);
+    if (!isInput && derivedRate === null) {
+      setMessage("This weight does not match the barcode's encoded total at any saved unit price for this PLU. Recheck the printed weight.");
+      return;
+    }
     const updated: LabelEntry = {
-      id: editingId,
-      barcode: decoded.barcode,
-      weight: field(weight),
-      unit: field(unit),
-      printed: field(printed),
-      kind,
-      sheetId: existing?.sheetId || batchId.trim() || "Manual entry",
-      sheetColumn: existing?.sheetColumn ?? 1,
-      sheetRow: existing?.sheetRow ?? nextId,
-      sheetY: existing?.sheetY ?? nextId,
-      sheetOrder: existing?.sheetOrder ?? nextId,
-      confirmed: false,
-      photoUri: existing?.photoUri
+      ...existing,
+      weight: formatKg(grams),
+      unit: isInput ? "" : formatMoney(derivedRate as number),
+      printed: isInput ? "" : formatMoney(decoded.price),
+      kind: isInput ? "input" : "normal",
+      confirmed: false
     };
     const validation = verifyProductionLabel(updated, selectedRecipe);
     if (!validation.ok) { setMessage(validation.reason); return; }
     setEntries(current => current.map(item => item.id === editingId ? updated : item));
     setSavedPaperId(null);
-    setMessage("Label corrections saved. Review and confirm the label before finalizing.");
+    setMessage("Printed weight saved. Unit price was derived from the barcode total and checked against the saved price versions. Confirm the label to continue.");
     setEditModalVisible(false);
     setEditingId(null);
     resetLabelFields();
@@ -652,8 +719,21 @@ export default function ProductionScreen() {
                     <Text style={styles.sectionTitle}>Scanned labels</Text>
                     <Pressable onPress={clearPaper}><Text style={styles.clearText}>New paper</Text></Pressable>
                   </View>
+                  <View style={styles.labelQueueTabs}>
+                    {([
+                      { key: "review" as const, title: "Review needed", count: labelGroups.review.length },
+                      { key: "unconfirmed" as const, title: "Unconfirmed", count: labelGroups.unconfirmed.length },
+                      { key: "confirmed" as const, title: "Confirmed", count: labelGroups.confirmed.length }
+                    ]).map(tab => (
+                      <Pressable key={tab.key} onPress={() => setLabelView(tab.key)}
+                        style={[styles.labelQueueTab, labelView === tab.key && styles.labelQueueTabActive]}>
+                        <Text style={[styles.labelQueueTabText, labelView === tab.key && styles.labelQueueTabTextActive]}>{tab.title} ({tab.count})</Text>
+                      </Pressable>
+                    ))}
+                  </View>
                   {entries.length === 0 ? <Text style={styles.emptyText}>No labels added yet. Scan or enter a barcode to begin.</Text> :
-                    entries.map((entry, index) => {
+                    visibleLabels.length === 0 ? <Text style={styles.emptyText}>No {labelView === "review" ? "review-needed" : labelView} labels. Confirming a label moves it to Confirmed and advances the queue.</Text> :
+                    visibleLabels.map((entry, index) => {
                       const check = verifyProductionLabel(entry, selectedRecipe);
                       const code = decodeBarcode(entry.barcode, selectedRecipe);
                       const product = !("error" in code)
@@ -666,10 +746,10 @@ export default function ProductionScreen() {
                             <Text style={styles.labelProduct}>{product?.name ?? "Unrecognized label"}</Text>
                             <Text style={styles.labelMeta}>{entry.barcode} · {entry.kind === "input" ? "Input product" : "Output product"}{entry.sheetColumn ? " · Column " + entry.sheetColumn + ", row " + (entry.sheetRow ?? "—") : ""}</Text>\n                            <View style={styles.labelWeightPill}><Text style={styles.labelWeightCaption}>PRINTED WEIGHT</Text><Text style={styles.labelWeightValue}>{entry.weight || "Not read"} kg</Text></View>
                             <Text style={[styles.labelStatus, entry.confirmed ? styles.labelConfirmed : styles.labelPending]}>
-                              {entry.confirmed ? "Confirmed for production" : "Review required"}
+                              {entry.confirmed ? "Confirmed for production" : (entry.weight || entry.unit || entry.printed) ? "Predicted values · Review required" : "Unconfirmed · Values not detected"}
                             </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
-                            {check.ok && !entry.confirmed && <Text style={styles.helper}>Compare the barcode and printed values with the physical sticker before confirming.</Text>}
+                            {!entry.confirmed && <Text style={styles.helper}>Compare detected values with the physical sticker. Confirming moves this label to Confirmed and advances the queue.</Text>}}
                             {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
                             <View style={styles.labelActions}>
                               {!entry.confirmed && <Pressable onPress={() => confirmLabel(entry)}><Text style={styles.confirmText}>Confirm label</Text></Pressable>}
@@ -764,16 +844,10 @@ export default function ProductionScreen() {
             {editingEntry?.photoUri ? <Image source={{ uri: editingEntry.photoUri }} style={styles.editStickerPreview} resizeMode="contain" /> : null}
             <View style={styles.editInstructions}>
               <Ionicons name="information-circle-outline" size={20} color={colors.green} />
-              <Text style={styles.editInstructionsText}>Check the barcode, printed weight, unit price and total price on the sticker. Saving corrections will return the label to Review Required until you confirm it.</Text>
+              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Enter only the printed weight. The app derives the unit price from the barcode's encoded total and checks it against saved price versions for this PLU.</Text>
             </View>
-            <Text style={styles.editFieldLabel}>Barcode (13 digits)</Text>
-            <TextInput style={styles.input} value={barcode} onChangeText={setBarcode} keyboardType="number-pad" maxLength={13} placeholder="Enter EAN-13 barcode" placeholderTextColor={colors.muted} />
             <Text style={styles.editFieldLabel}>Printed weight (kg)</Text>
             <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="For example, 5.995" placeholderTextColor={colors.muted} />
-            <Text style={styles.editFieldLabel}>Unit price (BD/kg)</Text>
-            <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="For example, 2.500" placeholderTextColor={colors.muted} />
-            <Text style={styles.editFieldLabel}>Total price (BD)</Text>
-            <TextInput style={styles.input} value={printed} onChangeText={setPrinted} keyboardType="decimal-pad" placeholder="For example, 14.975" placeholderTextColor={colors.muted} />
             {entryKind === "input" && (
               <>
                 <Text style={styles.editFieldLabel}>Input batch reference</Text>
@@ -872,6 +946,11 @@ const styles = StyleSheet.create({
   errorText: { color: colors.danger, fontSize: 11, lineHeight: 16, marginTop: 5 },
   emptyText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
   clearText: { color: colors.danger, fontSize: 12, fontWeight: "700" },
+  labelQueueTabs: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 10 },
+  labelQueueTab: { borderWidth: 1, borderColor: colors.line, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: colors.canvas },
+  labelQueueTabActive: { borderColor: colors.green, backgroundColor: colors.greenSoft },
+  labelQueueTabText: { color: colors.muted, fontSize: 10, fontWeight: "700" },
+  labelQueueTabTextActive: { color: colors.green },
   labelRow: { flexDirection: "row", gap: 10, alignItems: "center", paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.line },
   labelNumber: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
   labelNumberText: { color: colors.green, fontSize: 11, fontWeight: "700" },
