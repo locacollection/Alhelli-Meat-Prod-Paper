@@ -509,6 +509,19 @@ export default function LearningScreen() {
     } finally { setSavingSample(false); }
   }
 
+  async function handleSignIn() {
+    if (!supabase) return;
+    setSigningIn(true);
+    setError("");
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password
+    });
+    setSigningIn(false);
+    if (signInError) setError(signInError.message);
+    else setPassword("");
+  }
+
   function renderCreateProfileSection() {
     return (
       <>
