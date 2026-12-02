@@ -223,10 +223,6 @@ export default function ProductionScreen() {
 
   async function scanSheetPhoto(source: "camera" | "library") {
     if (!selectedRecipe || sheetScanning) return;
-    if (entryKind === "input") {
-      Alert.alert("Input batch photo scanning", "For input-to-output batches, scan each sticker individually for now. The photo scanner does not yet preserve the physical order of labels.");
-      return;
-    }
     if (editingId) {
       Alert.alert("Finish label correction", "Save or cancel the current label correction before scanning a sheet.");
       return;
@@ -250,6 +246,8 @@ export default function ProductionScreen() {
       let id = nextId;
       const additions: LabelEntry[] = [];
       let imageBarcodeCount = 0;
+      let invalidRecipeLabels = 0;
+      const scanSessionId = String(Date.now());
       for (let index = 0; index < assets.length; index++) {
         const asset = assets[index];
         setScanImageLayout({ width: 0, height: 0 });
@@ -276,15 +274,21 @@ export default function ProductionScreen() {
         });
         const decoded = detected.map(item => ({ ...item, result: decodeBarcode(item.barcode, selectedRecipe) }));
         imageBarcodeCount += detected.length;
-        if (decoded.some(item => !("error" in item.result) && item.result.code === selectedRecipe.issue.code)) continue;
         const valid = decoded.filter(item => !("error" in item.result));
+        invalidRecipeLabels += decoded.length - valid.length;
+        const sheetId = "Sheet " + scanSessionId + "-" + (index + 1);
         for (const item of valid) {
+          const isInput = item.result.code === selectedRecipe.issue.code;
           additions.push({
             id: String(id++),
             barcode: item.barcode,
             ...inferOutputValues(item.barcode, selectedRecipe),
-            kind: "normal",
-            sheetId: "",
+            kind: isInput ? "input" : "normal",
+            sheetId,
+            sheetColumn: item.column,
+            sheetRow: item.row,
+            sheetY: item.bounds.y + item.bounds.height / 2,
+            sheetOrder: item.scanOrder,
             confirmed: false,
             photoUri: item.photoUri
           });
@@ -292,16 +296,19 @@ export default function ProductionScreen() {
       }
       if (!additions.length) {
         setMessage(imageBarcodeCount
-          ? "No valid recipe output labels were found across the selected photos. Input barcodes are skipped."
-          : "No EAN-13 barcodes were detected in the selected photos.");
+          ? "Found " + imageBarcodeCount + " barcode(s), but none matched the selected recipe. " + invalidRecipeLabels + " label(s) were skipped because their PLUs are not in this recipe."
+          : "No EAN-13 barcodes were detected in the selected photos. Try a clearer, straight-on photo.");
         return;
       }
       setEntries(current => [...current, ...additions]);
       setNextId(id);
       setSavedPaperId(null);
       const needsEditing = additions.filter(item => !item.weight || !item.unit || !item.printed).length;
-      setMessage(additions.length + " label(s) detected across " + assets.length + " photo(s)." +
-        (needsEditing ? " " + needsEditing + " have ambiguous barcode-to-weight matches and need manual review." : " Weight and price were derived from barcode data and saved rate history. Review each label before finalizing."));
+      const inputCount = additions.filter(item => item.kind === "input").length;
+      setMessage(additions.length + " recipe label(s) detected across " + assets.length + " photo(s), scanned column-by-column from top to bottom." +
+        (inputCount ? " " + inputCount + " input label(s) detected. Each needs a matching output label below it in the same column." : "") +
+        (invalidRecipeLabels ? " " + invalidRecipeLabels + " barcode(s) did not belong to this recipe and were skipped." : "") +
+        (needsEditing ? " " + needsEditing + " label(s) need printed values checked or entered before confirmation." : " Review and confirm each label before finalizing."));
     } catch (error) {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
     } finally {
@@ -331,7 +338,11 @@ export default function ProductionScreen() {
       unit: field(unit),
       printed: field(printed),
       kind,
-      sheetId: kind === "input" ? batchId.trim() || "Input batch 1" : "",
+      sheetId: batchId.trim() || "Manual entry",
+      sheetColumn: 1,
+      sheetRow: nextId,
+      sheetY: nextId,
+      sheetOrder: nextId,
       confirmed: false
     };
     const validation = verifyProductionLabel(entry, selectedRecipe);
@@ -375,7 +386,11 @@ export default function ProductionScreen() {
       unit: field(unit),
       printed: field(printed),
       kind,
-      sheetId: kind === "input" ? batchId.trim() || "Input batch 1" : "",
+      sheetId: existing?.sheetId || batchId.trim() || "Manual entry",
+      sheetColumn: existing?.sheetColumn ?? 1,
+      sheetRow: existing?.sheetRow ?? nextId,
+      sheetY: existing?.sheetY ?? nextId,
+      sheetOrder: existing?.sheetOrder ?? nextId,
       confirmed: false,
       photoUri: existing?.photoUri
     };
@@ -416,7 +431,7 @@ export default function ProductionScreen() {
   const canFinalize = Boolean(
     selectedRecipe && totals && entries.length > 0 &&
     totals.pending === 0 && totals.errors.length === 0 &&
-    totals.issueGrams > 0 && totals.finishedGrams > 0
+    totals.finishedGrams > 0
   );
 
   async function saveProductionPaper() {
@@ -559,7 +574,7 @@ export default function ProductionScreen() {
 
                 <View style={styles.panel}>
                   <Text style={styles.sectionTitle}>Scan sheets or add barcodes</Text>
-                  <Text style={styles.body}>Scan a full sheet to detect and crop labels automatically, or add a barcode manually below.</Text>
+                  <Text style={styles.body}>Scan a full sheet to detect and crop every recipe label, including the input product. Labels are read column-by-column from top to bottom. An input pairs only with the first recipe output label below it in the same column; empty gaps are allowed. Other output labels remain standalone.</Text>
                   <Text style={styles.manualEntryTitle}>Add a barcode manually</Text>\n                  <View style={styles.sourceRow}>
                     <Pressable onPress={() => setEntryKind("normal")} style={[styles.sourceButton, entryKind === "normal" && styles.sourceActive]}>
                       <Text style={[styles.sourceText, entryKind === "normal" && styles.sourceTextActive]}>Normal output</Text>
@@ -595,7 +610,7 @@ export default function ProductionScreen() {
                     <Ionicons name="add" size={18} color="#fff" />
                     <Text style={styles.primaryText}>Add label for review</Text>
                   </Pressable>
-                  <Text style={styles.helper}>The recipe input is weight-only. Its printed price does not affect production calculations.</Text>
+                  <Text style={styles.helper}>The recipe input is weight-only. Its printed price does not affect production calculations. For manual entry, scan the input before its output so the same-column sequence can be matched.</Text>
                 </View>
 
                 <Animated.View style={[styles.panel, { transform: [{ scale: totalsPulse }] }]}>
@@ -603,7 +618,7 @@ export default function ProductionScreen() {
                     <Text style={styles.sectionTitle}>Production summary</Text>
                     <Text style={styles.count}>{entries.length} labels</Text>
                   </View>
-                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Recipe input / source weight</Text><Text style={styles.totalValue}>{formatKg(totals?.issueGrams ?? 0)} kg</Text></View>
+                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Paired recipe input / source weight</Text><Text style={styles.totalValue}>{formatKg(totals?.issueGrams ?? 0)} kg</Text></View>
                   {selectedRecipe.outputs.map(output => (
                     <View style={styles.totalRow} key={output.code}>
                       <Text style={styles.totalLabel}>{output.name} · PLU {output.code}</Text>
@@ -644,7 +659,7 @@ export default function ProductionScreen() {
                           <View style={styles.labelNumber}><Text style={styles.labelNumberText}>{index + 1}</Text></View>
                           <View style={{ flex: 1 }}>
                             <Text style={styles.labelProduct}>{product?.name ?? "Unrecognized label"}</Text>
-                            <Text style={styles.labelMeta}>{entry.barcode} · {entry.kind === "input" ? "Input batch" : "Output label"}</Text>\n                            <View style={styles.labelWeightPill}><Text style={styles.labelWeightCaption}>PRINTED WEIGHT</Text><Text style={styles.labelWeightValue}>{entry.weight || "Not read"} kg</Text></View>
+                            <Text style={styles.labelMeta}>{entry.barcode} · {entry.kind === "input" ? "Input product" : "Output product"}{entry.sheetColumn ? " · Column " + entry.sheetColumn + ", row " + (entry.sheetRow ?? "—") : ""}</Text>\n                            <View style={styles.labelWeightPill}><Text style={styles.labelWeightCaption}>PRINTED WEIGHT</Text><Text style={styles.labelWeightValue}>{entry.weight || "Not read"} kg</Text></View>
                             <Text style={[styles.labelStatus, entry.confirmed ? styles.labelConfirmed : styles.labelPending]}>
                               {entry.confirmed ? "Confirmed for production" : "Review required"}
                             </Text>
