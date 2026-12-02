@@ -1,0 +1,10 @@
+{
+  "group_id": "daa7a844-e412-451d-8a1c-1f96361e4643",
+  "title": "Wrong Cropping and Weight not calculated",
+  "notes": "wrong Cropping for some sheets images , They should be In Readable Rotation, not upward or half Croped, Neighboring Labels should not be visible.  also weight is not calculated by unit price and total price encoded in barcode.  \nss image is attached",
+  "created_at": "2026-12-02T15:40:22.340Z",
+  "expires_at": "2026-12-09T15:40:18.922Z",
+  "files": [
+    "screenshots/1796830818922_daa7a844-e412-451d-8a1c-1f96361e4643_1.jpg"
+  ]
+}
