@@ -63,6 +63,7 @@ export default function ProductionScreen() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const scanLineY = useRef(new Animated.Value(0)).current;
   const sheetMaskAnim = useRef(new Animated.Value(0.35)).current;
+  const totalsPulse = useRef(new Animated.Value(1)).current;
   const [scanned, setScanned] = useState(false);
   const [sheetScanning, setSheetScanning] = useState(false);
   const [scanStage, setScanStage] = useState<SheetScanStage | null>(null);
@@ -89,6 +90,14 @@ export default function ProductionScreen() {
     () => selectedRecipe ? calculateProduction(entries, selectedRecipe) : null,
     [entries, selectedRecipe]
   );
+  useEffect(() => {
+    if (!entries.length) return;
+    Animated.sequence([
+      Animated.timing(totalsPulse, { toValue: 0.975, duration: 110, useNativeDriver: true }),
+      Animated.spring(totalsPulse, { toValue: 1, speed: 18, bounciness: 5, useNativeDriver: true })
+    ]).start();
+  }, [entries.length, totalsPulse]);
+
 
   useEffect(() => {
     if (!scanStage?.activeBounds) {
@@ -575,7 +584,7 @@ export default function ProductionScreen() {
                   <Text style={styles.helper}>The recipe input is weight-only. Its printed price does not affect production calculations.</Text>
                 </View>
 
-                <View style={styles.panel}>
+                <Animated.View style={[styles.panel, { transform: [{ scale: totalsPulse }] }]}>
                   <View style={styles.panelHeader}>
                     <Text style={styles.sectionTitle}>Production summary</Text>
                     <Text style={styles.count}>{entries.length} labels</Text>
@@ -602,7 +611,7 @@ export default function ProductionScreen() {
                     </Pressable>
                   </View>
                   {!canFinalize && <Text style={styles.helper}>Confirm every label and resolve all pairing errors before saving or exporting.</Text>}
-                </View>
+                </Animated.View>
 
                 <View style={styles.panel}>
                   <View style={styles.panelHeader}>
