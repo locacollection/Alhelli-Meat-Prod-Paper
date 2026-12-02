@@ -38,6 +38,23 @@ export function validLearningBarcode(value: string): boolean {
   return Number(barcode[12]) === (10 - sum % 10) % 10;
 }
 
+/** Decode the total-price field from a known EAN-13 label family.
+ * Unknown profiles accept only the verified five-digit format until training
+ * identifies a different encoding. */
+export function decodeLearningBarcodePrice(value: string, patternMode: string): number | null {
+  const barcode = cleanBarcode(value);
+  if (!validLearningBarcode(barcode)) return null;
+  if (patternMode === "price6") {
+    const price = Number(barcode.slice(6, 12));
+    return Number.isSafeInteger(price) && price > 0 ? price : null;
+  }
+  const price = Number(barcode.slice(7, 12));
+  if (!Number.isSafeInteger(price) || price <= 0) return null;
+  if (patternMode === "price5_unverified") return price;
+  if (learningPriceVerifier(price) !== Number(barcode[6])) return null;
+  return price;
+}
+
 export function learningPriceVerifier(fils: number): number | null {
   if (!Number.isSafeInteger(fils) || fils < 0 || fils > 99999) return null;
   const digits = String(fils).padStart(5, "0");
