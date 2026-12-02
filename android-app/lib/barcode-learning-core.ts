@@ -27,7 +27,6 @@ export const LEARNING_MODES: Record<string, string> = {
   weight6: "6-digit encoded grams"
 };
 const EXPERIMENTAL = new Set(["price5_unverified"]);
-const KNOWN_MEAT_PREFIXES = new Set(["966777", "966780", "966781"]);
 const cleanBarcode = (value: string) => String(value || "").replace(/[\s-]/g, "");
 const distinct = (values: unknown[]) => new Set(values).size;
 
