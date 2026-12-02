@@ -10,19 +10,20 @@ const PROFILES="barcode_learning_profiles",EXAMPLES="barcode_learning_examples";
 let client=null,user=null,profiles=[],active=null,samples=[],analysis=null,busy=false;
 let profileToken=0,sampleToken=0,pendingCodes=[],pendingLabels=[],readingPhotos=false,pendingId=0;
 function setProfileView(view){
- const chooser=$("profileChooser"),creator=$("learnCreatePanel"),workspace=$("learningWorkspace");
+ const chooser=$("profileChooser"),creator=$("learnCreatePanel"),entry=$("learnCreateEntry"),workspace=$("learningWorkspace");
  const columns=workspace?.querySelectorAll(":scope > .learning-column")||[];
  const firstColumn=columns[0];
  const trainingColumn=columns[1];
  // Keep the outer layout visible for the chooser and create-profile screens.
  if(workspace)workspace.hidden=false;
  if(chooser)chooser.hidden=view!=="choose";
+ if(entry)entry.hidden=view!=="choose";
  if(creator)creator.hidden=view!=="create";
  const verifiedSection=$("verifiedProfilesSection");
  if(verifiedSection)verifiedSection.hidden=view!=="choose";
  if(firstColumn){
    for(const child of firstColumn.children){
-     if(child===chooser||child===creator||child.id==="learnProfileInfo"||child===verifiedSection)continue;
+     if(child===chooser||child===entry||child===creator||child.id==="learnProfileInfo"||child===verifiedSection)continue;
      child.hidden=view!=="workspace";
    }
  }
@@ -185,7 +186,9 @@ async function loadProfiles(preferred=null){
     if(error)throw error;
     if(token!==profileToken)return;
     profiles=(data||[]);
-    let desired=preferred||linkedPriceProfile||active?.id||"";
+    // Opening Barcode Learning always starts at the profile chooser.
+    // Only an explicit profile deep link or a just-created profile may preselect one.
+    let desired=preferred||linkedPriceProfile||"";
     linkedPriceProfile="";
     if(!profiles.some(p=>p.id===desired))desired="";
     active=profiles.find(p=>p.id===desired)||null;
