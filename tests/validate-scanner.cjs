@@ -373,6 +373,10 @@ const origID=flattened(separateCards[0]).find(node=>node.className==="label-item
 const outID=flattened(separateCards[1]).find(node=>node.className==="label-item-code");
 assert.equal(origID.textContent,"6777");
 assert.equal(outID.textContent,"6780");
+const sequenceCard=buildRow({...mixedEntries[3],sheetOrder:7,sheetColumn:2,sheetRow:3},3);
+assert.equal(flattened(sequenceCard).find(node=>node.className==="label-sequence").textContent,
+  "SCAN 7 · COLUMN 2 · ROW 3",
+  "The website must show the physical scan position on each label card");
 assert.ok(separateCards[0].className.includes("product-6777"));
 assert.ok(separateCards[1].className.includes("product-6780"));
 assert.ok(flattened(separateCards[0]).some(node=>node.className==="label-item-role"&&node.textContent.includes("ORIGINAL")));
@@ -447,7 +451,7 @@ for(let column=0;column<recipeSheetCodes.length;column++){
     });
   }
 }
-const orderedRecipeSheet=orderBarcodeRegions(recipeSheet,1000);
+const orderedRecipeSheet=orderBarcodeRegions(recipeSheet.reverse(),1000);
 assert.deepEqual(Array.from(orderedRecipeSheet,x=>[x.column,x.row]),[
   [1,1],[1,2],[1,3],[1,4],[1,5],
   [2,1],[2,2],[2,3],[2,4],

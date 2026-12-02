@@ -1556,8 +1556,8 @@ function preparePaper(){
 }
 function exportCsv(){
   const p=paperState();if(p.error)return;
-  const table=[["item","barcode","weight_kg","unit_BD_per_kg","total_BD","source","sheet"]];
-  for(const e of entries){const v=verifyProductionEntry(e);table.push([v.info.code,e.barcode,fmtKg(v.grams),v.unit===null?"":fmtMoney(v.unit),v.printed===null?"":fmtMoney(v.printed),sourceKind(e),e.sheetId||""])}
+  const table=[["item","barcode","weight_kg","unit_BD_per_kg","total_BD","source","sheet","column","row","scan_order"]];
+  for(const e of entries){const v=verifyProductionEntry(e);table.push([v.info.code,e.barcode,fmtKg(v.grams),v.unit===null?"":fmtMoney(v.unit),v.printed===null?"":fmtMoney(v.printed),sourceKind(e),e.sheetId||"",e.sheetColumn||"",e.sheetRow||"",e.sheetOrder||""])}
   table.push(["Recipe Issue "+issueCode(),"",fmtKg(p.original),"","","combined",""]);
   table.push(["Wastage","",fmtKg(p.waste),"","","input-output",""]);
   const csv=table.map(row=>row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\r\n");
@@ -1618,7 +1618,8 @@ function paperSnapshot(){
     if(!e.confirmed||!v.ok)throw new Error("An unverified barcode remains.");
     return {barcode:e.barcode,product_code:v.info.code,product_name:productName(v.info.code),
       weight_grams:v.grams,unit_price_fils:v.unit,price_fils:v.printed,
-      source:sourceKind(e),sheet_id:String(e.sheetId||"").slice(0,100)};
+      source:sourceKind(e),sheet_id:String(e.sheetId||"").slice(0,100),
+      sheet_column:e.sheetColumn||null,sheet_row:e.sheetRow||null,sheet_order:e.sheetOrder||null};
   });
   const finishedValue=labels.filter(e=>finishedCode(e.product_code)).reduce((n,e)=>n+(e.price_fils||0),0);
   return {
