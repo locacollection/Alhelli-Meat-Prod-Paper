@@ -304,7 +304,6 @@ export default function LearningScreen() {
       }
 
       const reviewed: Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }> = [];
-      const accepted: LearningSample[] = [];
       let skippedOtherPrice = 0;
       let skippedUnverified = 0;
       for (let i=0;i<detectedLabels.length;i++) {
@@ -335,7 +334,6 @@ export default function LearningScreen() {
           skippedOtherPrice++;
           continue;
         }
-        accepted.push({ barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price });
         reviewed.push({ ...item, weight_grams: checked.weight, total_price_fils: checked.price, status: "Ready for confirmation" });
       }
 
