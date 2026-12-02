@@ -461,7 +461,7 @@ export default function LearningScreen() {
           )}
         </>
       )}
-      <Text style={styles.footer}>READ-ONLY VIEW OF YOUR EXISTING SUPABASE LEARNING DATA</Text>
+      <Text style={styles.footer}>Manage saved barcode profiles and their confirmed training examples.</Text>
     </ScrollView>
   );
 }
