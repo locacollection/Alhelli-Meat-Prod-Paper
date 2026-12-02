@@ -73,8 +73,6 @@ export default function LearningScreen() {
   const [newVersionRate, setNewVersionRate] = useState("");
   const [addingPrice, setAddingPrice] = useState(false);
   const [sampleBarcode, setSampleBarcode] = useState("");
-  const [sampleWeight, setSampleWeight] = useState("");
-  const [sampleTotal, setSampleTotal] = useState("");
   const [savingSample, setSavingSample] = useState(false);
   const [sampleMessage, setSampleMessage] = useState("");
   const [showSavedExamples, setShowSavedExamples] = useState(false);
@@ -232,8 +230,8 @@ export default function LearningScreen() {
       setShowNewPrice(false);
       setNewVersionRate("");
       setSampleBarcode("");
-      setSampleWeight("");
-      setSampleTotal("");
+      
+      
       setTrainingPhotos([]);
       setTrainingCodes([]);
       await loadProfiles(true);
@@ -329,8 +327,7 @@ export default function LearningScreen() {
       const reviewed: Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }> = [];
       let skippedOtherPrice = 0;
       let skippedUnverified = 0;
-      const priceVersions = profiles.filter(profile => String(profile.item_code) === String(selected.item_code));
-      for (let i=0;i<detectedLabels.length;i++) {
+            for (let i=0;i<detectedLabels.length;i++) {
         const item = detectedLabels[i];
         setSampleMessage("Checking barcode total for PLU " + selected.item_code + " label " + (i+1) + " of " + detectedLabels.length + "…");
         const inferred = inferAgainstSavedPriceVersions(item.barcode);
@@ -341,7 +338,7 @@ export default function LearningScreen() {
           continue;
         }
         const { checked } = inferred;
-        const alreadySaved = examples.some(example => example.barcode === checked.checked.barcode &&
+        const alreadySaved = examples.some(example => example.barcode === checked.barcode &&
           Number(example.weight_grams) === checked.checked.weight && Number(example.total_price_fils) === checked.checked.price);
         reviewed.push({
           ...item, weight_grams: checked.weight, total_price_fils: checked.price,
@@ -349,7 +346,7 @@ export default function LearningScreen() {
         });
       }
       setTrainingCodes(reviewed);
-      setSampleBarcode(""); setSampleWeight(""); setSampleTotal("");
+      setSampleBarcode(""); 
       setShowManualEdit(false); setEditingTrainingIndex(null);
       setSampleMessage(reviewed.length
         ? "Found " + reviewed.length + " PLU " + selected.item_code + " barcode label(s). " +
@@ -452,7 +449,7 @@ export default function LearningScreen() {
           review_status: analysis.status, sample_count: allSamples.length, updated_at: new Date().toISOString()
         }).eq("id", targetProfile.id).eq("owner_id", session.user.id);
       if (updateError) throw updateError;
-      setSampleBarcode(""); setSampleWeight(""); setSampleTotal(""); setShowManualEdit(false);
+      setSampleBarcode(""); setShowManualEdit(false);
       setSampleMessage("Label saved to " + money(targetProfile.unit_price_fils) + "/kg. " +
         (analysis.error || "Training status: " + statusLabel(analysis.status) + "."));
       await loadProfiles(true);
@@ -671,20 +668,21 @@ export default function LearningScreen() {
                                   </Pressable>
                                   <Pressable onPress={() => setEditingTrainingIndex(editingTrainingIndex === index ? null : index)} style={[styles.addPriceButton, { flex: 1, marginTop: 0 }]}>
                                     <Ionicons name="create-outline" size={16} color={colors.green} />
-                                    <Text style={styles.addPriceButtonText}>{editingTrainingIndex === index ? "Close edit" : "Edit label"}</Text>
+                                    <Text style={styles.addPriceButtonText}>{editingTrainingIndex === index ? "Close edit" : "Edit barcode"}</Text>
                                   </Pressable>
                                 </View>
                               </View>
                             ))}
                           </View>
                         )}
-                        <Pressable onPress={() => { setSampleBarcode(""); setSampleWeight(""); setSampleTotal(""); setShowManualEdit(true); }} style={[styles.addPriceButton, { marginTop: 10 }]}>
+                        <Pressable onPress={() => { setSampleBarcode(""); setShowManualEdit(true); }} style={[styles.addPriceButton, { marginTop: 10 }]}>
                           <Ionicons name="add-circle-outline" size={18} color={colors.green} />
                           <Text style={styles.addPriceButtonText}>Enter label manually</Text>
                         </Pressable>
                         {showManualEdit && (
                           <View style={styles.panel}>
-                            <Text style={styles.panelTitle}>Edit label information</Text>
+                            <Text style={styles.panelTitle}>Add label by barcode</Text>
+                            <Text style={styles.panelText}>The barcode total and weight are calculated automatically using all saved unit prices for this PLU.</Text>
                             <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
                             <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Calculated weight (kg)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
                             <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Encoded total (BD)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
