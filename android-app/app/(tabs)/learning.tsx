@@ -320,52 +320,16 @@ export default function LearningScreen() {
         reviewed.push({ ...item, weight_grams: checked.weight, total_price_fils: checked.price, status: "Ready to save" });
       }
 
-      const uniqueNew: LearningSample[] = [];
-      const seen = new Set(selectedExamples.map(item => [item.barcode, item.weight_grams, item.total_price_fils].join(":")));
-      for (const sample of accepted) {
-        const key = [sample.barcode, sample.weight_grams, sample.total_price_fils].join(":");
-        if (!seen.has(key)) { seen.add(key); uniqueNew.push(sample); }
-      }
-      const newKeys = new Set(uniqueNew.map(sample => [sample.barcode, sample.weight_grams, sample.total_price_fils].join(":")));
-      const acceptedKeys = new Set(accepted.map(sample => [sample.barcode, sample.weight_grams, sample.total_price_fils].join(":")));
-      for (const item of reviewed) {
-        const key = item.weight_grams === null || item.total_price_fils === null ? "" : [item.barcode, item.weight_grams, item.total_price_fils].join(":");
-        if (item.status === "Ready to save") item.status = newKeys.has(key) ? "Saved automatically" : acceptedKeys.has(key) ? "Already saved" : item.status;
-      }
-      if (uniqueNew.length && supabase && session?.user) {
-        const records = uniqueNew.map(sample => ({
-          owner_id: session.user.id, profile_id: selected.id, barcode: sample.barcode,
-          weight_grams: sample.weight_grams, total_price_fils: sample.total_price_fils,
-          verified_from_label: true
-        }));
-        const { error: insertError } = await supabase.from("barcode_learning_examples").insert(records);
-        if (insertError) throw insertError;
-        const allSamples: LearningSample[] = [
-          ...selectedExamples.map(item => ({ barcode: item.barcode, weight_grams: Number(item.weight_grams), total_price_fils: Number(item.total_price_fils) })),
-          ...uniqueNew
-        ];
-        const analysis = analyzeLearning(allSamples, selected);
-        const { error: updateError } = await supabase.from("barcode_learning_profiles")
-          .update({ barcode_prefix: analysis.barcode_prefix || selected.barcode_prefix, pattern_mode: analysis.mode,
-            review_status: analysis.status, sample_count: allSamples.length, updated_at: new Date().toISOString() })
-          .eq("id", selected.id).eq("owner_id", session.user.id);
-        if (updateError) throw updateError;
-        await loadProfiles(true);
-        setSampleMessage(uniqueNew.length + " sample(s) saved automatically for PLU " + selected.item_code +
-          ". Skipped " + skippedOtherPrice + " same-PLU label(s) printed at a different unit price and " + skippedUnverified + " unreadable label(s). " +
-          (analysis.error || "Training status: " + statusLabel(analysis.status) + ".") +
-          " Labels from other PLUs were skipped.");
-      } else {
-        setSampleMessage(accepted.length
-          ? "All " + accepted.length + " valid label(s) for PLU " + selected.item_code + " were already saved. No duplicates were added. Other PLUs were skipped."
-          : detectedLabels.length
-            ? "No labels matched PLU " + selected.item_code + " at " + money(selected.unit_price_fils) + "/kg. Skipped " + skippedOtherPrice + " label(s) from other price versions and " + skippedUnverified + " unreadable label(s)."
-            : "No labels for PLU " + selected.item_code + " were found in the selected sheets. Other PLUs were skipped.");
-      }
+      // Prepare suggestions only. Each label requires explicit confirmation.
+      for (const item of reviewed) { if (item.status === "Ready to save") item.status = "Awaiting confirmation"; }
+      setSampleMessage(reviewed.length
+        ? "Found " + reviewed.length + " matching label(s). Review each crop and press Confirm to save it. The barcode encodes PLU and total, not printed weight or unit price, so compare the calculated weight with the sticker."
+        : "No labels could be prepared for PLU " + selected.item_code + ". Skipped " + skippedOtherPrice + " price-mismatch labels and " + skippedUnverified + " unreadable barcodes.");
       setTrainingCodes(reviewed);
-      const firstReview = reviewed.find(item => item.status !== "Saved automatically" && item.status !== "Already saved");
+      const firstReview = reviewed.find(item => item.status === "Awaiting confirmation");
       if (firstReview) {
         setSampleBarcode(firstReview.barcode);
+        setEditingBarcode(firstReview.barcode);
         setSampleWeight(firstReview.weight_grams === null ? "" : (firstReview.weight_grams / 1000).toFixed(3));
         setSampleTotal(firstReview.total_price_fils === null ? "" : (firstReview.total_price_fils / 1000).toFixed(3));
       } else {
@@ -375,12 +339,13 @@ export default function LearningScreen() {
     finally { setTrainingScanBusy(false); }
   }
 
-  async function saveTrainingExample() {
+  async function saveTrainingExample(override?: { barcode: string; weight: string; total: string }) {
     if (!supabase || !session?.user || !selected || savingSample) return;
-    const grams = parseMilliAmount(sampleWeight);
-    const total = parseMilliAmount(sampleTotal);
+    const barcodeValue = override?.barcode ?? sampleBarcode;
+    const grams = parseMilliAmount(override?.weight ?? sampleWeight);
+    const total = parseMilliAmount(override?.total ?? sampleTotal);
     if (grams === null || total === null) { setSampleMessage("Enter the printed weight and total price using three decimal places."); return; }
-    const candidate: LearningSample = { barcode: sampleBarcode.trim(), weight_grams: grams, total_price_fils: total };
+    const candidate: LearningSample = { barcode: barcodeValue.trim(), weight_grams: grams, total_price_fils: total };
     const checked = checkLearningSample(candidate, selected);
     if (!checked.ok) { setSampleMessage(checked.reason); return; }
     if (selectedExamples.some(item => item.barcode === checked.barcode &&
@@ -420,6 +385,8 @@ export default function LearningScreen() {
         .eq("id", selected.id)
         .eq("owner_id", session.user.id);
       if (updateError) throw updateError;
+      setTrainingCodes(current => current.map(item => item.barcode === checked.barcode ? { ...item, status: "Confirmed and saved" } : item));
+      setShowManualEdit(false); setEditingBarcode(null);
       setSampleBarcode(""); setSampleWeight(""); setSampleTotal("");
       setSampleMessage("Label saved. " + (analysis.error || (analysis.status === "validated"
         ? "Pattern validated using " + analysis.holdout_count + " holdout sample(s)."
@@ -609,8 +576,8 @@ export default function LearningScreen() {
                           </View>
                         )}
                         <Text style={styles.examplesTitle}>Train this price version</Text>
-                        <Text style={styles.panelText}>Select multiple sheets. Barcode data is scanned first: the PLU and encoded total are decoded, then weight is calculated using {money(profile.unit_price_fils)}/kg. Only matching labels are saved automatically. Other PLUs and price versions are skipped.</Text>
-                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & auto-train this PLU</Text>}</Pressable>
+                        <Text style={styles.panelText}>Select multiple sheets. Barcodes are scanned first and filtered by PLU. The encoded total is decoded and a suggested weight is calculated using {money(profile.unit_price_fils)}/kg. The barcode does not contain the unit price or weight, so compare the suggestion with the printed sticker. Nothing is saved until you confirm each label.</Text>
+                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & scan labels</Text>}</Pressable>
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
                           <View style={styles.panel}>
