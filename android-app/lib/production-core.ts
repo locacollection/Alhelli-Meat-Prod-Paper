@@ -17,6 +17,10 @@ export type LabelEntry = {
   confirmed: boolean;
   error?: string;
   photoUri?: string;
+  sheetColumn?: number;
+  sheetRow?: number;
+  sheetY?: number;
+  sheetOrder?: number;
 };
 export type DecodedBarcode = { code: string; price: number; barcode: string } | { error: string };
 
@@ -138,6 +142,7 @@ export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecip
 export type ProductionTotals = {
   issueGrams: number;
   outputGrams: Record<string, number>;
+  pairedOutputGrams: number;
   wastageGrams: number;
   finishedGrams: number;
   finishedValueFils: number;
@@ -147,79 +152,74 @@ export type ProductionTotals = {
 };
 
 export function calculateProduction(entries: LabelEntry[], recipe: ProductionRecipe): ProductionTotals {
-  const outputGrams = Object.fromEntries(recipe.outputs.map(p => [p.code, 0])) as Record<string, number>;
+  const outputGrams = Object.fromEntries(recipe.outputs.map(product => [product.code, 0])) as Record<string, number>;
   const errors: string[] = [];
-  let issueGrams = 0;
-  let wastageGrams = 0;
-  let finishedValueFils = 0;
-  let pending = 0;
-  let batches = 0;
-  const normalLabels = entries.filter(e => e.kind === "normal");
-  const inputGroups = new Map<string, LabelEntry[]>();
+  let issueGrams = 0, pairedOutputGrams = 0, wastageGrams = 0, finishedValueFils = 0, pending = 0, batches = 0;
+  const valid: Array<{ entry: LabelEntry; code: string; grams: number; confirmed: boolean; printed?: number }> = [];
 
-  for (const entry of entries) {
+  entries.forEach((entry, index) => {
     const verified = verifyProductionLabel(entry, recipe);
-    if (!entry.confirmed || !verified.ok) {
+    if (!verified.ok) {
       pending++;
-      errors.push("Label " + (entries.indexOf(entry) + 1) + ": " +
-        (!verified.ok ? verified.reason : "Confirm this label before calculating."));
+      errors.push("Label " + (index + 1) + ": " + verified.reason);
+      return;
+    }
+    if (!entry.confirmed) {
+      pending++;
+      errors.push("Label " + (index + 1) + ": Confirm this label before calculating.");
+    }
+    valid.push({ entry, code: verified.code, grams: verified.grams, confirmed: entry.confirmed,
+      printed: "printed" in verified ? verified.printed : undefined });
+    if (entry.confirmed && verified.code !== recipe.issue.code) {
+      outputGrams[verified.code] = (outputGrams[verified.code] || 0) + verified.grams;
+      finishedValueFils += verified.printed ?? 0;
+    }
+  });
+
+  // Pair the recipe input with the first recipe output below it in the same
+  // column of the same sheet. Vertical gaps are allowed; labels are not.
+  const columns = new Map<string, typeof valid>();
+  for (const item of valid) {
+    if (item.code === recipe.issue.code && (!item.entry.sheetId || item.entry.sheetColumn === undefined)) {
+      errors.push("Input label " + item.entry.barcode + " needs a sheet and column position so its output can be matched below it.");
       continue;
     }
-    if (entry.kind === "normal") {
-      if (verified.code === recipe.issue.code) {
-        errors.push("Recipe input label must be recorded in an input batch.");
+    if (!item.entry.sheetId || item.entry.sheetColumn === undefined) continue;
+    const key = item.entry.sheetId + "::" + item.entry.sheetColumn;
+    const group = columns.get(key) ?? [];
+    group.push(item);
+    columns.set(key, group);
+  }
+
+  for (const [columnKey, group] of columns) {
+    group.sort((a, b) => {
+      const ay = a.entry.sheetY ?? a.entry.sheetRow ?? a.entry.sheetOrder ?? Number(a.entry.id);
+      const by = b.entry.sheetY ?? b.entry.sheetRow ?? b.entry.sheetOrder ?? Number(b.entry.id);
+      return ay - by || (a.entry.sheetOrder ?? 0) - (b.entry.sheetOrder ?? 0);
+    });
+    let waitingInput: typeof group[number] | null = null;
+    for (const item of group) {
+      if (item.code === recipe.issue.code) {
+        if (waitingInput) errors.push("Input label " + waitingInput.entry.barcode + " in " + columnKey + " has no output label below it before the next input.");
+        waitingInput = item;
         continue;
       }
-      outputGrams[verified.code] = (outputGrams[verified.code] || 0) + verified.grams;
-      if (!verified.priceIgnored && "printed" in verified) finishedValueFils += verified.printed ?? 0;
-    } else {
-      const group = inputGroups.get(entry.sheetId) || [];
-      group.push(entry);
-      inputGroups.set(entry.sheetId, group);
+      if (!waitingInput) continue;
+      if (waitingInput.confirmed && item.confirmed) {
+        if (item.grams > waitingInput.grams) {
+          errors.push("Output " + item.entry.barcode + " is heavier than its paired input " + waitingInput.entry.barcode + ".");
+        } else {
+          issueGrams += waitingInput.grams;
+          pairedOutputGrams += item.grams;
+          wastageGrams += waitingInput.grams - item.grams;
+          batches++;
+        }
+      }
+      waitingInput = null;
     }
+    if (waitingInput) errors.push("Input label " + waitingInput.entry.barcode + " has no output label below it in the same column. Add the matching recipe output label to complete this pair.");
   }
 
-  for (const [sheetId, group] of inputGroups) {
-    let currentInput: number | null = null;
-    let currentOutputs: Record<string, number> = {};
-    let outputCount = 0;
-    const finishBatch = () => {
-      if (currentInput === null) return;
-      const finished = Object.values(currentOutputs).reduce((sum, n) => sum + n, 0);
-      if (outputCount !== 1) errors.push("Input batch " + sheetId + " needs exactly one finished-product label per input.");
-      else if (finished > currentInput) errors.push("Input batch " + sheetId + " has more finished weight than input.");
-      else {
-        issueGrams += currentInput;
-        wastageGrams += currentInput - finished;
-        for (const [code, grams] of Object.entries(currentOutputs)) outputGrams[code] += grams;
-        batches++;
-      }
-    };
-    for (const entry of group) {
-      const verified = verifyProductionLabel(entry, recipe);
-      if (!verified.ok || !entry.confirmed) continue;
-      if (verified.code === recipe.issue.code) {
-        finishBatch();
-        currentInput = verified.grams;
-        currentOutputs = {};
-        outputCount = 0;
-      } else if (currentInput === null) {
-        errors.push("Input batch " + sheetId + " has an output before its input label.");
-      } else {
-        outputCount++;
-        currentOutputs[verified.code] = (currentOutputs[verified.code] || 0) + verified.grams;
-        if (!verified.priceIgnored && "printed" in verified) finishedValueFils += verified.printed ?? 0;
-      }
-    }
-    finishBatch();
-  }
-
-  for (const entry of normalLabels) {
-    if (entry.confirmed) continue;
-  }
-  const finishedGrams = Object.values(outputGrams).reduce((sum, n) => sum + n, 0);
-  return { issueGrams: issueGrams + normalLabels.reduce((sum, e) => {
-    const v = verifyProductionLabel(e, recipe);
-    return v.ok && e.confirmed && v.code !== recipe.issue.code ? sum + v.grams : sum;
-  }, 0), outputGrams, wastageGrams, finishedGrams, finishedValueFils, pending, errors, batches };
+  const finishedGrams = Object.values(outputGrams).reduce((sum, grams) => sum + grams, 0);
+  return { issueGrams, outputGrams, pairedOutputGrams, wastageGrams, finishedGrams, finishedValueFils, pending, errors, batches };
 }
