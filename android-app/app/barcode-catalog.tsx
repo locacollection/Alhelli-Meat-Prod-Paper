@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../providers/auth-provider";
 import { supabase } from "../lib/supabase";
@@ -27,6 +27,7 @@ export default function BarcodeCatalogScreen() {
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<CatalogResult | null>(null);
+  const [showProductPicker, setShowProductPicker] = useState(false);
 
   const loadProducts = useCallback(async () => {
     if (!supabase || !session?.user) { setProducts([]); setLoading(false); return; }
@@ -122,21 +123,19 @@ export default function BarcodeCatalogScreen() {
         <View style={styles.panel}>
           <Text style={styles.panelTitle}>Find a barcode</Text>
           <Text style={styles.label}>Product</Text>
-          {loading ? <ActivityIndicator color={colors.green} /> : products.length ? (
-            <View style={styles.productList}>
-              {products.map(product => (
-                <Pressable key={product.id} onPress={() => { setSelectedProfileId(product.id); setResult(null); }}
-                  style={[styles.productOption, selectedProfileId === product.id && styles.productSelected]}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.productCode, selectedProfileId === product.id && styles.selectedText]}>{product.item_code}</Text>
-                    <Text style={[styles.productName, selectedProfileId === product.id && styles.selectedText]}>{product.product_name}</Text>
-                  </View>
-                  {selectedProfileId === product.id && <Ionicons name="checkmark-circle" size={19} color="#fff" />}
-                </Pressable>
-              ))}
-            </View>
+          {loading ? (
+            <View style={styles.selectorLoading}><ActivityIndicator color={colors.green} /><Text style={styles.helper}>Loading saved profiles…</Text></View>
+          ) : products.length ? (
+            <Pressable onPress={() => setShowProductPicker(true)} style={styles.productSelector}>
+              <View style={styles.selectorIcon}><Ionicons name="pricetag-outline" size={18} color={colors.green} /></View>
+              <View style={styles.selectorTextWrap}>
+                <Text style={styles.selectorName} numberOfLines={1}>{selectedProfile?.product_name ?? "Select a product"}</Text>
+                <Text style={styles.selectorMeta} numberOfLines={1}>{selectedProfile ? "Item code " + selectedProfile.item_code + " · " + money(selectedProfile.unit_price_fils) + "/kg" : products.length + " saved profiles"}</Text>
+              </View>
+              <Ionicons name="chevron-down" size={19} color={colors.muted} />
+            </Pressable>
           ) : <Text style={styles.body}>No saved learning profiles found. Create a profile in Learning first.</Text>}
-          {selectedProfile && <Text style={styles.helper}>{selectedProfile.review_status.toUpperCase()} · {money(selectedProfile.unit_price_fils)}/kg{selectedProfile.archived_at ? " · Previous price profile" : ""}</Text>}
+          {selectedProfile && <Text style={styles.helper}>{selectedProfile.review_status.toUpperCase()}{selectedProfile.archived_at ? " · Previous price profile" : ""}</Text>}
           <Text style={styles.label}>Weight (kg)</Text>
           <TextInput value={weight} onChangeText={value => { setWeight(value); setResult(null); }} keyboardType="decimal-pad" style={styles.input} placeholder="1.000" placeholderTextColor={colors.muted} />
           <Text style={styles.helper}>Enter the exact printed weight. Allowed range and increments follow the selected profile.</Text>
@@ -164,6 +163,48 @@ export default function BarcodeCatalogScreen() {
         </View>
       )}
     </ScrollView>
+
+      <Modal
+        visible={showProductPicker}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setShowProductPicker(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowProductPicker(false)} />
+          <View style={styles.pickerPanel}>
+            <View style={styles.pickerHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pickerTitle}>Select Product</Text>
+                <Text style={styles.pickerSubtitle}>{products.length} saved profile{products.length === 1 ? "" : "s"}</Text>
+              </View>
+              <Pressable onPress={() => setShowProductPicker(false)} hitSlop={10} style={styles.closePicker}>
+                <Ionicons name="close" size={21} color={colors.ink} />
+              </Pressable>
+            </View>
+            <ScrollView style={styles.pickerList} keyboardShouldPersistTaps="handled">
+              {products.map(product => {
+                const active = selectedProfileId === product.id;
+                return (
+                  <Pressable
+                    key={product.id}
+                    onPress={() => { setSelectedProfileId(product.id); setResult(null); setShowProductPicker(false); }}
+                    style={[styles.pickerOption, active && styles.pickerOptionActive]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.pickerProductName, active && styles.pickerProductNameActive]}>{product.product_name}</Text>
+                      <Text style={[styles.pickerProductMeta, active && styles.pickerProductNameActive]}>Item code {product.item_code} · {money(product.unit_price_fils)}/kg</Text>
+                      <Text style={[styles.pickerProductStatus, active && styles.pickerProductNameActive]}>{product.review_status.toUpperCase()}{product.archived_at ? " · PREVIOUS PRICE" : ""}</Text>
+                    </View>
+                    {active && <Ionicons name="checkmark-circle" size={21} color="#fff" />}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
   );
 }
 
@@ -179,12 +220,25 @@ const styles = StyleSheet.create({
   panelTitle: { color: colors.ink, fontSize: 16, fontWeight: "700", marginBottom: 12 },
   body: { color: colors.muted, fontSize: 12, lineHeight: 18 },
   label: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 10, marginBottom: 6 },
-  productList: { gap: 7, maxHeight: 260 },
-  productOption: { flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, padding: 11, backgroundColor: colors.canvas },
-  productSelected: { backgroundColor: colors.green, borderColor: colors.green },
-  productCode: { color: colors.ink, fontSize: 11, fontWeight: "800" },
-  productName: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  selectedText: { color: "#fff" },
+  selectorLoading: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 9 },
+  productSelector: { minHeight: 62, flexDirection: "row", alignItems: "center", gap: 11, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 11, paddingVertical: 9, backgroundColor: colors.canvas },
+  selectorIcon: { width: 38, height: 38, borderRadius: 11, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
+  selectorTextWrap: { flex: 1 },
+  selectorName: { color: colors.ink, fontSize: 13, fontWeight: "700" },
+  selectorMeta: { color: colors.muted, fontSize: 10, marginTop: 4 },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.48)", justifyContent: "center", padding: 20 },
+  pickerPanel: { maxHeight: "78%", backgroundColor: colors.surface, borderRadius: radius.lg, padding: 16, borderWidth: 1, borderColor: colors.line },
+  pickerHeader: { flexDirection: "row", alignItems: "center", marginBottom: 12 },
+  pickerTitle: { color: colors.ink, fontSize: 18, fontWeight: "800" },
+  pickerSubtitle: { color: colors.muted, fontSize: 11, marginTop: 3 },
+  closePicker: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.canvas, alignItems: "center", justifyContent: "center" },
+  pickerList: { flexGrow: 0 },
+  pickerOption: { flexDirection: "row", alignItems: "center", gap: 10, padding: 13, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, marginTop: 7, backgroundColor: colors.canvas },
+  pickerOptionActive: { backgroundColor: colors.green, borderColor: colors.green },
+  pickerProductName: { color: colors.ink, fontSize: 13, fontWeight: "700" },
+  pickerProductNameActive: { color: "#fff" },
+  pickerProductMeta: { color: colors.muted, fontSize: 10, marginTop: 4 },
+  pickerProductStatus: { color: colors.muted, fontSize: 9, fontWeight: "700", marginTop: 5 },
   input: { minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 13, color: colors.ink, fontSize: 15, backgroundColor: "#fff" },
   helper: { color: colors.muted, fontSize: 10, lineHeight: 16, marginTop: 8 },
   primaryButton: { minHeight: 47, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center", marginTop: 14 },
