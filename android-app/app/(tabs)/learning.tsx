@@ -301,23 +301,25 @@ export default function LearningScreen() {
     try {
       const expectedPrefix = selected.barcode_prefix || (/^\d{4}$/.test(selected.item_code) ? "96" + selected.item_code : "");
       if (!expectedPrefix) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, allowsMultipleSelection: true, selectionLimit: 20 });
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, exif: true, allowsEditing: false, allowsMultipleSelection: true, selectionLimit: 20 });
       if (result.canceled || !result.assets?.length) { setSampleMessage(""); return; }
       setTrainingPhotos(result.assets.map(asset => asset.uri));
       const detectedLabels: Array<{ barcode: string; photoUri: string }> = [];
       for (let i=0;i<result.assets.length;i++) {
         const asset=result.assets[i];
         setSampleMessage("Finding PLU " + selected.item_code + " labels in sheet " + (i+1) + " of " + result.assets.length + "…");
-        const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height, undefined, expectedPrefix);
+        const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height, undefined, expectedPrefix, Number(asset.exif?.Orientation ?? 1));
         detectedLabels.push(...detected);
       }
 
       const reviewed: Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }> = [];
       const accepted: LearningSample[] = [];
+      let skippedOtherPrice = 0;
+      let skippedUnverified = 0;
       for (let i=0;i<detectedLabels.length;i++) {
         const item = detectedLabels[i];
-        setSampleMessage("Reading matching PLU " + selected.item_code + " label " + (i+1) + " of " + detectedLabels.length + "…");
-        let grams: number | null = null, total: number | null = null, status = "Needs manual review";
+        setSampleMessage("Checking PLU " + selected.item_code + " and BD " + money(selected.unit_price_fils) + "/kg label " + (i+1) + " of " + detectedLabels.length + "…");
+        let grams: number | null = null, total: number | null = null;
         try {
           const ocr = await TextRecognition.recognize(item.photoUri);
           grams = readPrintedAmount(ocr.text, "weight");
@@ -325,20 +327,23 @@ export default function LearningScreen() {
           const printedTotal = readPrintedAmount(ocr.text, "total");
           total = printedTotal ?? barcodePrice;
           if (barcodePrice !== null && printedTotal !== null && barcodePrice !== printedTotal) {
-            status = "Printed total does not match the barcode price";
-          } else if (grams !== null && total !== null) {
-            const checked = checkLearningSample({ barcode: item.barcode, weight_grams: grams, total_price_fils: total }, selected);
-            if (checked.ok) {
-              accepted.push({ barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price });
-              status = "Ready to save";
-            } else status = checked.reason;
-          } else {
-            status = grams === null ? "Weight not read clearly" : "Total not read clearly";
+            skippedOtherPrice++;
+            continue;
           }
+          if (grams === null || total === null) {
+            skippedUnverified++;
+            continue;
+          }
+          const checked = checkLearningSample({ barcode: item.barcode, weight_grams: grams, total_price_fils: total }, selected);
+          if (!checked.ok) {
+            skippedOtherPrice++;
+            continue;
+          }
+          accepted.push({ barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price });
+          reviewed.push({ ...item, weight_grams: grams, total_price_fils: total, status: "Ready to save" });
         } catch {
-          status = "Could not read label text";
+          skippedUnverified++;
         }
-        reviewed.push({ ...item, weight_grams: grams, total_price_fils: total, status });
       }
 
       const uniqueNew: LearningSample[] = [];
@@ -373,14 +378,14 @@ export default function LearningScreen() {
         if (updateError) throw updateError;
         await loadProfiles(true);
         setSampleMessage(uniqueNew.length + " sample(s) saved automatically for PLU " + selected.item_code +
-          ". " + (reviewed.length - accepted.length) + " label(s) need manual review or were invalid. " +
+          ". Skipped " + skippedOtherPrice + " same-PLU label(s) printed at a different unit price and " + skippedUnverified + " unreadable label(s). " +
           (analysis.error || "Training status: " + statusLabel(analysis.status) + ".") +
           " Labels from other PLUs were skipped.");
       } else {
         setSampleMessage(accepted.length
           ? "All " + accepted.length + " valid label(s) for PLU " + selected.item_code + " were already saved. No duplicates were added. Other PLUs were skipped."
-          : reviewed.length
-            ? "Found " + reviewed.length + " label(s) for PLU " + selected.item_code + ", but none passed the automatic checks. Select a label below to review it. Other PLUs were skipped."
+          : detectedLabels.length
+            ? "No labels matched PLU " + selected.item_code + " at " + money(selected.unit_price_fils) + "/kg. Skipped " + skippedOtherPrice + " label(s) from other price versions and " + skippedUnverified + " unreadable label(s)."
             : "No labels for PLU " + selected.item_code + " were found in the selected sheets. Other PLUs were skipped.");
       }
       setTrainingCodes(reviewed);
