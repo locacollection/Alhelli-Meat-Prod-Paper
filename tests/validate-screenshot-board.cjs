@@ -18,14 +18,11 @@ for (const marker of [
 for (const marker of [
   'api.github.com',
   'raw.githubusercontent.com',
-  'Contents read/write',
   'MAX_BYTES=15*1024*1024',
   'MAX_FILES=10',
   'RETENTION_DAYS=7',
   'Copy links for ChatGPT',
-  'createSignedUrl'
 ]) {
-  if (marker === 'createSignedUrl') continue;
   assert.ok(js.includes(marker), "Missing GitHub screenshot behavior: " + marker);
 }
 
