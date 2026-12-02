@@ -30,20 +30,14 @@ export function buildProductionPaperPayload(
   if (totals.pending > 0 || totals.errors.length > 0) {
     throw new Error("Resolve all label reviews and input/output pairing errors before saving.");
   }
-  if (totals.issueGrams <= 0 || totals.finishedGrams <= 0) {
-    throw new Error("The paper needs both source weight and finished-product weight.");
+  if (totals.finishedGrams <= 0) {
+    throw new Error("The paper needs at least one confirmed finished-product label.");
   }
-  if (totals.issueGrams !== totals.finishedGrams + totals.wastageGrams) {
-    throw new Error("Source weight must equal finished weight plus wastage.");
-  }
-  if (recipe.outputs.length !== 2) {
-    throw new Error("The current production paper format requires exactly two finished-product outputs.");
+  if (totals.issueGrams !== totals.pairedOutputGrams + totals.wastageGrams) {
+    throw new Error("Paired input weight must equal its paired output weight plus wastage.");
   }
   const mincedOutput = recipe.outputs.find(output => /minced/i.test(output.name));
   const bonelessOutput = recipe.outputs.find(output => /without bone|boneless/i.test(output.name));
-  if (!mincedOutput || !bonelessOutput) {
-    throw new Error("The selected recipe must identify both minced and without-bone outputs.");
-  }
 
   const recipeDetails = {
     issue: { code: recipe.issue.code, name: recipe.issue.name },
@@ -62,8 +56,11 @@ export function buildProductionPaperPayload(
       weight_grams: verified.grams,
       unit_price_fils: "unit" in verified ? verified.unit : null,
       price_fils: "printed" in verified ? verified.printed : null,
-      source: entry.kind === "input" ? "bone" : "normal",
+      source: verified.code === recipe.issue.code ? "bone" : "normal",
       sheet_id: String(entry.sheetId || "").slice(0, 100),
+      sheet_column: entry.sheetColumn ?? null,
+      sheet_row: entry.sheetRow ?? null,
+      sheet_order: entry.sheetOrder ?? null,
       recipe: recipeDetails
     };
   });
@@ -75,8 +72,8 @@ export function buildProductionPaperPayload(
     staff_name: details.staffName.trim(),
     paper_reference: details.reference.trim(),
     issue_weight_grams: totals.issueGrams,
-    minced_weight_grams: totals.outputGrams[mincedOutput.code] || 0,
-    boneless_weight_grams: totals.outputGrams[bonelessOutput.code] || 0,
+    minced_weight_grams: mincedOutput ? totals.outputGrams[mincedOutput.code] || 0 : 0,
+    boneless_weight_grams: bonelessOutput ? totals.outputGrams[bonelessOutput.code] || 0 : 0,
     wastage_weight_grams: totals.wastageGrams,
     finished_value_fils: totals.finishedValueFils,
     label_count: labelDetails.length,
