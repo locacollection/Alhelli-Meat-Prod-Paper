@@ -530,8 +530,11 @@ const samePortion=groupBoneSheetRows([
   scanEntry("6780",2500,"bone","one"),
   scanEntry("6781",1000,"bone","one")
 ].map((entry,index)=>({entry,index})));
-assert.equal(samePortion.length,1);
-assert.equal(samePortion[0].rows.length,3);
+assert.equal(samePortion.length,2,
+  "One input may pair with only one output; an extra output remains standalone");
+assert.equal(samePortion[0].rows.length,2);
+assert.equal(samePortion[1].unpaired,true);
+assert.equal(samePortion[1].rows.length,1);
 
 const reversePhotoName="IMG_20261115_154319_139.jpg",reverseSheetId="photo-reversed";
 const reverseRows=[
