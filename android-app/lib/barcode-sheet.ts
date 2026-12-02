@@ -169,16 +169,19 @@ export async function scanAndCropSheetLabels(
       try {
         const rotated = turn === 0
           ? { uri: scanUri, width: imageWidth, height: imageHeight }
-          : await ImageManipulator.manipulateAsync(scanUri, [{ rotate: turn === 1 ? 90 : 180 }], {
+          : await ImageManipulator.manipulateAsync(scanUri, [{ rotate: turn === 1 ? 90 : turn === 3 ? 270 : 180 }], {
               compress: 1, format: ImageManipulator.SaveFormat.JPEG
             });
         const b = detection.bounds;
         const box: Bounds = turn === 0 ? b : turn === 1
           ? { x: imageHeight - b.y - b.height, y: b.x, width: b.height, height: b.width }
-          : { x: imageWidth - b.x - b.width, y: imageHeight - b.y - b.height, width: b.width, height: b.height };
+          : turn === 3
+            ? { x: b.y, y: imageWidth - b.x - b.width, width: b.height, height: b.width }
+            : { x: imageWidth - b.x - b.width, y: imageHeight - b.y - b.height, width: b.width, height: b.height };
         const neighbours = allBounds.map(other => {
           if (other === b) return box;
           if (turn === 1) return { x: imageHeight - other.y - other.height, y: other.x, width: other.height, height: other.width };
+          if (turn === 3) return { x: other.y, y: imageWidth - other.x - other.width, width: other.height, height: other.width };
           if (turn === 2) return { x: imageWidth - other.x - other.width, y: imageHeight - other.y - other.height, width: other.width, height: other.height };
           return other;
         });
