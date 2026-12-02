@@ -27,7 +27,7 @@ for (const marker of [
   'reference_screenshots_select_own',
   'reference_screenshots_insert_own',
   'reference_screenshots_delete_own',
-  'public = false'
+  'public=false'
 ]) assert.ok(sql.includes(marker), "Missing private storage policy: " + marker);
 
 assert.ok(!js.includes("service_role"), "Browser code must not contain a service role key.");
