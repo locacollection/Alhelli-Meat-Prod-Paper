@@ -372,7 +372,7 @@ export default function ProductionScreen() {
     const resolvedUnit = isInput ? "" : inferred?.unit || "";
     const resolvedPrinted = isInput ? "" : inferred?.printed || "";
     if (!isInput && !resolvedWeight) {
-      setMessage("This barcode does not identify one unique weight. Use Take sheet photo or Choose photo so Production Paper can read the sticker's printed weight.");
+      setMessage("The encoded total price does not identify one unique weight and saved price version. Correct the saved price versions before continuing.");
       return;
     }
 
@@ -396,10 +396,8 @@ export default function ProductionScreen() {
     setEntries(current => [...current, entry]);
     setNextId(n => n + 1);
     setMessage(isInput
-      ? "Input label added. Enter and verify its printed weight before confirming."
-      : inferred?.weight
-        ? "Barcode matched one unique saved price and weight. Review the detected weight, then confirm the label."
-        : "Label added. Weight was checked against the barcode and saved price versions. Review and confirm it below.");
+      ? "Input label added. Enter its printed weight before confirming."
+      : "Weight, unit price and total were filled automatically from the barcode's encoded total price. Confirm the label.");
     resetLabelFields();
   }
 
@@ -470,9 +468,15 @@ export default function ProductionScreen() {
     if (!selectedRecipe) return;
     const validation = verifyProductionLabel(entry, selectedRecipe);
     if (!validation.ok) { setMessage(validation.reason); return; }
-    setEntries(current => current.map(item => item.id === entry.id ? { ...item, confirmed: true } : item));
+    // Persist the freshly decoded barcode values before confirming. This also
+    // repairs stale values already present in an older in-progress paper.
+    setEntries(current => current.map(item => item.id === entry.id
+      ? validation.priceIgnored
+        ? { ...item, confirmed: true }
+        : { ...item, weight: formatKg(validation.grams), unit: formatMoney(validation.unit), printed: formatMoney(validation.printed), kind: "normal", confirmed: true }
+      : item));
     setSavedPaperId(null);
-    setMessage("Label confirmed and included in the production totals.");
+    setMessage("Weight, unit price and total were written automatically from the barcode's encoded total price. Label confirmed.");
   }
 
   function clearPaper() {
@@ -744,11 +748,11 @@ export default function ProductionScreen() {
                               {entry.confirmed ? "Confirmed for production" : (entry.weight || entry.unit || entry.printed) ? "Predicted values · Review required" : "Unconfirmed · Values not detected"}
                             </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
-                            {!entry.confirmed && <Text style={styles.helper}>Compare detected values with the physical sticker. Confirming moves this label to Confirmed and advances the queue.</Text>}
+                            {!entry.confirmed && <Text style={styles.helper}>{entry.kind === "input" ? "Enter the printed input weight. Output labels are decoded automatically from their encoded total price." : "Weight, unit price and total are calculated automatically from the barcode. No manual editing is needed."}</Text>}
                             {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
                             <View style={styles.labelActions}>
                               {!entry.confirmed && <Pressable onPress={() => confirmLabel(entry)}><Text style={styles.confirmText}>Confirm label</Text></Pressable>}
-                              <Pressable onPress={() => editLabel(entry)} hitSlop={8}><Text style={styles.editText}>Edit</Text></Pressable>
+                              {entry.kind === "input" && <Pressable onPress={() => editLabel(entry)} hitSlop={8}><Text style={styles.editText}>Enter weight</Text></Pressable>}
                             </View>
                           </View>
                           <Pressable onPress={() => { setEntries(current => current.filter(item => item.id !== entry.id)); setSavedPaperId(null); }} hitSlop={10}>
@@ -839,7 +843,7 @@ export default function ProductionScreen() {
             {editingEntry?.photoUri ? <Image source={{ uri: editingEntry.photoUri }} style={styles.editStickerPreview} resizeMode="contain" /> : null}
             <View style={styles.editInstructions}>
               <Ionicons name="information-circle-outline" size={20} color={colors.green} />
-              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Output weight, unit price and total are recalculated from the barcode. Confirmation is blocked unless exactly one saved unit-price version and one weight match. Printed weight cannot be used to override an ambiguous barcode. Input labels need their printed weight entered manually, and it must match the barcode total and exactly one saved price version.</Text>
+              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Input labels require their printed weight. Output labels are calculated automatically from the encoded total price and cannot be manually edited.</Text>
             </View>
             {editingEntry?.kind === "input" && <>
               <Text style={styles.editFieldLabel}>Input printed weight (kg)</Text>
