@@ -15,7 +15,7 @@ const referenced=[...src.matchAll(/\$\("([^"]+)"\)/g)].map(x=>x[1]);
 const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);
 for(const id of referenced)assert.ok(ids.includes(id),"Missing price manager field "+id);
 assert.ok(html.includes('barcode-learning-price.js?v=separate-workflows-1'));
-assert.ok(main.includes(".filter(p=>!p.archived_at)"),"Old price versions must not appear in Barcode Learning");
+assert.ok(main.includes("const archived=!!active?.archived_at")&&main.includes("busy||archived"),"Previous price profiles remain reviewable but cannot receive new labels");
 assert.ok(predictor.includes(".filter(p=>!p.archived_at)"),"Old prices must not appear in Predictor");
 assert.ok(checker.includes(".filter(p=>!p.archived_at)"),"Old prices must not appear in Weight & Price Checker");
 assert.ok(sql.includes("SECURITY INVOKER")&&sql.includes("FOR UPDATE"));
