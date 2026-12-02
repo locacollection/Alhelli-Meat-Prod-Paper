@@ -51,8 +51,13 @@ export function decodeLearningBarcodePrice(value: string, patternMode: string): 
   const price = Number(barcode.slice(7, 12));
   if (!Number.isSafeInteger(price) || price <= 0) return null;
   if (patternMode === "price5_unverified") return price;
-  if (learningPriceVerifier(price) !== Number(barcode[6])) return null;
-  return price;
+  // Legacy profiles may have an empty/unknown mode even though their saved
+  // barcode family uses the verified five-digit total layout. Safely infer
+  // that layout only when its internal verifier matches the encoded digit.
+  if (patternMode === "price5_verified" || !patternMode || patternMode === "unknown") {
+    return learningPriceVerifier(price) === Number(barcode[6]) ? price : null;
+  }
+  return null;
 }
 
 export function learningPriceVerifier(fils: number): number | null {

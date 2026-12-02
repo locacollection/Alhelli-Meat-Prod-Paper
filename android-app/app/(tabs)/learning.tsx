@@ -214,10 +214,18 @@ export default function LearningScreen() {
       if (typeof data !== "string" || !data) {
         throw new Error("The database did not return the new price profile.");
       }
-      // A price version uses the same label family as its previous price.
-      // Carry the trained prefix and encoding mode forward before scanning.
+      // A price version must retain the previous label family. Older profiles
+      // may not have barcode_prefix populated, so recover it from a saved
+      // confirmed barcode before falling back to the standard EAN prefix + PLU.
+      const sourceExample = examples.find(example => example.profile_id === sourceProfile.id);
+      const derivedPrefix = sourceProfile.barcode_prefix ||
+        (sourceExample?.barcode ? sourceExample.barcode.slice(0, 6) : "") ||
+        (/^\\d{4}$/.test(sourceProfile.item_code) ? "96" + sourceProfile.item_code : "");
       const { error: prefixError } = await supabase.from("barcode_learning_profiles")
-        .update({ barcode_prefix: sourceProfile.barcode_prefix, pattern_mode: sourceProfile.pattern_mode })
+        .update({
+          barcode_prefix: derivedPrefix,
+          pattern_mode: sourceProfile.pattern_mode || "unknown"
+        })
         .eq("id", data).eq("owner_id", session.user.id);
       if (prefixError) throw prefixError;
 
