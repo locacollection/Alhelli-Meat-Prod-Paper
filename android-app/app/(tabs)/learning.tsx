@@ -4,6 +4,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
+import TextRecognition from "@react-native-ml-kit/text-recognition";
 import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
@@ -276,6 +277,14 @@ export default function LearningScreen() {
     return Number.isSafeInteger(result) ? result : null;
   }
 
+  function readPrintedWeightGrams(text: string): number | null {
+    const normalized = String(text || "").replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/٫/g, ".").replace(/,/g, ".");
+    const match = normalized.match(/(?:NET\\s*)?(?:WEIGHT|WT|الوزن)[^0-9]{0,28}(\\d{1,2}\\.\\d{3})/i) || normalized.match(/(\\d{1,2}\\.\\d{3})\\s*(?:KG|KGS|كغ)/i);
+    if (!match) return null;
+    const [whole, fraction] = match[1].split(".");
+    const grams = Number(whole) * 1000 + Number(fraction);
+    return Number.isSafeInteger(grams) && grams > 0 ? grams : null;
+  }
   async function scanTrainingPhotos() {
     if (trainingScanBusy || !selected) return;
     setTrainingScanBusy(true);
@@ -304,24 +313,34 @@ export default function LearningScreen() {
         const total = decodeLearningBarcodePrice(item.barcode, selected.pattern_mode);
         if (total === null) {
           skippedUnverified++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: null, status: "Barcode price not decoded; edit if this is the correct label" });
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: null, status: "Barcode price not decoded; edit to correct manually" });
           continue;
         }
-        // EAN-13 encodes the total. Recover the weight from the selected
-        // price version, then validate the rounded amount and weight step.
+        // Barcode supplies PLU and encoded total. OCR is used only to verify
+        // the printed weight, which is essential to distinguish price versions.
         const rawGrams = total * 1000 / selected.unit_price_fils;
-        const grams = Math.round(rawGrams / selected.weight_step_grams) * selected.weight_step_grams;
-        const checked = checkLearningSample({ barcode: item.barcode, weight_grams: grams, total_price_fils: total }, selected);
+        const suggestedGrams = Math.round(rawGrams / selected.weight_step_grams) * selected.weight_step_grams;
+        let printedGrams: number | null = null;
+        try {
+          const recognized = await TextRecognition.recognize(item.photoUri);
+          printedGrams = readPrintedWeightGrams(recognized.text);
+        } catch { /* Leave the label for manual correction if OCR is unavailable. */ }
+        if (printedGrams === null) {
+          skippedUnverified++;
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: total, status: "Printed weight unread; edit before confirming" });
+          continue;
+        }
+        const checked = checkLearningSample({ barcode: item.barcode, weight_grams: printedGrams, total_price_fils: total }, selected);
         if (!checked.ok) {
           skippedOtherPrice++;
           continue;
         }
         accepted.push({ barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price });
-        reviewed.push({ ...item, weight_grams: checked.weight, total_price_fils: checked.price, status: "Ready to save" });
+        reviewed.push({ ...item, weight_grams: checked.weight, total_price_fils: checked.price, status: "Ready for confirmation" });
       }
 
       // Prepare suggestions only. Each label requires explicit confirmation.
-      for (const item of reviewed) { if (item.status === "Ready to save") item.status = "Awaiting confirmation"; }
+      for (const item of reviewed) { if (item.status === "Ready for confirmation") item.status = "Awaiting confirmation"; }
       setSampleMessage(reviewed.length
         ? "Found " + reviewed.length + " matching label(s). Review each crop and press Confirm to save it. The barcode encodes PLU and total, not printed weight or unit price, so compare the calculated weight with the sticker."
         : "No labels could be prepared for PLU " + selected.item_code + ". Skipped " + skippedOtherPrice + " price-mismatch labels and " + skippedUnverified + " unreadable barcodes.");
