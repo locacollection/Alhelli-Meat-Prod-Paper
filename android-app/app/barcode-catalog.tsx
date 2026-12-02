@@ -5,7 +5,7 @@ import { useAuth } from "../providers/auth-provider";
 import { supabase } from "../lib/supabase";
 import { colors, radius, spacing } from "../theme";
 
-type Product = { id: string; item_code: string; product_name: string; unit_price_fils: number; weight_step_grams: number; review_status: string; archived_at: string | null };
+type Product = { id: string; item_code: string; product_name: string; unit_price_fils: number; weight_step_grams: number; review_status: string; archived_at: string | null; price_version: number };
 type CatalogResult = {
   ean13: string;
   weight_grams: number;
@@ -16,6 +16,7 @@ type CatalogResult = {
 };
 
 const money = (fils: number) => (Number(fils) / 1000).toFixed(3) + " BD";
+const cleanProductName = (name: string) => name.replace(/\\s+\\(\\d+\\.\\d{3} BD\\)$/, "").trim();
 const kg = (grams: number) => (Number(grams) / 1000).toFixed(3) + " kg";
 
 export default function BarcodeCatalogScreen() {
@@ -35,7 +36,7 @@ export default function BarcodeCatalogScreen() {
     try {
       const { data, error: queryError } = await supabase
         .from("barcode_learning_profiles")
-        .select("id,item_code,product_name,unit_price_fils,weight_step_grams,review_status,archived_at")
+        .select("id,item_code,product_name,unit_price_fils,weight_step_grams,review_status,archived_at,price_version")
         .eq("owner_id", session.user.id)
         .order("archived_at", { ascending: true, nullsFirst: true })
         .order("product_name", { ascending: true });
@@ -130,8 +131,8 @@ export default function BarcodeCatalogScreen() {
             <Pressable onPress={() => setShowProductPicker(true)} style={styles.productSelector}>
               <View style={styles.selectorIcon}><Ionicons name="pricetag-outline" size={18} color={colors.green} /></View>
               <View style={styles.selectorTextWrap}>
-                <Text style={styles.selectorName} numberOfLines={1}>{selectedProfile?.product_name ?? "Select a product"}</Text>
-                <Text style={styles.selectorMeta} numberOfLines={1}>{selectedProfile ? "Item code " + selectedProfile.item_code + " · " + money(selectedProfile.unit_price_fils) + "/kg" : products.length + " saved profiles"}</Text>
+                <Text style={styles.selectorName} numberOfLines={1}>{selectedProfile ? cleanProductName(selectedProfile.product_name) : "Select a product"}</Text>
+                <Text style={styles.selectorMeta} numberOfLines={1}>{selectedProfile ? "PLU " + selectedProfile.item_code + " · Price " + selectedProfile.price_version + " · " + money(selectedProfile.unit_price_fils) + "/kg" : products.length + " saved price versions"}</Text>
               </View>
               <Ionicons name="chevron-down" size={19} color={colors.muted} />
             </Pressable>
@@ -178,7 +179,7 @@ export default function BarcodeCatalogScreen() {
             <View style={styles.pickerHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.pickerTitle}>Select Product</Text>
-                <Text style={styles.pickerSubtitle}>{products.length} saved profile{products.length === 1 ? "" : "s"}</Text>
+                <Text style={styles.pickerSubtitle}>{products.length} saved price version{products.length === 1 ? "" : "s"}</Text>
               </View>
               <Pressable onPress={() => setShowProductPicker(false)} hitSlop={10} style={styles.closePicker}>
                 <Ionicons name="close" size={21} color={colors.ink} />
@@ -194,8 +195,8 @@ export default function BarcodeCatalogScreen() {
                     style={[styles.pickerOption, active && styles.pickerOptionActive]}
                   >
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.pickerProductName, active && styles.pickerProductNameActive]}>{product.product_name}</Text>
-                      <Text style={[styles.pickerProductMeta, active && styles.pickerProductNameActive]}>Item code {product.item_code} · {money(product.unit_price_fils)}/kg</Text>
+                      <Text style={[styles.pickerProductName, active && styles.pickerProductNameActive]}>{cleanProductName(product.product_name)}</Text>
+                      <Text style={[styles.pickerProductMeta, active && styles.pickerProductNameActive]}>PLU {product.item_code} · Price {product.price_version} · {money(product.unit_price_fils)}/kg</Text>
                       <Text style={[styles.pickerProductStatus, active && styles.pickerProductNameActive]}>{product.review_status.toUpperCase()}{product.archived_at ? " · PREVIOUS PRICE" : ""}</Text>
                     </View>
                     {active && <Ionicons name="checkmark-circle" size={21} color="#fff" />}
