@@ -9,7 +9,7 @@ for(const file of ["fish-production.html","fish-production.css","fish-core.js","
   assert.ok(workflow.includes(file),"Missing deploy file "+file);
 }
 assert.ok(main.includes('href="./fish-production.html"'));
-assert.ok(fishPage.includes('src="fish-core.js?v=fish-1"'));
+assert.ok(fishPage.includes('src="fish-core.js?v=fish-1g-weights-2"'));
 assert.ok(fishPage.includes('src="barcode-learning-core.js?v=learning-1"'));
 assert.ok(fishPage.includes('src="fish-barcode-samples.js?v=fish-samples-1"'));
 assert.ok(fishPage.includes('src="fish-production.js?v=fish-samples-3"'));
