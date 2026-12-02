@@ -126,50 +126,62 @@ export async function scanAndCropSheetLabels(
   }
   imageWidth = uprightWidth;
   imageHeight = uprightHeight;
-  const detections: Array<{ barcode: string; bounds: Bounds }> = [];
-  const addDetections = async (scanUri: string, offsetX: number, offsetY: number, scaleX: number, scaleY: number) => {
-    const items = await readDetections(scanUri);
-    for (const item of items) {
-      if (item.format !== 32) continue;
-      const barcode = String(item.rawValue || item.value || "").replace(/\s/g, "");
-      const box = item.boundingBox;
-      if (!/^\d{13}$/.test(barcode) || (expectedPrefix && !barcode.startsWith(expectedPrefix)) || !box || !Number.isFinite(box.x) || !Number.isFinite(box.y) || box.width <= 0 || box.height <= 0) continue;
-      const bounds = { x: offsetX + box.x * scaleX, y: offsetY + box.y * scaleY, width: box.width * scaleX, height: box.height * scaleY };
-      if (!detections.some(existing => existing.barcode === barcode && overlapsSameBarcode(existing.bounds, bounds))) detections.push({ barcode, bounds });
+  const scanOrientation = async (sourceUri: string, sourceWidth: number, sourceHeight: number) => {
+    const detections: Array<{ barcode: string; bounds: Bounds }> = [];
+    const addDetections = async (tileUri: string, offsetX: number, offsetY: number, scaleX: number, scaleY: number) => {
+      const items = await readDetections(tileUri);
+      for (const item of items) {
+        if (item.format !== 32) continue;
+        const barcode = String(item.rawValue || item.value || "").replace(/\s/g, "");
+        const box = item.boundingBox;
+        if (!/^\d{13}$/.test(barcode) || (expectedPrefix && !barcode.startsWith(expectedPrefix)) || !box || !Number.isFinite(box.x) || !Number.isFinite(box.y) || box.width <= 0 || box.height <= 0) continue;
+        const bounds = { x: offsetX + box.x * scaleX, y: offsetY + box.y * scaleY, width: box.width * scaleX, height: box.height * scaleY };
+        if (!detections.some(existing => existing.barcode === barcode && overlapsSameBarcode(existing.bounds, bounds))) detections.push({ barcode, bounds });
+      }
+    };
+    await addDetections(sourceUri, 0, 0, 1, 1);
+    for (let row = 0; row < 2; row++) for (let column = 0; column < 2; column++) {
+      const originX = Math.floor(column * sourceWidth / 2), originY = Math.floor(row * sourceHeight / 2);
+      const width = Math.max(1, Math.ceil((column + 1) * sourceWidth / 2) - originX);
+      const height = Math.max(1, Math.ceil((row + 1) * sourceHeight / 2) - originY);
+      try {
+        const tile = await ImageManipulator.manipulateAsync(sourceUri, [{ crop: { originX, originY, width, height } }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
+        await addDetections(tile.uri, originX, originY, width / tile.width, height / tile.height);
+      } catch { /* Continue with other tiles. */ }
     }
+    const horizontal = detections.filter(item => item.bounds.width >= item.bounds.height * 1.15).length;
+    const vertical = detections.filter(item => item.bounds.height >= item.bounds.width * 1.15).length;
+    return { uri: sourceUri, width: sourceWidth, height: sourceHeight, detections, score: detections.length * 100 + horizontal * 10 - vertical * 10 };
   };
-  await addDetections(scanUri, 0, 0, 1, 1);
-  for (let row = 0; row < 2; row++) for (let column = 0; column < 2; column++) {
-    const originX = Math.floor(column * imageWidth / 2), originY = Math.floor(row * imageHeight / 2);
-    const width = Math.max(1, Math.ceil((column + 1) * imageWidth / 2) - originX);
-    const height = Math.max(1, Math.ceil((row + 1) * imageHeight / 2) - originY);
+  // Try all quarter-turns. Prefer the orientation in which the EANs are
+  // horizontal; label crops are defined relative to a horizontal barcode.
+  const candidates = [];
+  let orientedUri = scanUri, orientedWidth = imageWidth, orientedHeight = imageHeight;
+  for (const degrees of [0, 90, 270, 180]) {
     try {
-      const tile = await ImageManipulator.manipulateAsync(scanUri, [{ crop: { originX, originY, width, height } }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
-      await addDetections(tile.uri, originX, originY, width / tile.width, height / tile.height);
-    } catch { /* Continue with other tiles. */ }
+      let candidateUri = scanUri, candidateWidth = imageWidth, candidateHeight = imageHeight;
+      if (degrees) {
+        const rotated = await ImageManipulator.manipulateAsync(scanUri, [{ rotate: degrees }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
+        candidateUri = rotated.uri; candidateWidth = rotated.width; candidateHeight = rotated.height;
+      }
+      const candidate = await scanOrientation(candidateUri, candidateWidth, candidateHeight);
+      candidates.push(candidate);
+    } catch { /* Try the remaining orientations. */ }
   }
+  candidates.sort((a, b) => b.score - a.score);
+  const best = candidates[0];
+  const detections = best?.detections ?? [];
+  if (best) { orientedUri = best.uri; orientedWidth = best.width; orientedHeight = best.height; }
+  imageWidth = orientedWidth; imageHeight = orientedHeight;
   const cropped: CroppedSheetLabel[] = [];
   const allBounds = detections.map(item => item.bounds);
   onProgress?.({ phase: "detected", detections: detections.map(item => ({ barcode: item.barcode, bounds: item.bounds })) });
   for (let index = 0; index < detections.length; index++) {
     const detection = detections[index];
-    onProgress?.({
-      phase: "cropping",
-      current: index + 1,
-      total: detections.length,
-      barcode: detection.barcode,
-      bounds: detection.bounds
-    });
+    onProgress?.({ phase: "cropping", current: index + 1, total: detections.length, barcode: detection.barcode, bounds: detection.bounds });
     const crop = labelCropRegion(imageWidth, imageHeight, detection.bounds, allBounds);
     try {
-      const sticker = await ImageManipulator.manipulateAsync(scanUri, [{
-        crop: {
-          originX: crop.originX,
-          originY: crop.originY,
-          width: crop.width,
-          height: crop.height
-        }
-      }], { compress: 0.92, format: ImageManipulator.SaveFormat.JPEG });
+      const sticker = await ImageManipulator.manipulateAsync(orientedUri, [{ crop: { originX: crop.originX, originY: crop.originY, width: crop.width, height: crop.height } }], { compress: 0.92, format: ImageManipulator.SaveFormat.JPEG });
       cropped.push({ barcode: detection.barcode, photoUri: sticker.uri });
     } catch { /* Never attach the full sheet as a fallback crop. */ }
   }
