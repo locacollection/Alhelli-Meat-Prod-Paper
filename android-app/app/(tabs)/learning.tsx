@@ -4,11 +4,12 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
+import TextRecognition from "@react-native-ml-kit/text-recognition";
 import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import { colors, radius, spacing } from "../../theme";
-import { analyzeLearning, checkLearningSample, type LearningSample } from "../../lib/barcode-learning-core";
+import { analyzeLearning, checkLearningSample, learningPriceVerifier, type LearningSample } from "../../lib/barcode-learning-core";
 
 type Profile = {
   id: string;
@@ -79,7 +80,7 @@ export default function LearningScreen() {
   const [sampleMessage, setSampleMessage] = useState("");
   const [showSavedExamples, setShowSavedExamples] = useState(false);
   const [trainingPhotos, setTrainingPhotos] = useState<string[]>([]);
-  const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string }>>([]);
+  const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }>>([]);
   const [trainingScanBusy, setTrainingScanBusy] = useState(false);
 
   const loadProfiles = useCallback(async (manual = false) => {
@@ -273,23 +274,112 @@ export default function LearningScreen() {
     return Number.isSafeInteger(result) ? result : null;
   }
 
+  function readPrintedAmount(text: string, kind: "weight" | "total"): number | null {
+    const normalized = String(text || "")
+      .replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+      .replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+      .replace(/[٫，]/g, ".")
+      .replace(/\u00a0/g, " ");
+    const expression = kind === "weight"
+      ? /(?:NET\s*)?WEIGHT|\bWT\b|الوزن/i
+      : /TOTAL\s*(?:PRICE)?|إجمالي\s*السعر/i;
+    const match = normalized.match(new RegExp(expression.source + "[^0-9]{0,28}(\\d{1,3}[.,]\\d{3})", "i"));
+    return match ? parseMilliAmount(match[1]) : null;
+  }
+
+  function barcodeTotalPrice(barcode: string): number | null {
+    const digits = barcode.replace(/\D/g, "");
+    if (!/^\d{13}$/.test(digits)) return null;
+    const price = Number(digits.slice(7, 12));
+    return Number(digits[6]) === learningPriceVerifier(price) ? price : null;
+  }
+
   async function scanTrainingPhotos() {
-    if (trainingScanBusy) return;
-    setTrainingScanBusy(true); setSampleMessage("Select label photographs…");
+    if (trainingScanBusy || !selected) return;
+    setTrainingScanBusy(true);
+    setSampleMessage("Select one or more label sheets…");
     try {
+      const expectedPrefix = selected.barcode_prefix || (/^\d{4}$/.test(selected.item_code) ? "96" + selected.item_code : "");
+      if (!expectedPrefix) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, allowsMultipleSelection: true, selectionLimit: 20 });
       if (result.canceled || !result.assets?.length) { setSampleMessage(""); return; }
       setTrainingPhotos(result.assets.map(asset => asset.uri));
-      const candidates: Array<{ barcode: string; photoUri: string }> = [];
+      const detectedLabels: Array<{ barcode: string; photoUri: string }> = [];
       for (let i=0;i<result.assets.length;i++) {
         const asset=result.assets[i];
-        setSampleMessage("Scanning training photo "+(i+1)+" of "+result.assets.length+"…");
-        const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height);
-        for (const item of detected) candidates.push({ barcode: item.barcode, photoUri: item.photoUri });
+        setSampleMessage("Finding PLU " + selected.item_code + " labels in sheet " + (i+1) + " of " + result.assets.length + "…");
+        const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height, undefined, expectedPrefix);
+        detectedLabels.push(...detected);
       }
-      setTrainingCodes(candidates);
-      setSampleBarcode(candidates[0]?.barcode ?? "");
-      setSampleMessage(candidates.length ? candidates.length+" barcode(s) found. Select one, then enter its printed weight and total price to save a confirmed training sample." : "No EAN-13 barcodes found in those photos.");
+
+      const reviewed: Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }> = [];
+      const accepted: LearningSample[] = [];
+      for (let i=0;i<detectedLabels.length;i++) {
+        const item = detectedLabels[i];
+        setSampleMessage("Reading matching PLU " + selected.item_code + " label " + (i+1) + " of " + detectedLabels.length + "…");
+        let grams: number | null = null, total: number | null = null, status = "Needs manual review";
+        try {
+          const ocr = await TextRecognition.recognize(item.photoUri);
+          grams = readPrintedAmount(ocr.text, "weight");
+          total = barcodeTotalPrice(item.barcode) ?? readPrintedAmount(ocr.text, "total");
+          if (grams !== null && total !== null) {
+            const checked = checkLearningSample({ barcode: item.barcode, weight_grams: grams, total_price_fils: total }, selected);
+            if (checked.ok) {
+              accepted.push({ barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price });
+              status = "Ready to save";
+            } else status = checked.reason;
+          } else {
+            status = grams === null ? "Weight not read clearly" : "Total not read clearly";
+          }
+        } catch {
+          status = "Could not read label text";
+        }
+        reviewed.push({ ...item, weight_grams: grams, total_price_fils: total, status });
+      }
+
+      const uniqueNew: LearningSample[] = [];
+      const seen = new Set(selectedExamples.map(item => [item.barcode, item.weight_grams, item.total_price_fils].join(":")));
+      for (const sample of accepted) {
+        const key = [sample.barcode, sample.weight_grams, sample.total_price_fils].join(":");
+        if (!seen.has(key)) { seen.add(key); uniqueNew.push(sample); }
+      }
+      if (uniqueNew.length && supabase && session?.user) {
+        const records = uniqueNew.map(sample => ({
+          owner_id: session.user.id, profile_id: selected.id, barcode: sample.barcode,
+          weight_grams: sample.weight_grams, total_price_fils: sample.total_price_fils,
+          verified_from_label: true
+        }));
+        const { error: insertError } = await supabase.from("barcode_learning_examples").insert(records);
+        if (insertError) throw insertError;
+        const allSamples: LearningSample[] = [
+          ...selectedExamples.map(item => ({ barcode: item.barcode, weight_grams: Number(item.weight_grams), total_price_fils: Number(item.total_price_fils) })),
+          ...uniqueNew
+        ];
+        const analysis = analyzeLearning(allSamples, selected);
+        const { error: updateError } = await supabase.from("barcode_learning_profiles")
+          .update({ barcode_prefix: analysis.barcode_prefix, pattern_mode: analysis.mode,
+            review_status: analysis.status, sample_count: allSamples.length, updated_at: new Date().toISOString() })
+          .eq("id", selected.id).eq("owner_id", session.user.id);
+        if (updateError) throw updateError;
+        await loadProfiles(true);
+        setSampleMessage(uniqueNew.length + " sample(s) saved automatically for PLU " + selected.item_code +
+          ". " + (reviewed.length - accepted.length) + " label(s) need manual review or were invalid. " +
+          (analysis.error || "Training status: " + statusLabel(analysis.status) + ".") +
+          " Labels from other PLUs were skipped.");
+      } else {
+        setSampleMessage(reviewed.length
+          ? "Found " + reviewed.length + " label(s) for PLU " + selected.item_code + ", but none passed the automatic checks. Select a label below to review it. Other PLUs were skipped."
+          : "No labels for PLU " + selected.item_code + " were found in the selected sheets. Other PLUs were skipped.");
+      }
+      setTrainingCodes(reviewed);
+      const firstReview = reviewed.find(item => item.status !== "Ready to save");
+      if (firstReview) {
+        setSampleBarcode(firstReview.barcode);
+        setSampleWeight(firstReview.weight_grams === null ? "" : (firstReview.weight_grams / 1000).toFixed(3));
+        setSampleTotal(firstReview.total_price_fils === null ? "" : (firstReview.total_price_fils / 1000).toFixed(3));
+      } else {
+        setSampleBarcode(""); setSampleWeight(""); setSampleTotal("");
+      }
     } catch(e) { setSampleMessage(e instanceof Error ? e.message : "Photo scan failed."); }
     finally { setTrainingScanBusy(false); }
   }
@@ -528,8 +618,8 @@ export default function LearningScreen() {
                           </View>
                         )}
                         <Text style={styles.examplesTitle}>Train this price version</Text>
-                        <Text style={styles.panelText}>Use a physical label printed at {money(profile.unit_price_fils)}/kg. Its barcode examples and validation stay separate from other prices.</Text>
-                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select & scan label photos</Text>}</Pressable>
+                        <Text style={styles.panelText}>Select multiple sheets for this PLU only. Matching barcodes are OCR-read, checked against {money(profile.unit_price_fils)}/kg, and valid samples are saved automatically. Other PLUs are skipped.</Text>
+                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & auto-train this PLU</Text>}</Pressable>
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
                           <View style={styles.panel}>
@@ -538,8 +628,9 @@ export default function LearningScreen() {
                               <Pressable key={item.barcode + index} onPress={() => { setSampleBarcode(item.barcode); setSampleMessage("Selected " + item.barcode + ". Enter its printed weight and total price below."); }} style={{ padding: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 8, marginTop: 6, flexDirection: "row", alignItems: "center" }}>
                                 <Image source={{ uri: item.photoUri }} style={{ width: 58, height: 70, borderRadius: 6, marginRight: 10 }} resizeMode="cover" />
                                 <View style={{ flex: 1 }}>
-                                  <Text style={styles.panelText}>Label {index + 1}</Text>
+                                  <Text style={styles.panelText}>Label {index + 1} · {item.status}</Text>
                                   <Text style={styles.panelTitle}>{item.barcode}</Text>
+                                  <Text style={styles.panelText}>{item.weight_grams === null ? "Weight unread" : weight(item.weight_grams)} · {item.total_price_fils === null ? "Total unread" : money(item.total_price_fils)}</Text>
                                 </View>
                                 <Ionicons name={sampleBarcode === item.barcode ? "checkmark-circle" : "chevron-forward"} size={20} color={colors.green} />
                               </Pressable>
