@@ -1,4 +1,5 @@
 import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
+import TextRecognition from "@react-native-ml-kit/text-recognition";
 import * as ImageManipulator from "expo-image-manipulator";
 
 type Bounds = { x: number; y: number; width: number; height: number };
@@ -160,18 +161,43 @@ export async function scanAndCropSheetLabels(
       barcode: detection.barcode,
       bounds: detection.bounds
     });
-    const crop = labelCropRegion(imageWidth, imageHeight, detection.bounds, allBounds);
-    try {
-      const sticker = await ImageManipulator.manipulateAsync(scanUri, [{
-        crop: {
-          originX: crop.originX,
-          originY: crop.originY,
-          width: crop.width,
-          height: crop.height
-        }
-      }], { compress: 0.92, format: ImageManipulator.SaveFormat.JPEG });
-      cropped.push({ barcode: detection.barcode, photoUri: sticker.uri });
-    } catch { /* Never attach the full sheet as a fallback crop. */ }
+    // A vertical EAN means the physical label is sideways. Rotate the sheet
+    // and its barcode geometry together before calculating the sticker crop.
+    const turns = detection.bounds.height > detection.bounds.width * 1.18 ? [1, 3] : [0, 2];
+    let best: { uri: string; score: number } | null = null;
+    for (const turn of turns) {
+      try {
+        const rotated = turn === 0
+          ? { uri: scanUri, width: imageWidth, height: imageHeight }
+          : await ImageManipulator.manipulateAsync(scanUri, [{ rotate: turn === 1 ? 90 : 180 }], {
+              compress: 1, format: ImageManipulator.SaveFormat.JPEG
+            });
+        const b = detection.bounds;
+        const box: Bounds = turn === 0 ? b : turn === 1
+          ? { x: imageHeight - b.y - b.height, y: b.x, width: b.height, height: b.width }
+          : { x: imageWidth - b.x - b.width, y: imageHeight - b.y - b.height, width: b.width, height: b.height };
+        const neighbours = allBounds.map(other => {
+          if (other === b) return box;
+          if (turn === 1) return { x: imageHeight - other.y - other.height, y: other.x, width: other.height, height: other.width };
+          if (turn === 2) return { x: imageWidth - other.x - other.width, y: imageHeight - other.y - other.height, width: other.width, height: other.height };
+          return other;
+        });
+        const crop = labelCropRegion(rotated.width, rotated.height, box, neighbours);
+        const sticker = await ImageManipulator.manipulateAsync(rotated.uri, [{
+          crop: { originX: crop.originX, originY: crop.originY, width: crop.width, height: crop.height }
+        }], { compress: 0.92, format: ImageManipulator.SaveFormat.JPEG });
+        let score = 0;
+        try {
+          const recognized = await TextRecognition.recognize(sticker.uri);
+          const text = String(recognized.text || "").toUpperCase();
+          score = text.length + (/WEIGHT|WT|الوزن/.test(text) ? 30 : 0) +
+            (/TOTAL|إجمالي السعر/.test(text) ? 20 : 0) +
+            (/BEEF|PAKISTAN|ALHELLI/.test(text) ? 15 : 0);
+        } catch { score = 0; }
+        if (!best || score > best.score) best = { uri: sticker.uri, score };
+      } catch { /* Try the opposite orientation before abandoning this label. */ }
+    }
+    if (best) cropped.push({ barcode: detection.barcode, photoUri: best.uri });
   }
   return cropped;
 }
