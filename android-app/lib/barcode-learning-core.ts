@@ -5,6 +5,7 @@ export type LearningProfileConfig = {
   unit_price_fils: number;
   rounding_fils: number;
   sample_price_tolerance_fils?: number;
+  barcode_prefix?: string;
 };
 export type LearningSample = { barcode: string; weight_grams: number; total_price_fils: number };
 export type LearningAnalysis = {
@@ -76,9 +77,9 @@ export function checkLearningSample(sample: LearningSample, profile: LearningPro
   { ok: false; reason: string } {
   const barcode = cleanBarcode(sample.barcode);
   if (!validLearningBarcode(barcode)) return { ok: false, reason: "Invalid barcode or EAN-13 check digit." };
-  const expectedPrefix = "96" + String(profile.item_code);
-  if (KNOWN_MEAT_PREFIXES.has(expectedPrefix) && barcode.slice(0,6) !== expectedPrefix)
-    return { ok: false, reason: "Barcode prefix " + barcode.slice(0,6) + " is not the " + expectedPrefix + " prefix for this item." };
+  const expectedPrefix = String(profile.barcode_prefix || ("96" + String(profile.item_code)));
+  if (expectedPrefix && !barcode.startsWith(expectedPrefix))
+    return { ok: false, reason: "Barcode prefix " + barcode.slice(0, expectedPrefix.length) + " is not the saved " + expectedPrefix + " prefix for this item." };
   const weight = Number(sample.weight_grams), price = Number(sample.total_price_fils);
   if (!Number.isSafeInteger(weight) || weight < 1 || weight > 100000 || weight % profile.weight_step_grams !== 0)
     return { ok: false, reason: "Weight must be a multiple of " + profile.weight_step_grams + " grams (max 100 kg)." };
