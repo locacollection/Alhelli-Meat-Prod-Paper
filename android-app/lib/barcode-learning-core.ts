@@ -134,6 +134,51 @@ export function checkLearningSample(sample: LearningSample, profile: LearningPro
   return { ok: true, barcode, weight, price: encodedPrice, prefix: barcode.slice(0,6) };
 }
 
+
+/**
+ * Validate a label against every saved price version for the same PLU.
+ * A label is assignable only when exactly one saved version validates it.
+ * Never prefer the currently selected version when another version also matches:
+ * that would silently accept an ambiguous price-version assignment.
+ */
+export function checkLearningSampleAgainstProfiles<T extends LearningProfileConfig & { id: string }>(
+  sample: LearningSample,
+  profiles: T[]
+):
+  | { ok: true; profile: T; checked: Extract<ReturnType<typeof checkLearningSample>, { ok: true }> }
+  | { ok: false; reason: string } {
+  if (!profiles.length) return { ok: false, reason: "No saved price versions exist for this PLU." };
+  const matches: Array<{
+    profile: T;
+    checked: Extract<ReturnType<typeof checkLearningSample>, { ok: true }>;
+  }> = [];
+  const failures: Array<Extract<ReturnType<typeof checkLearningSample>, { ok: false }>> = [];
+  for (const profile of profiles) {
+    const checked = checkLearningSample(sample, profile);
+    if (checked.ok) matches.push({ profile, checked });
+    else failures.push(checked);
+  }
+  if (matches.length === 1) {
+    return { ok: true, profile: matches[0].profile, checked: matches[0].checked };
+  }
+  if (matches.length > 1) {
+    const versions = matches.map(match =>
+      "v" + String((match.profile as T & { price_version?: number }).price_version ?? "?") +
+      " (" + (match.profile.unit_price_fils / 1000).toFixed(3) + " BD/kg)"
+    ).join(", ");
+    return {
+      ok: false,
+      reason: "This label matches multiple saved price versions (" + versions +
+        "). The price version is ambiguous, so it cannot be confirmed or saved."
+    };
+  }
+  return {
+    ok: false,
+    reason: failures[0]?.reason ||
+      "The entered weight does not match the barcode total at any saved unit price for this PLU."
+  };
+}
+
 function candidateMatches(mode: string, sample: LearningSample): boolean {
   const barcode = sample.barcode, weight = sample.weight_grams, price = sample.total_price_fils;
   if (mode === "price5_verified")
