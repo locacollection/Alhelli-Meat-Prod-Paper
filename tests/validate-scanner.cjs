@@ -30,7 +30,7 @@ store.set(STORED_KEY,JSON.stringify([
 ]));
 let urlCount=0;
 const sandbox = {
-  document:doc,window:{addEventListener(){}},
+  document:doc,window:{addEventListener(){},MeatRecipeManager:{getConfig:()=>({issue:{code:"6777",name:"Pakistani Beef With Bone"},outputs:[{code:"6780",name:"Pakistani Beef Minced"},{code:"6781",name:"Pakistani Beef Without Bone"}]})}},
   URL:{createObjectURL:()=>("blob:label-"+(++urlCount)),revokeObjectURL:()=>{}},
   localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
   console,Date,confirm:()=>true
