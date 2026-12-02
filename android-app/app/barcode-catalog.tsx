@@ -101,6 +101,7 @@ export default function BarcodeCatalogScreen() {
   }
 
   return (
+    <>
     <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.eyebrow}>ALHELLI • DEPARTMENT TOOLS</Text>
       <View style={styles.heading}>
@@ -205,6 +206,7 @@ export default function BarcodeCatalogScreen() {
           </View>
         </View>
       </Modal>
+    </>
   );
 }
 
