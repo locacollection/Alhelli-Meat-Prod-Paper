@@ -2,6 +2,9 @@ import { ScrollView, StyleSheet, Text, View, Pressable } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing } from "../../theme";
+
+const otaCommit = process.env.EXPO_PUBLIC_GIT_COMMIT?.slice(0, 7) ?? "LOCAL BUILD";
+
 const actions = [
   { title: "Production Paper", subtitle: "Create and process a production batch", icon: "document-text-outline", route: "production", tag: "DAILY WORK" },
   { title: "Barcode Learning", subtitle: "Train and verify product label patterns", icon: "barcode-outline", route: "learning", tag: "TRAINING" },
@@ -11,7 +14,7 @@ export default function HomeScreen() {
   const router = useRouter();
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
-      <View style={styles.otaTest}><Ionicons name="cloud-download-outline" size={17} color="#FFFFFF" /><Text style={styles.otaText}>OTA LIVE TEST · DEC 1 · 01</Text></View>
+      <View style={styles.otaTest}><Ionicons name="cloud-download-outline" size={17} color="#FFFFFF" /><Text style={styles.otaText}>OTA LIVE · COMMIT {otaCommit}</Text></View>
       <View style={styles.topline}>
         <View>
           <Text style={styles.eyebrow}>ALHELLI • OPERATIONS</Text>
