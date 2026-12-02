@@ -61,6 +61,7 @@ export default function LearningScreen() {
   const [password, setPassword] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [showTrainingProfiles, setShowTrainingProfiles] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newCode, setNewCode] = useState("");
   const [newName, setNewName] = useState("");
@@ -109,9 +110,8 @@ export default function LearningScreen() {
       const nextProfiles = (profileResult.data ?? []) as Profile[];
       setProfiles(nextProfiles);
       setExamples((exampleResult.data ?? []) as Example[]);
-      setSelectedId(current => nextProfiles.some(p => p.id === current)
-        ? current
-        : nextProfiles.find(p => !p.archived_at)?.id ?? nextProfiles[0]?.id ?? "");
+      // Keep the landing screen neutral. A profile opens only after the user taps it.
+      setSelectedId(current => nextProfiles.some(p => p.id === current) ? current : "");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load barcode learning profiles.");
     } finally {
@@ -140,8 +140,14 @@ export default function LearningScreen() {
       profiles: [...group.profiles].sort((a, b) => Number(a.price_version || 1) - Number(b.price_version || 1) || a.created_at.localeCompare(b.created_at))
     })).sort((a, b) => a.name.localeCompare(b.name));
   }, [profiles]);
-  const activeCount = productGroups.length;
-
+  const validatedGroups = useMemo(
+    () => productGroups.filter(group => group.profiles.some(profile => profile.review_status === "validated")),
+    [productGroups]
+  );
+  const trainingGroups = useMemo(
+    () => productGroups.filter(group => !group.profiles.some(profile => profile.review_status === "validated")),
+    [productGroups]
+  );
   async function createProfile() {
     if (!supabase || !session?.user || creating) return;
     const code = newCode.trim();
@@ -396,18 +402,6 @@ export default function LearningScreen() {
         </View>
       ) : (
         <>
-          <View style={styles.summary}>
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryNumber}>{activeCount}</Text>
-              <Text style={styles.summaryLabel}>PRODUCTS</Text>
-            </View>
-            <View style={styles.summaryDivider} />
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryNumber}>{examples.length}</Text>
-              <Text style={styles.summaryLabel}>SAVED SAMPLES</Text>
-            </View>
-          </View>
-
           {loading ? (
             <View style={styles.loading}><ActivityIndicator color={colors.green} /><Text style={styles.panelText}>Loading your saved profiles…</Text></View>
           ) : error ? (
@@ -433,40 +427,30 @@ export default function LearningScreen() {
             </View>
           ) : (
             <>
-              <View style={styles.createHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionTitle}>Saved profiles</Text>
-                  <Text style={styles.sectionSub}>Create a new item or open an existing profile.</Text>
-                </View>
-                <Pressable onPress={() => { setShowCreate(v => !v); setError(""); }} style={styles.addButton}>
-                  <Ionicons name={showCreate ? "close" : "add"} size={18} color="#FFFFFF" />
-                  <Text style={styles.addButtonText}>{showCreate ? "Close" : "Create"}</Text>
-                </Pressable>
-              </View>
-              {showCreate && (
-                <View style={styles.panel}>
-                  <Text style={styles.panelTitle}>Create New Learning Profile</Text>
-                  <Text style={styles.panelText}>Set the PLU, product name, weight increment and unit price. Training labels can be added after creation.</Text>
-                  <TextInput value={newCode} onChangeText={setNewCode} placeholder="Item code / PLU" placeholderTextColor={colors.muted} style={styles.input} maxLength={32} />
-                  <TextInput value={newName} onChangeText={setNewName} placeholder="Product name" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
-                  <TextInput value={newRate} onChangeText={setNewRate} placeholder="Unit price (BD/kg), e.g. 4.500" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
-                  <Text style={styles.formLabel}>Weight increment</Text>
-                  <View style={styles.choiceRow}>
-                    {[1, 2, 5, 10].map(step => <Pressable key={step} onPress={() => setNewStep(step)} style={[styles.choice, newStep === step && styles.choiceActive]}><Text style={[styles.choiceText, newStep === step && styles.choiceTextActive]}>{step} g</Text></Pressable>)}
-                  </View>
-                  <Text style={styles.formLabel}>Price rounding</Text>
-                  <View style={styles.choiceRow}>
-                    {[1, 5].map(rounding => <Pressable key={rounding} onPress={() => setNewRounding(rounding)} style={[styles.choice, newRounding === rounding && styles.choiceActive]}><Text style={[styles.choiceText, newRounding === rounding && styles.choiceTextActive]}>{rounding} fils</Text></Pressable>)}
-                  </View>
-                  <Pressable onPress={() => void createProfile()} disabled={creating} style={[styles.primaryButton, creating && styles.disabled]}>
-                    {creating ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create learning profile</Text>}
-                  </Pressable>
-                  {!!error && <Text style={styles.error}>{error}</Text>}
-                </View>
-              )}
-              <Text style={styles.sectionSub}>Select a profile to inspect its saved label examples.</Text>
-              {productGroups.map(group => {
-                const profile = group.profiles.find(item => item.id === selectedId) ?? group.profiles[group.profiles.length - 1];
+              <Text style={styles.sectionSub}>Open a validated profile or continue training a saved one.</Text>
+              {[
+                { title: "Validated Profiles", groups: validatedGroups },
+                { title: "Profiles in Training", groups: trainingGroups }
+              ].map(section => section.groups.length ? (
+                <View key={section.title} style={styles.profileSection}>
+                  {section.title === "Validated Profiles" ? (
+                    <>
+                      <Text style={styles.sectionTitle}>{section.title}</Text>
+                      <Text style={styles.sectionSub}>Barcode patterns that have passed validation.</Text>
+                    </>
+                  ) : (
+                    <Pressable onPress={() => setShowTrainingProfiles(value => !value)} style={styles.trainingSectionToggle}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.sectionTitle}>Profiles in Training ({section.groups.length})</Text>
+                        <Text style={styles.sectionSub}>Saved profiles that still need confirmed label samples.</Text>
+                      </View>
+                      <Ionicons name={showTrainingProfiles ? "chevron-up" : "chevron-down"} size={20} color={colors.green} />
+                    </Pressable>
+                  )}
+                  {(section.title === "Validated Profiles" || showTrainingProfiles) && section.groups.map(group => {
+                const profile = group.profiles.find(item => item.id === selectedId)
+                  ?? [...group.profiles].reverse().find(item => item.review_status === "validated")
+                  ?? group.profiles[group.profiles.length - 1];
                 const active = group.profiles.some(item => item.id === selectedId);
                 const count = group.profiles.reduce((sum, version) => sum + examples.filter(example => example.profile_id === version.id).length, 0);
                 return (
@@ -479,7 +463,7 @@ export default function LearningScreen() {
                       </View>
                       <Ionicons name={active ? "chevron-up" : "chevron-down"} size={18} color={colors.muted} />
                     </Pressable>
-                    <View style={styles.priceVersionList}>
+                    {active && <View style={styles.priceVersionList}>
                       {group.profiles.map((version, index) => {
                         const selectedVersion = selectedId === version.id;
                         const versionCount = examples.filter(example => example.profile_id === version.id).length;
@@ -493,9 +477,13 @@ export default function LearningScreen() {
                           </Pressable>
                         );
                       })}
-                    </View>
+                    </View>}
                     {active && (
                       <View style={styles.expanded}>
+                        <Pressable onPress={() => { setSelectedId(""); setShowNewPrice(false); }} style={styles.backToProfiles}>
+                          <Ionicons name="chevron-back" size={16} color={colors.green} />
+                          <Text style={styles.backToProfilesText}>Back to profiles</Text>
+                        </Pressable>
                         <View style={styles.detailGrid}>
                           <View style={styles.detailCell}><Text style={styles.detailLabel}>WEIGHT STEP</Text><Text style={styles.detailValue}>{profile.weight_step_grams} g</Text></View>
                           <View style={styles.detailCell}><Text style={styles.detailLabel}>ROUNDING</Text><Text style={styles.detailValue}>{profile.rounding_fils} fils</Text></View>
@@ -562,6 +550,39 @@ export default function LearningScreen() {
                   </View>
                 );
               })}
+                </View>
+              ) : null)}
+              <View style={styles.createHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sectionTitle}>Create New Profile</Text>
+                  <Text style={styles.sectionSub}>Start training a new product profile. Existing profiles are listed below.</Text>
+                </View>
+                <Pressable onPress={() => { setShowCreate(v => !v); setError(""); }} style={styles.addButton}>
+                  <Ionicons name={showCreate ? "close" : "add"} size={18} color="#FFFFFF" />
+                  <Text style={styles.addButtonText}>{showCreate ? "Close" : "Create"}</Text>
+                </Pressable>
+              </View>
+              {showCreate && (
+                <View style={styles.panel}>
+                  <Text style={styles.panelTitle}>Create New Learning Profile</Text>
+                  <Text style={styles.panelText}>Set the PLU, product name, weight increment and unit price. Training labels can be added after creation.</Text>
+                  <TextInput value={newCode} onChangeText={setNewCode} placeholder="Item code / PLU" placeholderTextColor={colors.muted} style={styles.input} maxLength={32} />
+                  <TextInput value={newName} onChangeText={setNewName} placeholder="Product name" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
+                  <TextInput value={newRate} onChangeText={setNewRate} placeholder="Unit price (BD/kg), e.g. 4.500" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+                  <Text style={styles.formLabel}>Weight increment</Text>
+                  <View style={styles.choiceRow}>
+                    {[1, 2, 5, 10].map(step => <Pressable key={step} onPress={() => setNewStep(step)} style={[styles.choice, newStep === step && styles.choiceActive]}><Text style={[styles.choiceText, newStep === step && styles.choiceTextActive]}>{step} g</Text></Pressable>)}
+                  </View>
+                  <Text style={styles.formLabel}>Price rounding</Text>
+                  <View style={styles.choiceRow}>
+                    {[1, 5].map(rounding => <Pressable key={rounding} onPress={() => setNewRounding(rounding)} style={[styles.choice, newRounding === rounding && styles.choiceActive]}><Text style={[styles.choiceText, newRounding === rounding && styles.choiceTextActive]}>{rounding} fils</Text></Pressable>)}
+                  </View>
+                  <Pressable onPress={() => void createProfile()} disabled={creating} style={[styles.primaryButton, creating && styles.disabled]}>
+                    {creating ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create learning profile</Text>}
+                  </Pressable>
+                  {!!error && <Text style={styles.error}>{error}</Text>}
+                </View>
+              )}
             </>
           )}
         </>
@@ -579,7 +600,11 @@ const styles = StyleSheet.create({
   icon: { width: 54, height: 54, borderRadius: 17, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 18 },
   refresh: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, marginBottom: 18 },
   refreshText: { color: colors.green, fontSize: 12, fontWeight: "700" },
-  createHeader: { flexDirection: "row", alignItems: "center", marginBottom: 12 },
+  createHeader: { flexDirection: "row", alignItems: "center", marginBottom: 12, padding: 15, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg },
+  profileSection: { marginTop: 18, marginBottom: 4 },
+  trainingSectionToggle: { flexDirection: "row", alignItems: "center", paddingVertical: 9 },
+  backToProfiles: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 5, marginBottom: 14, paddingVertical: 5, paddingRight: 10 },
+  backToProfilesText: { color: colors.green, fontSize: 12, fontWeight: "800" },
   addButton: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: colors.green, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10 },
   addButtonText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
   formLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 14, marginBottom: 7 },
