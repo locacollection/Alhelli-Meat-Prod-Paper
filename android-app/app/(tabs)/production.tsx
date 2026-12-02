@@ -743,7 +743,7 @@ export default function ProductionScreen() {
                               {entry.confirmed ? "Confirmed for production" : (entry.weight || entry.unit || entry.printed) ? "Predicted values · Review required" : "Unconfirmed · Values not detected"}
                             </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
-                            {!entry.confirmed && <Text style={styles.helper}>Compare detected values with the physical sticker. Confirming moves this label to Confirmed and advances the queue.</Text>}}
+                            {!entry.confirmed && <Text style={styles.helper}>Compare detected values with the physical sticker. Confirming moves this label to Confirmed and advances the queue.</Text>}
                             {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
                             <View style={styles.labelActions}>
                               {!entry.confirmed && <Pressable onPress={() => confirmLabel(entry)}><Text style={styles.confirmText}>Confirm label</Text></Pressable>}
