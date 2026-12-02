@@ -148,6 +148,8 @@ export default function LearningScreen() {
 
   function deleteProfile(profile: Profile) {
     if (!supabase || !session?.user) return;
+    const db = supabase;
+    const ownerId = session.user.id;
     Alert.alert("Delete learning profile?", "This permanently removes the profile, its saved label examples, and any recipes that use it. Saved production papers remain unchanged.", [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: async () => {
@@ -155,21 +157,21 @@ export default function LearningScreen() {
           const { data: recipeRows, error: recipeReadError } = await supabase
             .from("meat_production_recipes")
             .select("id,issue_profile_id,output_profile_ids")
-            .eq("owner_id", session.user.id);
+            .eq("owner_id", ownerId);
           if (recipeReadError) throw recipeReadError;
           const affected = (recipeRows ?? []).filter((recipe: { id: string; issue_profile_id: string; output_profile_ids: string[] | null }) =>
             recipe.issue_profile_id === profile.id || (recipe.output_profile_ids ?? []).includes(profile.id)
           );
           for (const recipe of affected) {
-            const { error } = await supabase.from("meat_production_recipes")
-              .delete().eq("id", recipe.id).eq("owner_id", session.user.id);
+            const { error } = await db.from("meat_production_recipes")
+              .delete().eq("id", recipe.id).eq("owner_id", ownerId);
             if (error) throw error;
           }
-          const { error: examplesError } = await supabase.from("barcode_learning_examples")
-            .delete().eq("profile_id", profile.id).eq("owner_id", session.user.id);
+          const { error: examplesError } = await db.from("barcode_learning_examples")
+            .delete().eq("profile_id", profile.id).eq("owner_id", ownerId);
           if (examplesError) throw examplesError;
-          const { error: profileError } = await supabase.from("barcode_learning_profiles")
-            .delete().eq("id", profile.id).eq("owner_id", session.user.id);
+          const { error: profileError } = await db.from("barcode_learning_profiles")
+            .delete().eq("id", profile.id).eq("owner_id", ownerId);
           if (profileError) throw profileError;
           setSampleMessage("Profile deleted.");
           setSelectedId(current => current === profile.id ? "" : current);
