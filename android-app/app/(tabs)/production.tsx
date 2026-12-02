@@ -524,7 +524,7 @@ export default function ProductionScreen() {
                 )}
               </View>
             )}
-            {selectedRecipe && (
+            {productionStep === "work" && selectedRecipe && (
               <>
                 <View style={styles.panel}>
                   <View style={styles.panelHeader}><Text style={styles.sectionTitle}>Production paper details</Text><Pressable onPress={() => setProductionStep("recipe")}><Text style={styles.historyButtonText}>Change recipe</Text></Pressable></View>
