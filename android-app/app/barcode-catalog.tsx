@@ -5,7 +5,7 @@ import { useAuth } from "../providers/auth-provider";
 import { supabase } from "../lib/supabase";
 import { colors, radius, spacing } from "../theme";
 
-type Product = { id: string; item_code: string; product_name: string; unit_price_fils: number; weight_step_grams: number; review_status: string; archived_at: string | null; price_version: number };
+type Product = { id: string; item_code: string; product_name: string; unit_price_fils: number; weight_step_grams: number; review_status: string; archived_at: string | null; price_version: number; created_at: string };
 type CatalogResult = {
   ean13: string;
   weight_grams: number;
@@ -36,12 +36,23 @@ export default function BarcodeCatalogScreen() {
     try {
       const { data, error: queryError } = await supabase
         .from("barcode_learning_profiles")
-        .select("id,item_code,product_name,unit_price_fils,weight_step_grams,review_status,archived_at,price_version")
+        .select("id,item_code,product_name,unit_price_fils,weight_step_grams,review_status,archived_at,price_version,created_at")
         .eq("owner_id", session.user.id)
         .order("archived_at", { ascending: true, nullsFirst: true })
         .order("product_name", { ascending: true });
       if (queryError) throw queryError;
-      const rows = (data ?? []) as Product[];
+      const ordered = [...((data ?? []) as Product[])].sort((a, b) =>
+        a.item_code.localeCompare(b.item_code) ||
+        cleanProductName(a.product_name).localeCompare(cleanProductName(b.product_name)) ||
+        a.created_at.localeCompare(b.created_at)
+      );
+      const versionCounts = new Map<string, number>();
+      const rows = ordered.map(row => {
+        const key = row.item_code + "::" + cleanProductName(row.product_name).toLocaleLowerCase();
+        const nextVersion = (versionCounts.get(key) ?? 0) + 1;
+        versionCounts.set(key, nextVersion);
+        return { ...row, price_version: Math.max(Number(row.price_version || 1), nextVersion) };
+      });
       setProducts(rows);
       setSelectedProfileId(current => rows.some(row => row.id === current) ? current : rows[0]?.id ?? "");
     } catch (e) {
