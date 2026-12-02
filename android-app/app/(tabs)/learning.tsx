@@ -316,7 +316,12 @@ export default function LearningScreen() {
     setTrainingScanBusy(true);
     setSampleMessage("Select one or more label sheets…");
     try {
-      const expectedPrefix = selected.barcode_prefix || (/^\d{4}$/.test(selected.item_code) ? "96" + selected.item_code : "");
+      // The barcode family prefix is the fixed leading "96" + four-digit PLU.
+      // Older price versions can contain stale prefixes (including verifier/price
+      // digits), so never let those values hide valid labels during batch scanning.
+      const pluPrefix = /^\d{4}$/.test(String(selected.item_code)) ? "96" + String(selected.item_code) : "";
+      const savedPrefix = String(selected.barcode_prefix || "").replace(/\D/g, "");
+      const expectedPrefix = pluPrefix || savedPrefix.slice(0, 6);
       if (!expectedPrefix) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, exif: true, allowsEditing: false, allowsMultipleSelection: true, selectionLimit: 20 });
       if (result.canceled || !result.assets?.length) { setSampleMessage(""); return; }
