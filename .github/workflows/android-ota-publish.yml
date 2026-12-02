@@ -27,6 +27,7 @@ jobs:
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
       EXPO_PUBLIC_SUPABASE_URL: https://tvaqcbzmzpyltbbelwbw.supabase.co
       EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr
+      EXPO_PUBLIC_GIT_COMMIT: ${{ github.sha }}
     defaults:
       run:
         working-directory: android-app
