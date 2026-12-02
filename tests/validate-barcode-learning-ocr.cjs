@@ -128,7 +128,7 @@ assert.equal(lowRateBone.unique,false,
   "The system must not infer exact low-price bone weight if multiple weights match");
 // Regression from photographed salmon sticker: OCR swapped 0.002 kg
 // with 0.020 BD total. This must be a blocking mismatch, not a valid weight.
-const salmonProfile=samples.PRODUCTS["6668"];
+const salmonProfile={...samples.PRODUCTS["6668"],unit_price_fils:8750}; // Historical rate printed on the regression sticker.
 const wrongSalmon=parser.weightPriceConflict({
   weight_grams:20,unit_price_fils:8750,total_price_fils:20
 },salmonProfile,"9666682000205",core,"966668");
