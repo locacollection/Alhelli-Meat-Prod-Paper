@@ -109,7 +109,7 @@ async function flush(){for(let i=0;i<40;i++)await Promise.resolve()}
 (async()=>{
   exported.refresh();
   assert.equal(dom.learnChangePriceOpen.disabled,false);
-  assert.match(dom.learnCurrentPrice.textContent,/0\.725 BD\/kg/);
+  assert.match(dom.learnCurrentPrice.textContent,/Current: Carrot China · \d+ confirmed label\(s\) for this price\./);
   dom.learnChangePriceOpen.fire("click");
   assert.equal(dom.learnChangePriceDialog.open,true);
 
