@@ -380,8 +380,8 @@ assert.equal(flattened(sequenceCard).find(node=>node.className==="label-sequence
   "The website must show the physical scan position on each label card");
 assert.ok(separateCards[0].className.includes("product-6777"));
 assert.ok(separateCards[1].className.includes("product-6780"));
-assert.ok(flattened(separateCards[0]).some(node=>node.className==="label-item-role"&&node.textContent.includes("ORIGINAL")));
-assert.ok(flattened(separateCards[1]).some(node=>node.className==="label-item-role"&&node.textContent.includes("MINCED")));
+assert.ok(flattened(separateCards[0]).some(node=>node.className==="label-item-role"&&node.textContent.includes("RECIPE INPUT")));
+assert.ok(flattened(separateCards[1]).some(node=>node.className==="label-item-role"&&node.textContent.includes("OUTPUT")));
 assert.ok(!flattened(separateCards[0]).some(node=>node.className==="label-evidence"||node.className==="label-source-photo"));
 assert.ok(!flattened(separateCards[1]).some(node=>node.className==="label-evidence"||node.className==="label-source-photo"));
 const bonelessCard=buildRow(scanEntry("6781",6000,"normal","normal-1"),4);
