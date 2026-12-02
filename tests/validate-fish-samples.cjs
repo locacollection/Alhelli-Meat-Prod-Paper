@@ -46,7 +46,8 @@ for(const filename of files){
 const workflow=fs.readFileSync(path.join(__dirname,"..",".github/workflows/deploy-pages.yml"),"utf8");
 assert.ok(workflow.includes("fish-barcode-samples.js"));
 const learning=fs.readFileSync(path.join(__dirname,"..","barcode-learning.js"),"utf8");
-assert.ok(learning.includes("importSalmonExamples"));
+assert.ok(learning.includes("SalmonBarcodeSamples"),"Learning page must recognize the photo-confirmed salmon sample catalog");
+assert.ok(learning.includes("client.from(EXAMPLES).insert(sample)"),"Printed salmon labels must be saved as verified training examples");
 assert.ok(learning.includes("verified_from_label:true"));
 const scan=fs.readFileSync(path.join(__dirname,"..","fish-production.js"),"utf8");
 assert.ok(scan.includes("hasWeight&&!"));
