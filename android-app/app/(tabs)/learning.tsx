@@ -218,9 +218,10 @@ export default function LearningScreen() {
       // may not have barcode_prefix populated, so recover it from a saved
       // confirmed barcode before falling back to the standard EAN prefix + PLU.
       const sourceExample = examples.find(example => example.profile_id === sourceProfile.id);
-      const derivedPrefix = sourceProfile.barcode_prefix ||
-        (sourceExample?.barcode ? sourceExample.barcode.slice(0, 6) : "") ||
-        (/^\\d{4}$/.test(sourceProfile.item_code) ? "96" + sourceProfile.item_code : "");
+      const derivedPrefix =
+        (/^\\d{4}$/.test(String(sourceProfile.item_code)) ? "96" + String(sourceProfile.item_code) : "") ||
+        String(sourceProfile.barcode_prefix || "").replace(/\\D/g, "").slice(0, 6) ||
+        (sourceExample?.barcode ? String(sourceExample.barcode).slice(0, 6) : "");
       const { error: prefixError } = await supabase.from("barcode_learning_profiles")
         .update({
           barcode_prefix: derivedPrefix,
