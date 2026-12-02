@@ -5,13 +5,14 @@ import { useAuth } from "../providers/auth-provider";
 import { supabase } from "../lib/supabase";
 import { colors, radius, spacing } from "../theme";
 
-type Product = { item_code: string; product_name: string };
+type Product = { id: string; item_code: string; product_name: string; unit_price_fils: number; weight_step_grams: number; review_status: string; archived_at: string | null };
 type CatalogResult = {
   ean13: string;
   weight_grams: number;
   total_price_fils: number;
   label_verified: boolean;
   item_code: string;
+  source?: "catalog" | "sample";
 };
 
 const money = (fils: number) => (Number(fils) / 1000).toFixed(3) + " BD";
@@ -20,7 +21,7 @@ const kg = (grams: number) => (Number(grams) / 1000).toFixed(3) + " kg";
 export default function BarcodeCatalogScreen() {
   const { session } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
-  const [selectedCode, setSelectedCode] = useState("");
+  const [selectedProfileId, setSelectedProfileId] = useState("");
   const [weight, setWeight] = useState("1.000");
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -32,13 +33,15 @@ export default function BarcodeCatalogScreen() {
     setLoading(true); setError("");
     try {
       const { data, error: queryError } = await supabase
-        .from("meat_barcode_products")
-        .select("item_code,product_name")
-        .order("item_code");
+        .from("barcode_learning_profiles")
+        .select("id,item_code,product_name,unit_price_fils,weight_step_grams,review_status,archived_at")
+        .eq("owner_id", session.user.id)
+        .order("archived_at", { ascending: true, nullsFirst: true })
+        .order("product_name", { ascending: true });
       if (queryError) throw queryError;
       const rows = (data ?? []) as Product[];
       setProducts(rows);
-      setSelectedCode(current => rows.some(row => row.item_code === current) ? current : rows[0]?.item_code ?? "");
+      setSelectedProfileId(current => rows.some(row => row.id === current) ? current : rows[0]?.id ?? "");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load barcode products.");
     } finally { setLoading(false); }
@@ -46,27 +49,51 @@ export default function BarcodeCatalogScreen() {
 
   useEffect(() => { void loadProducts(); }, [loadProducts]);
 
+  const selectedProfile = products.find(product => product.id === selectedProfileId) ?? null;
+
   async function findBarcode() {
-    if (!supabase || !selectedCode || searching) return;
+    if (!supabase || !selectedProfile || searching) return;
     setResult(null); setError("");
     const raw = weight.trim().replace(",", ".");
     if (!/^\d{1,2}(?:\.\d{1,3})?$/.test(raw)) { setError("Enter a weight in kilograms, for example 1.250."); return; }
     const grams = Math.round(Number(raw) * 1000);
-    if (!Number.isSafeInteger(grams) || grams < 5 || grams > 10000 || grams % 5 !== 0) {
-      setError("Weight must be 0.005 to 10.000 kg in 5-gram steps.");
+    if (!Number.isSafeInteger(grams) || grams < selectedProfile.weight_step_grams || grams > 100000 || grams % selectedProfile.weight_step_grams !== 0) {
+      setError("Weight must follow this profile’s " + selectedProfile.weight_step_grams + " g increments.");
       return;
     }
     setSearching(true);
     try {
-      const { data, error: queryError } = await supabase
+      const { data: catalogData, error: catalogError } = await supabase
         .from("meat_barcode_catalog")
         .select("ean13,weight_grams,total_price_fils,label_verified,item_code")
-        .eq("item_code", selectedCode)
+        .eq("item_code", selectedProfile.item_code)
+        .eq("unit_price_fils_per_kg", selectedProfile.unit_price_fils)
         .eq("weight_grams", grams)
         .maybeSingle();
-      if (queryError) throw queryError;
-      if (!data) throw new Error("No barcode record found for this product and weight.");
-      setResult(data as CatalogResult);
+      if (catalogError) throw catalogError;
+      if (catalogData) {
+        setResult({ ...(catalogData as CatalogResult), source: "catalog" });
+      } else {
+        const { data: sample, error: sampleError } = await supabase
+          .from("barcode_learning_examples")
+          .select("barcode,weight_grams,total_price_fils")
+          .eq("owner_id", session!.user.id)
+          .eq("profile_id", selectedProfile.id)
+          .eq("weight_grams", grams)
+          .maybeSingle();
+        if (sampleError) throw sampleError;
+        if (!sample) throw new Error(selectedProfile.review_status === "validated"
+          ? "This saved profile is validated, but there is no saved barcode for this exact weight yet."
+          : "No barcode is saved for this weight. Add confirmed label examples in Learning Profiles first.");
+        setResult({
+          ean13: sample.barcode,
+          weight_grams: Number(sample.weight_grams),
+          total_price_fils: Number(sample.total_price_fils),
+          label_verified: true,
+          item_code: selectedProfile.item_code,
+          source: "sample"
+        });
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Barcode lookup failed.");
     } finally { setSearching(false); }
@@ -98,21 +125,22 @@ export default function BarcodeCatalogScreen() {
           {loading ? <ActivityIndicator color={colors.green} /> : products.length ? (
             <View style={styles.productList}>
               {products.map(product => (
-                <Pressable key={product.item_code} onPress={() => { setSelectedCode(product.item_code); setResult(null); }}
-                  style={[styles.productOption, selectedCode === product.item_code && styles.productSelected]}>
+                <Pressable key={product.id} onPress={() => { setSelectedProfileId(product.id); setResult(null); }}
+                  style={[styles.productOption, selectedProfileId === product.id && styles.productSelected]}>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.productCode, selectedCode === product.item_code && styles.selectedText]}>{product.item_code}</Text>
                     <Text style={[styles.productName, selectedCode === product.item_code && styles.selectedText]}>{product.product_name}</Text>
                   </View>
-                  {selectedCode === product.item_code && <Ionicons name="checkmark-circle" size={19} color="#fff" />}
+                  {selectedProfileId === product.id && <Ionicons name="checkmark-circle" size={19} color="#fff" />}
                 </Pressable>
               ))}
             </View>
-          ) : <Text style={styles.body}>No products are available in the barcode catalog.</Text>}
+          ) : <Text style={styles.body}>No saved learning profiles found. Create a profile in Learning first.</Text>}
+          {selectedProfile && <Text style={styles.helper}>{selectedProfile.review_status.toUpperCase()} · {money(selectedProfile.unit_price_fils)}/kg{selectedProfile.archived_at ? " · Previous price profile" : ""}</Text>}
           <Text style={styles.label}>Weight (kg)</Text>
           <TextInput value={weight} onChangeText={value => { setWeight(value); setResult(null); }} keyboardType="decimal-pad" style={styles.input} placeholder="1.000" placeholderTextColor={colors.muted} />
-          <Text style={styles.helper}>0.005 kg to 10.000 kg, in 0.005 kg increments.</Text>
-          <Pressable onPress={() => void findBarcode()} disabled={!selectedCode || searching || loading} style={[styles.primaryButton, (!selectedCode || searching || loading) && styles.disabled]}>
+          <Text style={styles.helper}>Enter the exact printed weight. Allowed range and increments follow the selected profile.</Text>
+          <Pressable onPress={() => void findBarcode()} disabled={!selectedProfileId || searching || loading} style={[styles.primaryButton, (!selectedProfileId || searching || loading) && styles.disabled]}>
             {searching ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Find barcode</Text>}
           </Pressable>
         </View>
@@ -132,7 +160,7 @@ export default function BarcodeCatalogScreen() {
           <Pressable onPress={() => void Share.share({ message: result.ean13 })} style={styles.copyButton}>
             <Ionicons name="copy-outline" size={17} color={colors.green} /><Text style={styles.copyText}>Share barcode</Text>
           </Pressable>
-          <Text style={styles.helper}>Check the physical label and current item price. A catalog match does not guarantee checkout acceptance.</Text>
+          <Text style={styles.helper}>{result.source === "sample" ? "Retrieved from a confirmed label saved in this profile." : "Check the physical label and current item price. A catalog match does not guarantee checkout acceptance."}</Text>
         </View>
       )}
     </ScrollView>
