@@ -9,7 +9,7 @@ import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import { colors, radius, spacing } from "../../theme";
-import { analyzeLearning, checkLearningSample, decodeLearningBarcodePrice, type LearningSample } from "../../lib/barcode-learning-core";
+import { analyzeLearning, checkLearningSample, decodeLearningBarcodePrice, inferLearningWeightGrams, type LearningSample } from "../../lib/barcode-learning-core";
 
 type Profile = {
   id: string;
@@ -83,7 +83,7 @@ export default function LearningScreen() {
   const [editingTrainingIndex, setEditingTrainingIndex] = useState<number | null>(null);
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [trainingPhotos, setTrainingPhotos] = useState<string[]>([]);
-  const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }>>([]);
+  const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string; manualVerified?: boolean }>>([]);
   const [trainingScanBusy, setTrainingScanBusy] = useState(false);
 
   const loadProfiles = useCallback(async (manual = false) => {
@@ -333,28 +333,45 @@ export default function LearningScreen() {
           reviewed.push({ ...item, weight_grams: null, total_price_fils: null, status: "Barcode total could not be verified. Edit this label if needed." });
           continue;
         }
-        let grams: number | null = null;
+        const inferredGrams = inferLearningWeightGrams(
+          total, selected.unit_price_fils, selected.weight_step_grams, selected.rounding_fils
+        );
+        if (inferredGrams === null) {
+          skippedOtherPrice++;
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: total,
+            status: "Barcode total does not produce a valid weight at this price version." });
+          continue;
+        }
+        let printedGrams: number | null = null;
         try {
           const recognized = await TextRecognition.recognize(item.photoUri);
-          grams = readPrintedWeight(recognized.text);
-        } catch { /* Keep the barcode and image for manual correction. */ }
-        if (grams === null) {
+          printedGrams = readPrintedWeight(recognized.text);
+        } catch { /* The barcode-derived estimate remains available for manual review. */ }
+        if (printedGrams === null) {
           skippedUnverified++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: total, status: "Printed weight not read. Edit this label to correct it." });
+          reviewed.push({ ...item, weight_grams: inferredGrams, total_price_fils: total,
+            status: "Weight calculated from barcode total. Printed weight unread, manual verification required." });
+          continue;
+        }
+        if (Math.abs(printedGrams - inferredGrams) > selected.weight_step_grams) {
+          skippedOtherPrice++;
+          reviewed.push({ ...item, weight_grams: printedGrams, total_price_fils: total,
+            status: "Printed weight " + weight(printedGrams) + " does not match calculated " +
+              weight(inferredGrams) + " at " + money(selected.unit_price_fils) + "/kg. Manual review required." });
           continue;
         }
         const checked = checkLearningSample({
-          barcode: item.barcode, weight_grams: grams, total_price_fils: total
+          barcode: item.barcode, weight_grams: inferredGrams, total_price_fils: total
         }, { ...selected, barcode_prefix: expectedPrefix });
         if (!checked.ok) {
           skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: grams, total_price_fils: total, status: checked.reason });
+          reviewed.push({ ...item, weight_grams: printedGrams, total_price_fils: total, status: checked.reason });
           continue;
         }
         const alreadySaved = selectedExamples.some(example => example.barcode === checked.barcode &&
           Number(example.weight_grams) === checked.weight && Number(example.total_price_fils) === checked.price);
         reviewed.push({
-          ...item, weight_grams: checked.weight, total_price_fils: checked.price,
+          ...item, weight_grams: inferredGrams, total_price_fils: checked.price,
           status: alreadySaved ? "Already saved" : "Ready for confirmation"
         });
       }
@@ -377,6 +394,10 @@ export default function LearningScreen() {
     if (!item) return;
     if (item.weight_grams === null || item.total_price_fils === null) {
       setSampleMessage("Edit this label and enter its printed weight before confirming.");
+      return;
+    }
+    if (item.status.toLowerCase().includes("manual verification required") && !item.manualVerified) {
+      setSampleMessage("Please open Edit label, verify the printed weight against the enlarged crop, then confirm.");
       return;
     }
     const checked = checkLearningSample({
@@ -679,8 +700,8 @@ export default function LearningScreen() {
                                 {editingTrainingIndex === index && (
                                   <View style={{ marginTop: 8 }}>
                                     <TextInput value={item.barcode} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, barcode: value.replace(/\D/g, "").slice(0,13) } : label))} placeholder="13-digit barcode" keyboardType="number-pad" maxLength={13} style={styles.input} />
-                                    <TextInput value={item.weight_grams === null ? "" : (item.weight_grams / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, weight_grams: parseMilliAmount(value) } : label))} placeholder="Printed weight (kg)" keyboardType="decimal-pad" style={styles.input} />
-                                    <TextInput value={item.total_price_fils === null ? "" : (item.total_price_fils / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, total_price_fils: parseMilliAmount(value) } : label))} placeholder="Barcode total (BD)" keyboardType="decimal-pad" style={styles.input} />
+                                    <TextInput value={item.weight_grams === null ? "" : (item.weight_grams / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, weight_grams: parseMilliAmount(value), manualVerified: true, status: "Manually reviewed" } : label))} placeholder="Printed weight (kg)" keyboardType="decimal-pad" style={styles.input} />
+                                    <TextInput value={item.total_price_fils === null ? "" : (item.total_price_fils / 1000).toFixed(3)} onChangeText={value => setTrainingCodes(current => current.map((label, i) => i === index ? { ...label, total_price_fils: parseMilliAmount(value), manualVerified: true, status: "Manually reviewed" } : label))} placeholder="Barcode total (BD)" keyboardType="decimal-pad" style={styles.input} />
                                   </View>
                                 )}
                                 <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>

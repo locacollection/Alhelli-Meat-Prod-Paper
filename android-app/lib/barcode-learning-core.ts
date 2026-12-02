@@ -71,6 +71,31 @@ export function roundedLearningPrice(grams: number, rate: number, rounding = 5):
   return Math.floor((grams * rate + rounding * 500) / (rounding * 1000)) * rounding;
 }
 
+/** Estimate the nearest configured weight increment whose rounded unit-price
+ * calculation matches the total encoded in the EAN-13 barcode. */
+export function inferLearningWeightGrams(
+  totalPriceFils: number,
+  unitPriceFils: number,
+  weightStepGrams: number,
+  roundingFils = 5
+): number | null {
+  if (!Number.isSafeInteger(totalPriceFils) || totalPriceFils <= 0 ||
+      !Number.isSafeInteger(unitPriceFils) || unitPriceFils <= 0 ||
+      !Number.isSafeInteger(weightStepGrams) || weightStepGrams <= 0) return null;
+  const estimate = totalPriceFils * 1000 / unitPriceFils;
+  const center = Math.round(estimate / weightStepGrams) * weightStepGrams;
+  let best: number | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let offset = -8; offset <= 8; offset++) {
+    const grams = center + offset * weightStepGrams;
+    if (grams <= 0 || grams > 100000) continue;
+    if (roundedLearningPrice(grams, unitPriceFils, roundingFils) !== totalPriceFils) continue;
+    const distance = Math.abs(grams - estimate);
+    if (distance < bestDistance) { best = grams; bestDistance = distance; }
+  }
+  return best;
+}
+
 export function checkLearningSample(sample: LearningSample, profile: LearningProfileConfig):
   { ok: true; barcode: string; weight: number; price: number; prefix: string } |
   { ok: false; reason: string } {
