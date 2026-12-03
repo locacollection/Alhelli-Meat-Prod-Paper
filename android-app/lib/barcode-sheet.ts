@@ -221,7 +221,13 @@ export async function scanAndCropSheetLabels(
           let score = 0;
           let recognizedText = "";
           try {
-            const recognized = await TextRecognition.recognize(candidate.uri);
+            // Upscale small sticker crops before ML Kit text recognition.
+            const ocrCandidate = candidate.width < 1800
+              ? await ImageManipulator.manipulateAsync(candidate.uri, [{ resize: { width: 1800 } }], {
+                  compress: 1, format: ImageManipulator.SaveFormat.JPEG
+                })
+              : candidate;
+            const recognized = await TextRecognition.recognize(ocrCandidate.uri);
             recognizedText = String(recognized.text || "");
             const text = recognizedText.toUpperCase();
             const lines = text.split(/\r?\n/).filter(line => line.trim()).length;
