@@ -990,6 +990,7 @@ const styles = StyleSheet.create({
   editInstructions: { flexDirection: "row", gap: 9, padding: 13, borderRadius: radius.md, backgroundColor: colors.greenSoft, marginBottom: 12, alignItems: "flex-start" },
   editInstructionsText: { flex: 1, color: colors.ink, fontSize: 12, lineHeight: 18 },
   editFieldLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 11 },
+  ocrDebugText: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 9 },
   editActions: { flexDirection: "row", gap: 10, marginTop: 20 },
   editCancelButton: { flex: 1, minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" },
   editCancelText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
