@@ -114,7 +114,7 @@ function valuesFromMatch(match: { grams: number; version: ProductionPriceVersion
 
 export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
   const matches = enumerateBarcodeCandidates(barcode, recipe);
-  return matches.length === 1 ? valuesFromMatch(matches[0]) : { weight: "", unit: "", printed: "" };
+  return matches.length === 1 ? valuesFromMatch(matches[0]) : { weight: "", unit: "", printed: "", profileId: "" };
 }
 
 function parseOcrWeight(text: string): number | null {
@@ -145,7 +145,7 @@ function parseOcrUnitPrice(text: string): number | null {
  * candidate from all saved versions. The barcode total remains mandatory. */
 export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrText: string) {
   const decoded = decodeBarcode(barcode, recipe);
-  if ("error" in decoded) return { weight: "", unit: "", printed: "", matched: false, reason: decoded.error };
+  if ("error" in decoded) return { weight: "", unit: "", printed: "", profileId: "", matched: false, reason: decoded.error };
   const versions = recipe.priceVersions[decoded.code] ?? [];
   if (versions.length <= 1) {
     const values = inferOutputValues(barcode, recipe);
@@ -155,7 +155,7 @@ export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrTex
   const detectedWeight = parseOcrWeight(ocrText);
   const detectedUnit = parseOcrUnitPrice(ocrText);
   if (detectedWeight === null && detectedUnit === null) {
-    return { weight: "", unit: "", printed: "", matched: false, reason: "OCR could not reliably read a label weight or unit price. This label needs review." };
+    return { weight: "", unit: "", printed: "", profileId: "", matched: false, reason: "OCR could not reliably read a label weight or unit price. This label needs review." };
   }
   const matches = enumerateBarcodeCandidates(barcode, recipe).filter(match =>
     (detectedWeight === null || match.grams === detectedWeight) &&
@@ -166,6 +166,7 @@ export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrTex
       weight: detectedWeight === null ? "" : formatKg(detectedWeight),
       unit: detectedUnit === null ? "" : formatMoney(detectedUnit),
       printed: "",
+      profileId: "",
       matched: false,
       reason: matches.length
         ? "OCR values still match more than one saved price version and weight. This label needs review."
