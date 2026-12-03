@@ -4,7 +4,7 @@ import * as ImageManipulator from "expo-image-manipulator";
 
 type Bounds = { x: number; y: number; width: number; height: number };
 type DetectedBarcode = { format: number; value?: string | null; rawValue?: string | null; boundingBox?: Bounds | null };
-export type CroppedSheetLabel = { barcode: string; photoUri: string; bounds: Bounds; column: number; row: number; scanOrder: number };
+export type CroppedSheetLabel = { barcode: string; photoUri: string; ocrText: string; bounds: Bounds; column: number; row: number; scanOrder: number };
 export type SheetBarcodeBounds = Bounds;
 export type SheetScanProgress =
   | { phase: "detected"; detections: Array<{ barcode: string; bounds: Bounds }> }
@@ -187,7 +187,7 @@ export async function scanAndCropSheetLabels(
     // A vertical EAN means the physical label is sideways. Rotate the sheet
     // and its barcode geometry together before calculating the sticker crop.
     const turns = detection.bounds.height > detection.bounds.width * 1.18 ? [1, 3] : [0, 2];
-    let best: { uri: string; score: number } | null = null;
+    let best: { uri: string; score: number; text: string } | null = null;
     for (const turn of turns) {
       try {
         const rotated = turn === 0
@@ -219,21 +219,24 @@ export async function scanAndCropSheetLabels(
             { compress: 0.94, format: ImageManipulator.SaveFormat.JPEG }
           );
           let score = 0;
+          let recognizedText = "";
           try {
             const recognized = await TextRecognition.recognize(candidate.uri);
-            const text = String(recognized.text || "").toUpperCase();
+            recognizedText = String(recognized.text || "");
+            const text = recognizedText.toUpperCase();
             const lines = text.split(/\r?\n/).filter(line => line.trim()).length;
             score = text.length + lines * 4 +
               (/(?:NET\s*)?WEIGHT|\bWT\b|الوزن/.test(text) ? 35 : 0) +
               (/TOTAL|إجمالي السعر/.test(text) ? 25 : 0) +
+              (/PRICE|BD\s*\/\s*KG|BHD\s*\/\s*KG/.test(text) ? 35 : 0) +
               (/BEEF|PAKISTAN|ALHELLI/.test(text) ? 20 : 0) +
               (candidate.width >= candidate.height ? 3 : 0);
           } catch { score = 0; }
-          if (!best || score > best.score) best = { uri: candidate.uri, score };
+          if (!best || score > best.score) best = { uri: candidate.uri, score, text: recognizedText };
         }
       } catch { /* Try the opposite orientation before abandoning this label. */ }
     }
-    if (best) cropped.push({ barcode: detection.barcode, photoUri: best.uri, bounds: detection.bounds, column: detection.column, row: detection.row, scanOrder: detection.scanOrder });
+    if (best) cropped.push({ barcode: detection.barcode, photoUri: best.uri, ocrText: best.text, bounds: detection.bounds, column: detection.column, row: detection.row, scanOrder: detection.scanOrder });
   }
   return cropped;
 }
