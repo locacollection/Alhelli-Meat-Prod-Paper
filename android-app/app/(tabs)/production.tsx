@@ -726,8 +726,22 @@ export default function ProductionScreen() {
                             {!entry.confirmed && <Text style={styles.helper}>Weight, unit price and total are checked against the encoded barcode price. Multiple-version labels use OCR from the sheet photo; mismatches stay Under Review.</Text>}
                             {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
                             <View style={styles.labelActions}>
-                              {!entry.confirmed && <Pressable onPress={() => confirmLabel(entry)}><Text style={styles.confirmText}>Confirm label</Text></Pressable>}
-                              <Pressable onPress={() => editLabel(entry)} hitSlop={8}><Text style={styles.editText}>View / Edit</Text></Pressable>
+                              {!entry.confirmed && (
+                                <Pressable
+                                  style={styles.confirmButton}
+                                  onPress={() => confirmLabel(entry)}
+                                  hitSlop={12}
+                                  accessibilityRole="button"
+                                  accessibilityLabel="Confirm label"
+                                  android_ripple={{ color: colors.greenSoft }}
+                                >
+                                  <Ionicons name="checkmark-circle-outline" size={16} color={colors.green} />
+                                  <Text style={styles.confirmButtonText}>Confirm label</Text>
+                                </Pressable>
+                              )}
+                              <Pressable onPress={() => editLabel(entry)} hitSlop={10} accessibilityRole="button" accessibilityLabel="View or edit label">
+                                <Text style={styles.editText}>View / Edit</Text>
+                              </Pressable>
                             </View>
                           </View>
                           <Pressable onPress={() => { setEntries(current => current.filter(item => item.id !== entry.id)); setSavedPaperId(null); }} hitSlop={10}>
@@ -935,6 +949,8 @@ const styles = StyleSheet.create({
   labelActions: { flexDirection: "row", gap: 18, marginTop: 8 },
   labelReferenceImage: { width: 180, height: 110, marginTop: 9, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
   confirmText: { color: colors.green, fontSize: 11, fontWeight: "800" },
+  confirmButton: { minHeight: 44, minWidth: 142, paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.green, backgroundColor: colors.greenSoft, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
+  confirmButtonText: { color: colors.green, fontSize: 12, fontWeight: "900" },
   editText: { color: colors.ink, fontSize: 11, fontWeight: "700" },
   message: { color: colors.green, fontSize: 12, lineHeight: 18, paddingHorizontal: 3, marginBottom: 12 },
   sheetScanScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
