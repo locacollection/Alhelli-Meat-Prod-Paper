@@ -14,7 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import {
-  calculateProduction, decodeBarcode, formatKg, formatMoney, inferOcrValues, inferOutputValues, verifyProductionLabel,
+  calculateProduction, decodeBarcode, formatKg, formatMoney, inferManualValues, inferOcrValues, inferOutputValues, verifyProductionLabel,
   type LabelEntry, type ProductionPriceVersion, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import { colors, radius, spacing } from "../../theme";
@@ -400,8 +400,8 @@ export default function ProductionScreen() {
     setSavedPaperId(null);
     setBarcode(entry.barcode);
     setWeight(entry.weight);
-    setUnit("");
-    setPrinted("");
+    setUnit(entry.unit);
+    setPrinted(entry.printed);
     setEntryKind(entry.kind);
     setBatchId(entry.sheetId || "Input batch 1");
     setEditingId(entry.id);
@@ -422,23 +422,31 @@ export default function ProductionScreen() {
     const decoded = decodeBarcode(existing.barcode, selectedRecipe);
     if ("error" in decoded) { setMessage(decoded.error); return; }
     const grams = parseLabelAmount(weight);
+    const unitFils = parseLabelAmount(unit);
     if (grams === null || grams > 100000) {
       setMessage("Enter the corrected printed weight in kg.");
       return;
     }
-    const inferred = existing.ocrText
-      ? inferOcrValues(existing.barcode, selectedRecipe, existing.ocrText)
-      : inferOutputValues(existing.barcode, selectedRecipe);
+    if (unitFils === null) {
+      setMessage("Enter the unit price printed on the label in BD per kg.");
+      return;
+    }
+    const inferred = inferManualValues(existing.barcode, selectedRecipe, weight, unit, existing.ocrText || "");
     const updated: LabelEntry = {
       ...existing,
       weight: formatKg(grams),
-      unit: inferred.unit || existing.unit,
-      printed: inferred.printed || existing.printed,
-      confirmed: false
+      unit: formatMoney(unitFils),
+      printed: inferred.matched ? inferred.printed : "",
+      matchedProfileId: inferred.matched ? inferred.profileId : undefined,
+      manualEvidence: true,
+      confirmed: false,
+      reviewReason: inferred.matched ? undefined : inferred.reason
     };
     setEntries(current => current.map(item => item.id === editingId ? updated : item));
     setSavedPaperId(null);
-    setMessage("Correction saved. The label can only be confirmed if its edited weight and prices exactly match the barcode and any OCR-detected values.");
+    setMessage(inferred.matched
+      ? "Weight and unit price matched exactly one saved profile and the barcode total. Confirm the label to accept it."
+      : inferred.reason);
     setEditModalVisible(false);
     setEditingId(null);
     resetLabelFields();
@@ -832,11 +840,15 @@ export default function ProductionScreen() {
             {editingEntry?.photoUri ? <Image source={{ uri: editingEntry.photoUri }} style={styles.editStickerPreview} resizeMode="contain" /> : null}
             <View style={styles.editInstructions}>
               <Ionicons name="information-circle-outline" size={20} color={colors.green} />
-              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Weight, unit price and total are calculated from the encoded total price for both input and output labels. The weight can be edited as a correction, but confirmation requires an exact match with barcode and OCR evidence.</Text>
+              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Enter the printed weight and unit price. The app checks both against every saved price profile and the barcode's encoded total. OCR-detected values, when available, must also agree.</Text>
             </View>
             {editingEntry && <>
-              <Text style={styles.editFieldLabel}>Correct label weight (kg)</Text>
+              <Text style={styles.editFieldLabel}>Label weight (kg)</Text>
               <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="For example, 5.995" placeholderTextColor={colors.muted} />
+              <Text style={styles.editFieldLabel}>Unit price (BD/kg)</Text>
+              <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="For example, 2.450" placeholderTextColor={colors.muted} />
+              {!!editingEntry?.ocrText && <Text style={styles.ocrDebugText}>OCR read: {editingEntry.ocrText.trim()}</Text>}
+              {editingEntry && !editingEntry.ocrText && <Text style={styles.ocrDebugText}>OCR did not detect readable text on this label. Enter the printed weight and unit price to match a saved profile.</Text>}
             </>}
             {!!message && <Text style={styles.editError}>{message}</Text>}
             <View style={styles.editActions}>
