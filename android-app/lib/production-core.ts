@@ -121,14 +121,25 @@ export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecip
   if ("error" in decoded) return { ok: false as const, reason: decoded.error };
 
   if (decoded.code === recipe.issue.code) {
-    // Recipe input labels use their printed weight as the source of truth.
-    // Their encoded total price is intentionally irrelevant, so do not run
-    // output-label price-version inference against an input barcode.
-    const grams = fixed3(entry.weight);
-    if (grams === null || grams < 1 || grams > 10000 || grams % 5 !== 0) {
-      return { ok: false as const, reason: "Enter the printed input weight in kg using 0.005 kg increments (for example, 3.960)." };
+    // Input labels can have multiple saved unit-price versions for the same PLU.
+    // Resolve the encoded total against every version and every allowed weight.
+    // The editable weight is only a correction field; it must agree exactly
+    // with the unique barcode-derived result before confirmation is allowed.
+    const inferred = inferOutputValues(entry.barcode, recipe);
+    const expectedGrams = fixed3(inferred.weight);
+    const expectedUnit = fixed3(inferred.unit);
+    const expectedPrinted = fixed3(inferred.printed);
+    const enteredGrams = fixed3(entry.weight);
+    const enteredUnit = fixed3(entry.unit);
+    const enteredPrinted = fixed3(entry.printed);
+    if (expectedGrams === null || expectedUnit === null || expectedPrinted === null) {
+      return { ok: false as const, reason: "Confirmation blocked: the input barcode's encoded total price does not identify exactly one saved price version and weight for this PLU. Check the saved price versions." };
     }
-    return { ok: true as const, code: decoded.code, grams, priceIgnored: true };
+    if (enteredGrams === null || enteredGrams < 1 || enteredGrams > 10000 || enteredGrams % 5 !== 0 ||
+        enteredGrams !== expectedGrams || enteredUnit !== expectedUnit || enteredPrinted !== expectedPrinted) {
+      return { ok: false as const, reason: "Confirmation blocked: the input label's weight or price does not match the barcode's encoded total and its unique saved price version. Correct the label information before confirming." };
+    }
+    return { ok: true as const, code: decoded.code, grams: expectedGrams, unit: expectedUnit, printed: expectedPrinted, priceIgnored: false };
   }
 
   // Output label values always come from the barcode's encoded total price.
