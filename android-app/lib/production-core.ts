@@ -128,7 +128,7 @@ function parseOcrWeight(text: string): number | null {
 
 function parseOcrUnitPrice(text: string): number | null {
   const normalized = String(text || "").toUpperCase().replace(/,/g, ".");
-  const labelled = normalized.match(/(?:UNIT\s*)?PRICE(?:\s*\/\s*(?:KG|KGS))?\s*[:#-]?\s*(\d{1,3}(?:\.\d{1,3})?)/i);
+  const labelled = normalized.match(/(?:UNIT\s*PRICE|PRICE\s*(?:\/|PER)\s*(?:KG|KGS))\s*[:#-]?\s*(\d{1,3}(?:\.\d{1,3})?)/i);
   const suffix = normalized.match(/(\d{1,3}(?:\.\d{1,3})?)\s*(?:BD|BHD)?\s*\/\s*(?:KG|KGS)\b/i);
   const raw = labelled?.[1] || suffix?.[1];
   if (!raw) return null;
