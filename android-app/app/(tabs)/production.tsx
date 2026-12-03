@@ -720,10 +720,10 @@ export default function ProductionScreen() {
                               <Text style={styles.labelWeightValue}>Total: {entry.printed || "Not matched"} BD</Text>
                             </View>
                             <Text style={[styles.labelStatus, entry.confirmed ? styles.labelConfirmed : styles.labelPending]}>
-                              {entry.confirmed ? "Confirmed for production" : (entry.weight || entry.unit || entry.printed) ? "Predicted values · Review required" : "Unconfirmed · Values not detected"}
+                              {entry.confirmed ? "Confirmed for production" : entry.reviewReason ? "Under Review · Verification failed" : (entry.weight || entry.unit || entry.printed) ? "Predicted values · Review required" : "Unconfirmed · Values not detected"}
                             </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
-                            {!entry.confirmed && <Text style={styles.helper}>"Weight, unit price and total are checked against the encoded barcode price. Multiple-version labels use OCR from the sheet photo; mismatches stay Under Review."</Text>}
+                            {!entry.confirmed && <Text style={styles.helper}>Weight, unit price and total are checked against the encoded barcode price. Multiple-version labels use OCR from the sheet photo; mismatches stay Under Review.</Text>}
                             {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
                             <View style={styles.labelActions}>
                               {!entry.confirmed && <Pressable onPress={() => confirmLabel(entry)}><Text style={styles.confirmText}>Confirm label</Text></Pressable>}
