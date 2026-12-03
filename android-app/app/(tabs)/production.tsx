@@ -14,7 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import {
-  calculateProduction, decodeBarcode, formatKg, formatMoney, inferOutputValues, verifyProductionLabel,
+  calculateProduction, decodeBarcode, formatKg, formatMoney, inferOcrValues, inferOutputValues, verifyProductionLabel,
   type LabelEntry, type ProductionPriceVersion, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import { colors, radius, spacing } from "../../theme";
@@ -107,8 +107,8 @@ export default function ProductionScreen() {
   );
   const labelGroups = useMemo(() => {
     const confirmed = entries.filter(entry => entry.confirmed);
-    const unconfirmed = entries.filter(entry => !entry.confirmed && !entry.weight && !entry.unit && !entry.printed);
-    const review = entries.filter(entry => !entry.confirmed && Boolean(entry.weight || entry.unit || entry.printed));
+    const unconfirmed = entries.filter(entry => !entry.confirmed && !entry.reviewReason && !entry.weight && !entry.unit && !entry.printed);
+    const review = entries.filter(entry => !entry.confirmed && Boolean(entry.reviewReason || entry.weight || entry.unit || entry.printed));
     return { confirmed, unconfirmed, review };
   }, [entries]);
   const visibleLabels = labelGroups[labelView];
@@ -310,18 +310,26 @@ export default function ProductionScreen() {
             continue;
           }
           const isInput = item.result.code === selectedRecipe.issue.code;
-          const detectedValues = inferOutputValues(item.barcode, selectedRecipe);
+          const versions = selectedRecipe.priceVersions[item.result.code] ?? [];
+          const detectedValues = versions.length > 1
+            ? inferOcrValues(item.barcode, selectedRecipe, item.ocrText)
+            : { ...inferOutputValues(item.barcode, selectedRecipe), matched: true, reason: "" };
+          const matched = detectedValues.matched && Boolean(detectedValues.weight && detectedValues.unit && detectedValues.printed);
           additions.push({
             id: String(id++),
             barcode: item.barcode,
-            ...detectedValues,
+            weight: detectedValues.weight,
+            unit: detectedValues.unit,
+            printed: detectedValues.printed,
+            ocrText: item.ocrText,
+            reviewReason: matched ? undefined : detectedValues.reason || "Label values could not be verified.",
             kind: isInput ? "input" : "normal",
             sheetId,
             sheetColumn: item.column,
             sheetRow: item.row,
             sheetY: item.bounds.y + item.bounds.height / 2,
             sheetOrder: item.scanOrder,
-            confirmed: false,
+            confirmed: matched,
             photoUri: item.photoUri
           });
         }
@@ -336,15 +344,12 @@ export default function ProductionScreen() {
       setLabelView("review");
       setNextId(id);
       setSavedPaperId(null);
-      const needsEditing = additions.filter(item => {
-        const decoded = decodeBarcode(item.barcode, selectedRecipe);
-        return "error" in decoded || !item.weight || !item.unit || !item.printed;
-      }).length;
+      const needsEditing = additions.filter(item => !item.confirmed).length;
       const inputCount = additions.filter(item => item.kind === "input").length;
       setMessage(additions.length + " recipe label(s) detected across " + assets.length + " photo(s), scanned column-by-column from top to bottom." +
         (inputCount ? " " + inputCount + " input label(s) detected. Each needs a matching output label below it in the same column." : "") +
         (invalidRecipeLabels ? " " + invalidRecipeLabels + " barcode(s) did not belong to this recipe and were skipped." : "") +
-        (needsEditing ? " " + needsEditing + " label(s) need printed values checked or entered before confirmation." : " Review and confirm each label before finalizing."));
+        (needsEditing ? " " + needsEditing + " label(s) moved to Under Review because OCR values did not verify against the barcode." : " All detected labels were verified and confirmed."));
     } catch (error) {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
     } finally {
@@ -368,34 +373,26 @@ export default function ProductionScreen() {
     if ("error" in decoded) { setMessage(decoded.error); return; }
     const isInput = decoded.code === selectedRecipe.issue.code;
     const inferred = inferOutputValues(decoded.barcode, selectedRecipe);
-    const resolvedWeight = inferred.weight;
-    const resolvedUnit = inferred.unit;
-    const resolvedPrinted = inferred.printed;
-    if (!resolvedWeight || !resolvedUnit || !resolvedPrinted) {
-      setMessage("The encoded total price does not identify one unique weight and saved price version. Correct the saved price versions before continuing.");
-      return;
-    }
-
+    const matched = Boolean(inferred.weight && inferred.unit && inferred.printed);
     const entry: LabelEntry = {
       id: String(nextId),
       barcode: decoded.barcode,
-      weight: resolvedWeight,
-      unit: resolvedUnit,
-      printed: resolvedPrinted,
+      ...inferred,
       kind: isInput ? "input" : "normal",
       sheetId: batchId.trim() || "Manual entry",
       sheetColumn: 1,
       sheetRow: nextId,
       sheetY: nextId,
       sheetOrder: nextId,
-      confirmed: false
+      confirmed: matched,
+      reviewReason: matched ? undefined : "Barcode alone does not identify exactly one saved price version and weight. This individual scan has no OCR evidence, so it remains under review."
     };
-    const validation = verifyProductionLabel(entry, selectedRecipe);
-    if (!validation.ok) { setMessage(validation.reason); return; }
     setSavedPaperId(null);
     setEntries(current => [...current, entry]);
     setNextId(n => n + 1);
-    setMessage("Weight, unit price and total were filled automatically from the barcode's encoded total price. Review and confirm the label.");
+    setMessage(matched
+      ? "Barcode verified. Weight, unit price and total were calculated, and the label was automatically confirmed."
+      : "Barcode scanned. More than one saved price/weight combination is possible, so the label remains Under Review.");
     resetLabelFields();
   }
 
@@ -424,46 +421,24 @@ export default function ProductionScreen() {
     if (!existing) return;
     const decoded = decodeBarcode(existing.barcode, selectedRecipe);
     if ("error" in decoded) { setMessage(decoded.error); return; }
-
-    const isInput = decoded.code === selectedRecipe.issue.code;
-    let updated: LabelEntry;
-    if (isInput) {
-      const grams = parseLabelAmount(weight);
-      if (grams === null || grams > 10000 || grams % 5 !== 0) {
-        setMessage("Enter the printed input weight in kg using 0.005 kg increments.");
-        return;
-      }
-      const inferred = inferOutputValues(existing.barcode, selectedRecipe);
-      if (!inferred.weight || !inferred.unit || !inferred.printed) {
-        setMessage("This input barcode does not identify exactly one saved price version and weight for its PLU. Check the saved price versions.");
-        return;
-      }
-      updated = { ...existing, weight: formatKg(grams), unit: inferred.unit, printed: inferred.printed, kind: "input", confirmed: false };
-    } else {
-      const inferred = inferOutputValues(existing.barcode, selectedRecipe);
-      if (!inferred.weight || !inferred.unit || !inferred.printed) {
-        setMessage("Confirmation blocked: this barcode does not identify exactly one weight and one saved unit-price version for this PLU. Correct the saved price versions before continuing.");
-        return;
-      }
-      updated = {
-        ...existing,
-        weight: inferred.weight,
-        unit: inferred.unit,
-        printed: inferred.printed,
-        kind: "normal",
-        confirmed: false
-      };
+    const grams = parseLabelAmount(weight);
+    if (grams === null || grams > 100000) {
+      setMessage("Enter the corrected printed weight in kg.");
+      return;
     }
-
-    if (!isInput) {
-      const validation = verifyProductionLabel(updated, selectedRecipe);
-      if (!validation.ok) { setMessage(validation.reason); return; }
-    }
+    const inferred = existing.ocrText
+      ? inferOcrValues(existing.barcode, selectedRecipe, existing.ocrText)
+      : inferOutputValues(existing.barcode, selectedRecipe);
+    const updated: LabelEntry = {
+      ...existing,
+      weight: formatKg(grams),
+      unit: inferred.unit || existing.unit,
+      printed: inferred.printed || existing.printed,
+      confirmed: false
+    };
     setEntries(current => current.map(item => item.id === editingId ? updated : item));
     setSavedPaperId(null);
-    setMessage(isInput
-      ? "Correction saved. Confirmation will be blocked unless the edited weight matches the barcode-derived weight exactly."
-      : "Weight, unit price and total recalculated from the barcode. Confirm the label to continue.");
+    setMessage("Correction saved. The label can only be confirmed if its edited weight and prices exactly match the barcode and any OCR-detected values.");
     setEditModalVisible(false);
     setEditingId(null);
     resetLabelFields();
@@ -748,11 +723,11 @@ export default function ProductionScreen() {
                               {entry.confirmed ? "Confirmed for production" : (entry.weight || entry.unit || entry.printed) ? "Predicted values · Review required" : "Unconfirmed · Values not detected"}
                             </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
-                            {!entry.confirmed && <Text style={styles.helper}>{entry.kind === "input" ? "Input weight and prices are decoded from the barcode. Edit only to correct a value; confirmation requires an exact match. Output labels are decoded automatically from their encoded total price." : "Weight, unit price and total are calculated automatically from the barcode. No manual editing is needed."}</Text>}
+                            {!entry.confirmed && <Text style={styles.helper}>"Weight, unit price and total are checked against the encoded barcode price. Multiple-version labels use OCR from the sheet photo; mismatches stay Under Review."</Text>}
                             {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
                             <View style={styles.labelActions}>
                               {!entry.confirmed && <Pressable onPress={() => confirmLabel(entry)}><Text style={styles.confirmText}>Confirm label</Text></Pressable>}
-                              {entry.kind === "input" && <Pressable onPress={() => editLabel(entry)} hitSlop={8}><Text style={styles.editText}>Enter weight</Text></Pressable>}
+                              <Pressable onPress={() => editLabel(entry)} hitSlop={8}><Text style={styles.editText}>View / Edit</Text></Pressable>
                             </View>
                           </View>
                           <Pressable onPress={() => { setEntries(current => current.filter(item => item.id !== entry.id)); setSavedPaperId(null); }} hitSlop={10}>
@@ -836,17 +811,17 @@ export default function ProductionScreen() {
             <Pressable onPress={cancelLabelEdit} hitSlop={10}><Ionicons name="arrow-back" size={24} color={colors.ink} /></Pressable>
             <View style={{ flex: 1 }}>
               <Text style={styles.editTitle}>Edit production label</Text>
-              <Text style={styles.editSubtitle}>Correct the information using the physical sticker as reference.</Text>
+              <Text style={styles.editSubtitle}>Review or correct the information using the physical sticker as reference.</Text>
             </View>
           </View>
           <ScrollView contentContainerStyle={styles.editContent} keyboardShouldPersistTaps="handled">
             {editingEntry?.photoUri ? <Image source={{ uri: editingEntry.photoUri }} style={styles.editStickerPreview} resizeMode="contain" /> : null}
             <View style={styles.editInstructions}>
               <Ionicons name="information-circle-outline" size={20} color={colors.green} />
-              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Weight, unit price and total are calculated from the encoded total price for both input and output labels. The input weight can be edited as a correction, but confirmation requires an exact match.</Text>
+              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Weight, unit price and total are calculated from the encoded total price for both input and output labels. The weight can be edited as a correction, but confirmation requires an exact match with barcode and OCR evidence.</Text>
             </View>
-            {editingEntry?.kind === "input" && <>
-              <Text style={styles.editFieldLabel}>Correct input weight (kg)</Text>
+            {editingEntry && <>
+              <Text style={styles.editFieldLabel}>Correct label weight (kg)</Text>
               <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="For example, 5.995" placeholderTextColor={colors.muted} />
             </>}
             {!!message && <Text style={styles.editError}>{message}</Text>}
