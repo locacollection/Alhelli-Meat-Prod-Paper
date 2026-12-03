@@ -31,6 +31,8 @@ export type LabelEntry = {
   sheetRow?: number;
   sheetY?: number;
   sheetOrder?: number;
+  ocrText?: string;
+  reviewReason?: string;
 };
 export type DecodedBarcode = { code: string; barcode: string } | { error: string };
 
@@ -74,41 +76,32 @@ export function decodeBarcode(raw: string, recipe: ProductionRecipe): DecodedBar
 
 /** Enumerate every allowed weight for every saved price version.
  * A result is usable only when the entire PLU history yields one version/weight pair. */
-export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
+function enumerateBarcodeCandidates(barcode: string, recipe: ProductionRecipe) {
   const decoded = decodeBarcode(barcode, recipe);
-  if ("error" in decoded) {
-    return { weight: "", unit: "", printed: "" };
-  }
-
+  if ("error" in decoded) return [];
   const versions = recipe.priceVersions[decoded.code] ?? [];
-  if (!versions.length) return { weight: "", unit: "", printed: "" };
-
-  // Missing or unsupported saved metadata must never be silently skipped, because
-  // doing so could make an ambiguous history look unique.
-  if (versions.some(version =>
+  if (!versions.length || versions.some(version =>
     !Number.isSafeInteger(version.unitPriceFils) || version.unitPriceFils <= 0 ||
     !Number.isSafeInteger(version.weightStepGrams) || version.weightStepGrams <= 0 ||
-    ![1, 5].includes(version.roundingFils) ||
-    !version.patternMode
-  )) return { weight: "", unit: "", printed: "" };
-
+    ![1, 5].includes(version.roundingFils) || !version.patternMode
+  )) return [];
   const matches: Array<{ grams: number; version: ProductionPriceVersion; total: number }> = [];
   for (const version of versions) {
     const expectedPrefix = version.barcodePrefix || ("96" + decoded.code);
     if (!decoded.barcode.startsWith(expectedPrefix)) continue;
     const total = decodeLearningBarcodePrice(decoded.barcode, version.patternMode);
     if (total === null) continue;
-
     for (let grams = version.weightStepGrams; grams <= 100000; grams += version.weightStepGrams) {
       if (roundedLearningPrice(grams, version.unitPriceFils, version.roundingFils) === total) {
         matches.push({ grams, version, total });
-        if (matches.length > 1) return { weight: "", unit: "", printed: "" };
+        if (matches.length > 100) return matches;
       }
     }
   }
+  return matches;
+}
 
-  if (matches.length !== 1) return { weight: "", unit: "", printed: "" };
-  const match = matches[0];
+function valuesFromMatch(match: { grams: number; version: ProductionPriceVersion; total: number }) {
   return {
     weight: formatKg(match.grams),
     unit: formatMoney(match.version.unitPriceFils),
@@ -116,46 +109,88 @@ export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
   };
 }
 
+export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
+  const matches = enumerateBarcodeCandidates(barcode, recipe);
+  return matches.length === 1 ? valuesFromMatch(matches[0]) : { weight: "", unit: "", printed: "" };
+}
+
+function parseOcrWeight(text: string): number | null {
+  const normalized = String(text || "").toUpperCase().replace(/,/g, ".");
+  const labelled = normalized.match(/(?:NET\s*)?(?:WEIGHT|WT|WGT)\s*[:#-]?\s*(\d{1,3}(?:\.\d{1,3})?)\s*(KG|KGS|G|GR|GRAMS?)?/i);
+  const withUnit = labelled || normalized.match(/(\d{1,3}(?:\.\d{1,3})?)\s*(KG|KGS|G|GR|GRAMS?)\b/i);
+  if (!withUnit) return null;
+  const amount = Number(withUnit[1]);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const unit = String(withUnit[2] || "KG").toUpperCase();
+  const grams = unit === "G" || unit === "GR" || unit.startsWith("GRAM") ? amount : amount * 1000;
+  return Number.isSafeInteger(Math.round(grams)) ? Math.round(grams) : null;
+}
+
+function parseOcrUnitPrice(text: string): number | null {
+  const normalized = String(text || "").toUpperCase().replace(/,/g, ".");
+  const labelled = normalized.match(/(?:UNIT\s*)?PRICE(?:\s*\/\s*(?:KG|KGS))?\s*[:#-]?\s*(\d{1,3}(?:\.\d{1,3})?)/i);
+  const suffix = normalized.match(/(\d{1,3}(?:\.\d{1,3})?)\s*(?:BD|BHD)?\s*\/\s*(?:KG|KGS)\b/i);
+  const raw = labelled?.[1] || suffix?.[1];
+  if (!raw) return null;
+  const amount = Number(raw);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const fils = Math.round(amount * 1000);
+  return Number.isSafeInteger(fils) ? fils : null;
+}
+
+/** Use OCR weight and/or unit price as independent evidence to select one
+ * candidate from all saved versions. The barcode total remains mandatory. */
+export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrText: string) {
+  const decoded = decodeBarcode(barcode, recipe);
+  if ("error" in decoded) return { weight: "", unit: "", printed: "", matched: false, reason: decoded.error };
+  const versions = recipe.priceVersions[decoded.code] ?? [];
+  if (versions.length <= 1) {
+    const values = inferOutputValues(barcode, recipe);
+    const matched = Boolean(values.weight && values.unit && values.printed);
+    return { ...values, matched, reason: matched ? "" : "Barcode values could not be verified against the saved price profile." };
+  }
+  const detectedWeight = parseOcrWeight(ocrText);
+  const detectedUnit = parseOcrUnitPrice(ocrText);
+  if (detectedWeight === null && detectedUnit === null) {
+    return { weight: "", unit: "", printed: "", matched: false, reason: "OCR could not reliably read a label weight or unit price. This label needs review." };
+  }
+  const matches = enumerateBarcodeCandidates(barcode, recipe).filter(match =>
+    (detectedWeight === null || match.grams === detectedWeight) &&
+    (detectedUnit === null || match.version.unitPriceFils === detectedUnit)
+  );
+  if (matches.length !== 1) {
+    return {
+      weight: detectedWeight === null ? "" : formatKg(detectedWeight),
+      unit: detectedUnit === null ? "" : formatMoney(detectedUnit),
+      printed: "",
+      matched: false,
+      reason: matches.length
+        ? "OCR values still match more than one saved price version and weight. This label needs review."
+        : "OCR-detected weight or unit price does not match the barcode's encoded total and saved price versions. This label needs review."
+    };
+  }
+  return { ...valuesFromMatch(matches[0]), matched: true, reason: "" };
+}
+
 export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecipe) {
   const decoded = decodeBarcode(entry.barcode, recipe);
   if ("error" in decoded) return { ok: false as const, reason: decoded.error };
-
-  if (decoded.code === recipe.issue.code) {
-    // Input labels can have multiple saved unit-price versions for the same PLU.
-    // Resolve the encoded total against every version and every allowed weight.
-    // The editable weight is only a correction field; it must agree exactly
-    // with the unique barcode-derived result before confirmation is allowed.
-    const inferred = inferOutputValues(entry.barcode, recipe);
-    const expectedGrams = fixed3(inferred.weight);
-    const expectedUnit = fixed3(inferred.unit);
-    const expectedPrinted = fixed3(inferred.printed);
-    const enteredGrams = fixed3(entry.weight);
-    const enteredUnit = fixed3(entry.unit);
-    const enteredPrinted = fixed3(entry.printed);
-    if (expectedGrams === null || expectedUnit === null || expectedPrinted === null) {
-      return { ok: false as const, reason: "Confirmation blocked: the input barcode's encoded total price does not identify exactly one saved price version and weight for this PLU. Check the saved price versions." };
-    }
-    if (enteredGrams === null || enteredGrams < 1 || enteredGrams > 10000 || enteredGrams % 5 !== 0 ||
-        enteredGrams !== expectedGrams || enteredUnit !== expectedUnit || enteredPrinted !== expectedPrinted) {
-      return { ok: false as const, reason: "Confirmation blocked: the input label's weight or price does not match the barcode's encoded total and its unique saved price version. Correct the label information before confirming." };
-    }
-    return { ok: true as const, code: decoded.code, grams: expectedGrams, unit: expectedUnit, printed: expectedPrinted, priceIgnored: false };
+  const inferred = entry.ocrText
+    ? inferOcrValues(entry.barcode, recipe, entry.ocrText)
+    : { ...inferOutputValues(entry.barcode, recipe), matched: true, reason: "" };
+  const expectedGrams = fixed3(inferred.weight);
+  const expectedUnit = fixed3(inferred.unit);
+  const expectedPrinted = fixed3(inferred.printed);
+  const enteredGrams = fixed3(entry.weight);
+  const enteredUnit = fixed3(entry.unit);
+  const enteredPrinted = fixed3(entry.printed);
+  if (!inferred.matched || expectedGrams === null || expectedUnit === null || expectedPrinted === null) {
+    return { ok: false as const, reason: inferred.reason || entry.reviewReason || "Confirmation blocked: the barcode and detected label values do not identify exactly one saved price version and weight." };
   }
-
-  // Output label values always come from the barcode's encoded total price.
-  // Never trust a typed, OCR-read, or previously stored weight to validate it.
-  // The saved price history must resolve to exactly one version/weight pair.
-  const inferred = inferOutputValues(entry.barcode, recipe);
-  const grams = fixed3(inferred.weight);
-  const unit = fixed3(inferred.unit);
-  const printed = fixed3(inferred.printed);
-  if (grams === null || unit === null || printed === null) {
-    return {
-      ok: false as const,
-      reason: "Confirmation blocked: the encoded total price does not identify exactly one valid weight and saved unit-price version for this PLU. Correct the saved price versions before continuing."
-    };
+  if (enteredGrams !== expectedGrams || enteredUnit !== expectedUnit || enteredPrinted !== expectedPrinted) {
+    return { ok: false as const, reason: "Confirmation blocked: the label's weight or price does not match the barcode and detected label information. Correct the label information before confirming." };
   }
-  return { ok: true as const, code: decoded.code, grams, unit, printed, priceIgnored: false };
+  return { ok: true as const, code: decoded.code, grams: expectedGrams, unit: expectedUnit, printed: expectedPrinted, priceIgnored: false };
 }
 
 export type ProductionTotals = {
