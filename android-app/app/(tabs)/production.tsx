@@ -321,6 +321,7 @@ export default function ProductionScreen() {
             weight: detectedValues.weight,
             unit: detectedValues.unit,
             printed: detectedValues.printed,
+            matchedProfileId: detectedValues.profileId || undefined,
             ocrText: item.ocrText,
             reviewReason: matched ? undefined : detectedValues.reason || "Label values could not be verified.",
             kind: isInput ? "input" : "normal",
@@ -459,7 +460,7 @@ export default function ProductionScreen() {
     // Persist the freshly decoded barcode values before confirming. This also
     // repairs stale values already present in an older in-progress paper.
     setEntries(current => current.map(item => item.id === entry.id
-      ? { ...item, weight: formatKg(validation.grams), unit: formatMoney(validation.unit), printed: formatMoney(validation.printed), kind: validation.code === selectedRecipe.issue.code ? "input" : "normal", confirmed: true }
+      ? { ...item, weight: formatKg(validation.grams), unit: formatMoney(validation.unit), printed: formatMoney(validation.printed), matchedProfileId: validation.profileId, kind: validation.code === selectedRecipe.issue.code ? "input" : "normal", confirmed: true }
       : item));
     setSavedPaperId(null);
     setMessage("Weight, unit price and total were written automatically from the barcode's encoded total price. Label confirmed.");
@@ -726,6 +727,7 @@ export default function ProductionScreen() {
                               <Text style={styles.labelWeightValue}>Weight: {entry.weight || "Not uniquely determined"} kg</Text>
                               <Text style={styles.labelWeightValue}>Unit price: {entry.unit || "Not matched"} BD/kg</Text>
                               <Text style={styles.labelWeightValue}>Total: {entry.printed || "Not matched"} BD</Text>
+                              {entry.matchedProfileId ? <Text style={styles.labelMeta}>Matched price profile: {entry.matchedProfileId}</Text> : null}
                             </View>
                             <Text style={[styles.labelStatus, entry.confirmed ? styles.labelConfirmed : styles.labelPending]}>
                               {entry.confirmed ? "Confirmed for production" : entry.reviewReason ? "Under Review · Verification failed" : (entry.weight || entry.unit || entry.printed) ? "Predicted values · Review required" : "Unconfirmed · Values not detected"}
