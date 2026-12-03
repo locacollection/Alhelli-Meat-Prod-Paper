@@ -739,7 +739,7 @@ export default function ProductionScreen() {
                           <View style={{ flex: 1 }}>
                             <Text style={styles.labelProduct}>{product?.name ?? "Unrecognized label"}</Text>
                             <Text style={styles.labelMeta}>{entry.barcode} · {entry.kind === "input" ? "Input product" : "Output product"}{entry.sheetColumn ? " · Column " + entry.sheetColumn + ", row " + (entry.sheetRow ?? "—") : ""}</Text>\n                            <View style={styles.labelWeightPill}>
-                              <Text style={styles.labelWeightCaption}>"BARCODE-CALCULATED VALUES"</Text>
+                              <Text style={styles.labelWeightCaption}>BARCODE-CALCULATED VALUES</Text>
                               <Text style={styles.labelWeightValue}>Weight: {entry.weight || "Not uniquely determined"} kg</Text>
                               <Text style={styles.labelWeightValue}>Unit price: {entry.unit || "Not matched"} BD/kg</Text>
                               <Text style={styles.labelWeightValue}>Total: {entry.printed || "Not matched"} BD</Text>
@@ -846,7 +846,7 @@ export default function ProductionScreen() {
               <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Weight, unit price and total are calculated from the encoded total price for both input and output labels. The input weight can be edited as a correction, but confirmation requires an exact match.</Text>
             </View>
             {editingEntry?.kind === "input" && <>
-              <Text style={styles.editFieldLabel}>Input printed weight (kg)</Text>
+              <Text style={styles.editFieldLabel}>Correct input weight (kg)</Text>
               <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="For example, 5.995" placeholderTextColor={colors.muted} />
             </>}
             {!!message && <Text style={styles.editError}>{message}</Text>}
