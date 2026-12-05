@@ -140,18 +140,33 @@ export async function scanAndCropSheetLabels(
     }
   };
   await addDetections(scanUri, 0, 0, 1, 1);
-  for (let row = 0; row < 2; row++) for (let column = 0; column < 2; column++) {
-    const originX = Math.floor(column * imageWidth / 2), originY = Math.floor(row * imageHeight / 2);
-    const width = Math.max(1, Math.ceil((column + 1) * imageWidth / 2) - originX);
-    const height = Math.max(1, Math.ceil((row + 1) * imageHeight / 2) - originY);
+  // Re-scan an overlapping 3x3 grid. Full-sheet ML Kit detection can miss
+  // small EANs on dense production sheets; overlapping tiles give the decoder
+  // more pixels around labels near tile edges without losing their coordinates.
+  const tileColumns = 3, tileRows = 3;
+  const overlapX = Math.round(imageWidth * 0.055);
+  const overlapY = Math.round(imageHeight * 0.055);
+  for (let row = 0; row < tileRows; row++) for (let column = 0; column < tileColumns; column++) {
+    const coreLeft = Math.floor(column * imageWidth / tileColumns);
+    const coreTop = Math.floor(row * imageHeight / tileRows);
+    const coreRight = Math.ceil((column + 1) * imageWidth / tileColumns);
+    const coreBottom = Math.ceil((row + 1) * imageHeight / tileRows);
+    const originX = Math.max(0, coreLeft - overlapX);
+    const originY = Math.max(0, coreTop - overlapY);
+    const right = Math.min(imageWidth, coreRight + overlapX);
+    const bottom = Math.min(imageHeight, coreBottom + overlapY);
+    const width = Math.max(1, right - originX);
+    const height = Math.max(1, bottom - originY);
     try {
       const tile = await ImageManipulator.manipulateAsync(scanUri, [{ crop: { originX, originY, width, height } }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
       await addDetections(tile.uri, originX, originY, width / tile.width, height / tile.height);
-    } catch { /* Continue with other tiles. */ }
+    } catch { /* Continue with every remaining tile. */ }
   }
   const widths = detections.map(item => item.bounds.width).sort((a, b) => a - b);
   const medianWidth = widths.length ? widths[Math.floor(widths.length / 2)] : imageWidth * 0.03;
-  const columnTolerance = Math.max(24, medianWidth * 0.85, imageWidth * 0.018);
+  // Allow normal camera perspective/skew within a printed column. The prior
+  // tight tolerance split labels from the same column into separate columns.
+  const columnTolerance = Math.max(28, medianWidth * 1.35, imageWidth * 0.012);
   const columns: Array<{ center: number; items: typeof detections }> = [];
   for (const detection of [...detections].sort((a, b) =>
     (a.bounds.x + a.bounds.width / 2) - (b.bounds.x + b.bounds.width / 2)
