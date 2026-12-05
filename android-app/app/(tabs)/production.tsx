@@ -938,7 +938,7 @@ export default function ProductionScreen() {
                   }}
                   onResponderRelease={() => setPhotoCropStart(null)}
                 >
-                  <Image source={{ uri: editorPhoto.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" pointerEvents="none" />
+                  <Image source={{ uri: editorPhoto.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" />
                   {!!photoCropSelection && photoEditorLayout.width > 0 && (
                     <View pointerEvents="none" style={{
                       position: "absolute",
@@ -961,11 +961,11 @@ export default function ProductionScreen() {
               </View>
               <View style={styles.photoEditorActions}>
                 <Pressable onPress={() => void rotateEditorPhoto(-1)} disabled={photoEditorBusy} style={styles.photoEditorTool}>
-                  <Ionicons name="rotate-back" size={19} color="#fff" />
+                  <Ionicons name="arrow-undo" size={19} color="#fff" />
                   <Text style={styles.photoEditorToolText}>Rotate left</Text>
                 </Pressable>
                 <Pressable onPress={() => void rotateEditorPhoto(1)} disabled={photoEditorBusy} style={styles.photoEditorTool}>
-                  <Ionicons name="rotate-forward" size={19} color="#fff" />
+                  <Ionicons name="arrow-redo" size={19} color="#fff" />
                   <Text style={styles.photoEditorToolText}>Rotate right</Text>
                 </Pressable>
                 <Pressable onPress={() => { setPhotoCropSelection(null); setPhotoCropStart(null); }} disabled={photoEditorBusy} style={styles.photoEditorTool}>
