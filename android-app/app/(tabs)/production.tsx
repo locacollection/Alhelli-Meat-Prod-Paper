@@ -5,6 +5,7 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
+import * as ImageManipulator from "expo-image-manipulator";
 import { scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanProgress } from "../../lib/barcode-sheet";
 import { useRouter } from "expo-router";
 
@@ -77,11 +78,19 @@ export default function ProductionScreen() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const scanLineY = useRef(new Animated.Value(0)).current;
   const sheetMaskAnim = useRef(new Animated.Value(0.35)).current;
+  const sheetLaserY = useRef(new Animated.Value(0)).current;
   const totalsPulse = useRef(new Animated.Value(1)).current;
   const [scanned, setScanned] = useState(false);
   const [sheetScanning, setSheetScanning] = useState(false);
   const [scanStage, setScanStage] = useState<SheetScanStage | null>(null);
   const [scanImageLayout, setScanImageLayout] = useState({ width: 0, height: 0 });
+  const [photoEditorVisible, setPhotoEditorVisible] = useState(false);
+  const [photoEditorAssets, setPhotoEditorAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
+  const [photoEditorIndex, setPhotoEditorIndex] = useState(0);
+  const [photoEditorLayout, setPhotoEditorLayout] = useState({ width: 0, height: 0 });
+  const [photoCropSelection, setPhotoCropSelection] = useState<SheetBarcodeBounds | null>(null);
+  const [photoCropStart, setPhotoCropStart] = useState<{ x: number; y: number } | null>(null);
+  const [photoEditorBusy, setPhotoEditorBusy] = useState(false);
   const [barcode, setBarcode] = useState("");
   const [weight, setWeight] = useState("");
   const [unit, setUnit] = useState("");
@@ -112,6 +121,7 @@ export default function ProductionScreen() {
     return { confirmed, unconfirmed, review };
   }, [entries]);
   const visibleLabels = labelGroups[labelView];
+  const editorPhoto = photoEditorAssets[photoEditorIndex] ?? null;
 
   useEffect(() => {
     if (!entries.length) return;
@@ -121,6 +131,25 @@ export default function ProductionScreen() {
     ]).start();
   }, [entries, totalsPulse]);
 
+
+  useEffect(() => {
+    if (!scanStage || scanImageLayout.height <= 0) {
+      sheetLaserY.stopAnimation();
+      sheetLaserY.setValue(0);
+      return;
+    }
+    sheetLaserY.setValue(0);
+    const sweep = Animated.loop(Animated.sequence([
+      Animated.timing(sheetLaserY, {
+        toValue: Math.max(0, Math.min(430, scanImageLayout.height - 3)),
+        duration: 1700,
+        useNativeDriver: true
+      }),
+      Animated.timing(sheetLaserY, { toValue: 0, duration: 0, useNativeDriver: true })
+    ]));
+    sweep.start();
+    return () => sweep.stop();
+  }, [scanStage?.photoNumber, scanStage?.uri, scanImageLayout.height, sheetLaserY]);
 
   useEffect(() => {
     if (!scanStage?.activeBounds) {
@@ -250,28 +279,12 @@ export default function ProductionScreen() {
     setCameraOpen(false);
   }
 
-  async function scanSheetPhoto(source: "camera" | "library") {
-    if (!selectedRecipe || sheetScanning) return;
-    if (editingId) {
-      Alert.alert("Finish label correction", "Save or cancel the current label correction before scanning a sheet.");
+  async function processSheetAssets(assets: ImagePicker.ImagePickerAsset[]) {
+    if (!selectedRecipe || !assets.length) {
+      setSheetScanning(false);
       return;
     }
-    setSheetScanning(true);
-    setMessage("Opening image selection…");
     try {
-      let result: ImagePicker.ImagePickerResult;
-      if (source === "camera") {
-        const permission = await ImagePicker.requestCameraPermissionsAsync();
-        if (!permission.granted) {
-          Alert.alert("Camera permission needed", "Allow camera access to photograph a production sheet.");
-          return;
-        }
-        result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false });
-      } else {
-        result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: false, allowsMultipleSelection: true, selectionLimit: 20 });
-      }
-      if (result.canceled || !result.assets?.length) { setMessage(""); return; }
-      const assets = result.assets;
       let id = nextId;
       const additions: LabelEntry[] = [];
       let imageBarcodeCount = 0;
@@ -285,22 +298,26 @@ export default function ProductionScreen() {
           photoNumber: index + 1, photoTotal: assets.length,
           detections: [], activeBounds: null, activeBarcode: "", current: 0, total: 0
         });
-        setMessage("");
-        const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height, (progress: SheetScanProgress) => {
-          setScanStage(current => {
-            if (!current) return current;
-            if (progress.phase === "detected") {
-              return { ...current, detections: progress.detections, total: progress.detections.length, current: 0 };
-            }
-            return {
-              ...current,
-              activeBounds: progress.bounds,
-              activeBarcode: progress.barcode,
-              current: progress.current,
-              total: progress.total
-            };
-          });
-        });
+        const detected = await scanAndCropSheetLabels(
+          asset.uri, asset.width, asset.height,
+          (progress: SheetScanProgress) => {
+            setScanStage(current => {
+              if (!current) return current;
+              if (progress.phase === "detected") {
+                return { ...current, detections: progress.detections, total: progress.detections.length, current: 0 };
+              }
+              return {
+                ...current,
+                activeBounds: progress.bounds,
+                activeBarcode: progress.barcode,
+                current: progress.current,
+                total: progress.total
+              };
+            });
+          },
+          undefined,
+          Number(asset.exif?.Orientation ?? 1)
+        );
         const decoded = detected.map(item => ({ ...item, result: decodeBarcode(item.barcode, selectedRecipe) }));
         imageBarcodeCount += detected.length;
         const sheetId = "Sheet " + scanSessionId + "-" + (index + 1);
@@ -338,7 +355,7 @@ export default function ProductionScreen() {
       if (!additions.length) {
         setMessage(imageBarcodeCount
           ? "Found " + imageBarcodeCount + " barcode(s), but none matched the selected recipe. " + invalidRecipeLabels + " label(s) were skipped because their PLUs are not in this recipe."
-          : "No EAN-13 barcodes were detected in the selected photos. Try a clearer, straight-on photo.");
+          : "No EAN-13 barcodes were detected in the selected photos. Try rotating or cropping the images, then scan again.");
         return;
       }
       setEntries(current => [...current, ...additions]);
@@ -350,7 +367,7 @@ export default function ProductionScreen() {
       setMessage(additions.length + " recipe label(s) detected across " + assets.length + " photo(s), scanned column-by-column from top to bottom." +
         (inputCount ? " " + inputCount + " input label(s) detected. Each needs a matching output label below it in the same column." : "") +
         (invalidRecipeLabels ? " " + invalidRecipeLabels + " barcode(s) did not belong to this recipe and were skipped." : "") +
-        (needsEditing ? " " + needsEditing + " label(s) moved to Under Review because OCR values did not verify against the barcode." : " All detected labels were verified and confirmed."));
+        (needsEditing ? " " + needsEditing + " label(s) moved to Under Review because label values did not verify against the barcode." : " All detected labels were verified and confirmed."));
     } catch (error) {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
     } finally {
@@ -358,6 +375,116 @@ export default function ProductionScreen() {
       setScanStage(null);
       setScanImageLayout({ width: 0, height: 0 });
     }
+  }
+
+  async function scanSheetPhoto(source: "camera" | "library") {
+    if (!selectedRecipe || sheetScanning) return;
+    if (editingId) {
+      Alert.alert("Finish label correction", "Save or cancel the current label correction before scanning a sheet.");
+      return;
+    }
+    setSheetScanning(true);
+    setMessage("");
+    try {
+      let result: ImagePicker.ImagePickerResult;
+      if (source === "camera") {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          setSheetScanning(false);
+          Alert.alert("Camera permission needed", "Allow camera access to photograph a production sheet.");
+          return;
+        }
+        result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: true });
+      } else {
+        result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: true,
+          allowsMultipleSelection: true, selectionLimit: 20
+        });
+      }
+      if (result.canceled || !result.assets?.length) {
+        setSheetScanning(false);
+        return;
+      }
+      setPhotoEditorAssets(result.assets);
+      setPhotoEditorIndex(0);
+      setPhotoEditorLayout({ width: 0, height: 0 });
+      setPhotoCropSelection(null);
+      setPhotoCropStart(null);
+      setPhotoEditorVisible(true);
+    } catch (error) {
+      setSheetScanning(false);
+      setMessage(error instanceof Error ? error.message : "Could not open the selected photos.");
+    }
+  }
+
+  async function rotateEditorPhoto(direction: -1 | 1) {
+    const asset = photoEditorAssets[photoEditorIndex];
+    if (!asset || photoEditorBusy) return;
+    setPhotoEditorBusy(true);
+    try {
+      const rotated = await ImageManipulator.manipulateAsync(
+        asset.uri,
+        [{ rotate: direction * 90 }],
+        { compress: 1, format: ImageManipulator.SaveFormat.JPEG }
+      );
+      setPhotoEditorAssets(current => current.map((item, index) =>
+        index === photoEditorIndex ? { ...item, uri: rotated.uri, width: rotated.width, height: rotated.height, exif: undefined } : item
+      ));
+      setPhotoCropSelection(null);
+      setPhotoEditorLayout({ width: 0, height: 0 });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not rotate this photo.");
+    } finally {
+      setPhotoEditorBusy(false);
+    }
+  }
+
+  async function applyPhotoEditor() {
+    const asset = photoEditorAssets[photoEditorIndex];
+    if (!asset || photoEditorBusy) return;
+    setPhotoEditorBusy(true);
+    try {
+      let prepared = asset;
+      const crop = photoCropSelection;
+      if (crop && crop.width >= 80 && crop.height >= 80) {
+        const x = Math.max(0, Math.min(asset.width - 1, Math.round(crop.x)));
+        const y = Math.max(0, Math.min(asset.height - 1, Math.round(crop.y)));
+        const width = Math.max(1, Math.min(asset.width - x, Math.round(crop.width)));
+        const height = Math.max(1, Math.min(asset.height - y, Math.round(crop.height)));
+        const cropped = await ImageManipulator.manipulateAsync(
+          asset.uri,
+          [{ crop: { originX: x, originY: y, width, height } }],
+          { compress: 1, format: ImageManipulator.SaveFormat.JPEG }
+        );
+        prepared = { ...asset, uri: cropped.uri, width: cropped.width, height: cropped.height, exif: undefined };
+      }
+      const updated = photoEditorAssets.map((item, index) => index === photoEditorIndex ? prepared : item);
+      setPhotoEditorAssets(updated);
+      setPhotoCropSelection(null);
+      setPhotoCropStart(null);
+      if (photoEditorIndex + 1 < updated.length) {
+        setPhotoEditorIndex(index => index + 1);
+        setPhotoEditorLayout({ width: 0, height: 0 });
+      } else {
+        setPhotoEditorVisible(false);
+        setPhotoEditorAssets([]);
+        setPhotoEditorIndex(0);
+        void processSheetAssets(updated);
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not prepare this photo for scanning.");
+    } finally {
+      setPhotoEditorBusy(false);
+    }
+  }
+
+  function cancelPhotoEditing() {
+    setPhotoEditorVisible(false);
+    setPhotoEditorAssets([]);
+    setPhotoEditorIndex(0);
+    setPhotoCropSelection(null);
+    setPhotoCropStart(null);
+    setSheetScanning(false);
   }
 
   function resetLabelFields() {
@@ -768,6 +895,101 @@ export default function ProductionScreen() {
         {!!message && <Text style={styles.message}>{message}</Text>}
       </ScrollView>
 
+      <Modal visible={photoEditorVisible} animationType="slide" onRequestClose={cancelPhotoEditing}>
+        <View style={styles.photoEditorScreen}>
+          <View style={styles.photoEditorHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.photoEditorTitle}>Prepare production photo</Text>
+              <Text style={styles.photoEditorSubtitle}>
+                Photo {photoEditorIndex + 1} of {photoEditorAssets.length} · Rotate or draw around the sheet area to crop before scanning
+              </Text>
+            </View>
+            <Pressable onPress={cancelPhotoEditing} hitSlop={12}>
+              <Ionicons name="close" size={27} color="#fff" />
+            </Pressable>
+          </View>
+          {editorPhoto && (
+            <>
+              <View style={styles.photoEditorBody}>
+                <View
+                  style={[styles.photoEditorFrame, { aspectRatio: editorPhoto.width / Math.max(1, editorPhoto.height) }]}
+                  onLayout={event => setPhotoEditorLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
+                  onStartShouldSetResponder={() => !photoEditorBusy}
+                  onMoveShouldSetResponder={() => !photoEditorBusy}
+                  onResponderGrant={event => {
+                    if (!photoEditorLayout.width || !photoEditorLayout.height) return;
+                    const point = {
+                      x: event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width,
+                      y: event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height
+                    };
+                    setPhotoCropStart(point);
+                    setPhotoCropSelection({ ...point, width: 0, height: 0 });
+                  }}
+                  onResponderMove={event => {
+                    if (!photoCropStart || !photoEditorLayout.width || !photoEditorLayout.height) return;
+                    const x = event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width;
+                    const y = event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height;
+                    setPhotoCropSelection({
+                      x: Math.min(photoCropStart.x, x),
+                      y: Math.min(photoCropStart.y, y),
+                      width: Math.abs(x - photoCropStart.x),
+                      height: Math.abs(y - photoCropStart.y)
+                    });
+                  }}
+                  onResponderRelease={() => setPhotoCropStart(null)}
+                >
+                  <Image source={{ uri: editorPhoto.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" />
+                  {!!photoCropSelection && photoEditorLayout.width > 0 && (
+                    <View pointerEvents="none" style={{
+                      position: "absolute",
+                      left: photoCropSelection.x / editorPhoto.width * photoEditorLayout.width,
+                      top: photoCropSelection.y / editorPhoto.height * photoEditorLayout.height,
+                      width: photoCropSelection.width / editorPhoto.width * photoEditorLayout.width,
+                      height: photoCropSelection.height / editorPhoto.height * photoEditorLayout.height,
+                      borderWidth: 2, borderColor: "#35E68B", backgroundColor: "rgba(25,190,105,0.12)"
+                    }} />
+                  )}
+                </View>
+                <Text style={styles.photoEditorHint}>
+                  Drag across the image to select a crop area. Leave it untouched to scan the full sheet.
+                </Text>
+                {!!photoCropSelection && (
+                  <Text style={styles.photoEditorCropMeta}>
+                    Crop selected: {Math.round(photoCropSelection.width)} × {Math.round(photoCropSelection.height)} px
+                  </Text>
+                )}
+              </View>
+              <View style={styles.photoEditorActions}>
+                <Pressable onPress={() => void rotateEditorPhoto(-1)} disabled={photoEditorBusy} style={styles.photoEditorTool}>
+                  <Ionicons name="arrow-undo" size={19} color="#fff" />
+                  <Text style={styles.photoEditorToolText}>Rotate left</Text>
+                </Pressable>
+                <Pressable onPress={() => void rotateEditorPhoto(1)} disabled={photoEditorBusy} style={styles.photoEditorTool}>
+                  <Ionicons name="arrow-redo" size={19} color="#fff" />
+                  <Text style={styles.photoEditorToolText}>Rotate right</Text>
+                </Pressable>
+                <Pressable onPress={() => { setPhotoCropSelection(null); setPhotoCropStart(null); }} disabled={photoEditorBusy} style={styles.photoEditorTool}>
+                  <Ionicons name="scan-outline" size={19} color="#fff" />
+                  <Text style={styles.photoEditorToolText}>Full image</Text>
+                </Pressable>
+              </View>
+              <View style={styles.photoEditorFooter}>
+                <Pressable onPress={cancelPhotoEditing} disabled={photoEditorBusy} style={styles.photoEditorCancel}>
+                  <Text style={styles.photoEditorCancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable onPress={() => void applyPhotoEditor()} disabled={photoEditorBusy} style={styles.photoEditorApply}>
+                  {photoEditorBusy ? <ActivityIndicator color="#fff" /> : (
+                    <Text style={styles.photoEditorApplyText}>
+                      {photoEditorIndex + 1 < photoEditorAssets.length ? "Apply & next photo" : "Apply & start scanning"}
+                    </Text>
+                  )}
+                </Pressable>
+              </View>
+            </>
+          )}
+        </View>
+      </Modal>
+
       <Modal visible={!!scanStage} animationType="fade" onRequestClose={() => setScanStage(null)}>
         <View style={styles.sheetScanScreen}>
           <View style={styles.sheetScanHeader}>
@@ -786,6 +1008,7 @@ export default function ProductionScreen() {
           {scanStage && (
             <View style={styles.sheetScanBody}>
               <View
+                key={scanStage.uri}
                 style={[styles.sheetImageFrame, { width: "100%", aspectRatio: scanStage.width / scanStage.height }]}
                 onLayout={event => setScanImageLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
               >
@@ -813,7 +1036,7 @@ export default function ProductionScreen() {
                     </Animated.View>
                   );
                 })}
-                {scanStage.detections.length === 0 && <Animated.View style={[styles.sheetScanLaser, { opacity: sheetMaskAnim }]} />}
+                {scanStage.detections.length === 0 && <Animated.View style={[styles.sheetScanLaser, { opacity: sheetMaskAnim, transform: [{ translateY: sheetLaserY }] }]} />}
               </View>
               <Text style={styles.sheetScanStatus}>
                 {scanStage.total
@@ -967,6 +1190,22 @@ const styles = StyleSheet.create({
   confirmButtonText: { color: colors.green, fontSize: 12, fontWeight: "900" },
   editText: { color: colors.ink, fontSize: 11, fontWeight: "700" },
   message: { color: colors.green, fontSize: 12, lineHeight: 18, paddingHorizontal: 3, marginBottom: 12 },
+  photoEditorScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
+  photoEditorHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingBottom: 14 },
+  photoEditorTitle: { color: "#fff", fontSize: 18, fontWeight: "800" },
+  photoEditorSubtitle: { color: "#B9C9BE", fontSize: 11, lineHeight: 16, marginTop: 5 },
+  photoEditorBody: { flex: 1, justifyContent: "center", paddingHorizontal: 14 },
+  photoEditorFrame: { width: "100%", maxHeight: 490, alignSelf: "center", overflow: "hidden", borderRadius: 12, backgroundColor: "#202B24" },
+  photoEditorHint: { color: "#B9C9BE", fontSize: 12, lineHeight: 18, textAlign: "center", marginTop: 14 },
+  photoEditorCropMeta: { color: "#35E68B", fontSize: 11, fontWeight: "700", textAlign: "center", marginTop: 7 },
+  photoEditorActions: { flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingBottom: 12 },
+  photoEditorTool: { flex: 1, minHeight: 48, borderRadius: 10, backgroundColor: "#263C31", alignItems: "center", justifyContent: "center", gap: 3 },
+  photoEditorToolText: { color: "#fff", fontSize: 10, fontWeight: "700" },
+  photoEditorFooter: { flexDirection: "row", gap: 10, paddingHorizontal: 14, paddingBottom: 22 },
+  photoEditorCancel: { flex: 1, minHeight: 48, borderRadius: 10, borderWidth: 1, borderColor: "#496052", alignItems: "center", justifyContent: "center" },
+  photoEditorCancelText: { color: "#fff", fontSize: 13, fontWeight: "700" },
+  photoEditorApply: { flex: 1.7, minHeight: 48, borderRadius: 10, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
+  photoEditorApplyText: { color: "#fff", fontSize: 13, fontWeight: "800" },
   sheetScanScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
   sheetScanHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingBottom: 16 },
   sheetScanTitle: { color: "#fff", fontSize: 18, fontWeight: "800" },
@@ -976,7 +1215,7 @@ const styles = StyleSheet.create({
   barcodeGreenMask: { position: "absolute", borderWidth: 2, borderColor: "#35E68B", borderRadius: 5, backgroundColor: "rgba(25,190,105,0.13)" },
   barcodeMaskTag: { position: "absolute", top: -1, left: -1, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 4, paddingVertical: 2, borderBottomRightRadius: 6, backgroundColor: "#07964F" },
   barcodeMaskText: { color: "#fff", fontSize: 9, fontWeight: "800" },
-  sheetScanLaser: { position: "absolute", top: "50%", left: 0, right: 0, height: 3, backgroundColor: "#35E68B", shadowColor: "#35E68B", shadowOpacity: 1, shadowRadius: 10, elevation: 5 },
+  sheetScanLaser: { position: "absolute", top: 0, left: 0, right: 0, height: 3, backgroundColor: "#35E68B", shadowColor: "#35E68B", shadowOpacity: 1, shadowRadius: 10, elevation: 5 },
   sheetScanStatus: { color: "#fff", fontSize: 14, fontWeight: "700", textAlign: "center", marginTop: 20 },
   sheetScanHint: { color: "#B9C9BE", fontSize: 11, lineHeight: 17, textAlign: "center", marginTop: 8, paddingHorizontal: 14 },
   sheetScanProgressTrack: { width: "100%", height: 6, borderRadius: 6, backgroundColor: "#34443A", marginTop: 18, overflow: "hidden" },
