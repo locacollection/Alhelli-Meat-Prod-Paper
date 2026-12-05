@@ -938,7 +938,7 @@ export default function ProductionScreen() {
                   }}
                   onResponderRelease={() => setPhotoCropStart(null)}
                 >
-                  <Image source={{ uri: editorPhoto.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" />
+                  <Image source={{ uri: editorPhoto.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" pointerEvents="none" />
                   {!!photoCropSelection && photoEditorLayout.width > 0 && (
                     <View pointerEvents="none" style={{
                       position: "absolute",
@@ -1008,6 +1008,7 @@ export default function ProductionScreen() {
           {scanStage && (
             <View style={styles.sheetScanBody}>
               <View
+                key={scanStage.uri}
                 style={[styles.sheetImageFrame, { width: "100%", aspectRatio: scanStage.width / scanStage.height }]}
                 onLayout={event => setScanImageLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
               >
