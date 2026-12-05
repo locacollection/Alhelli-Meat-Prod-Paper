@@ -77,6 +77,7 @@ export default function ProductionScreen() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const scanLineY = useRef(new Animated.Value(0)).current;
   const sheetMaskAnim = useRef(new Animated.Value(0.35)).current;
+  const sheetLaserY = useRef(new Animated.Value(0)).current;
   const totalsPulse = useRef(new Animated.Value(1)).current;
   const [scanned, setScanned] = useState(false);
   const [sheetScanning, setSheetScanning] = useState(false);
@@ -121,6 +122,25 @@ export default function ProductionScreen() {
     ]).start();
   }, [entries, totalsPulse]);
 
+
+  useEffect(() => {
+    if (!scanStage || scanImageLayout.height <= 0) {
+      sheetLaserY.stopAnimation();
+      sheetLaserY.setValue(0);
+      return;
+    }
+    sheetLaserY.setValue(0);
+    const sweep = Animated.loop(Animated.sequence([
+      Animated.timing(sheetLaserY, {
+        toValue: Math.max(0, Math.min(430, scanImageLayout.height - 3)),
+        duration: 1700,
+        useNativeDriver: true
+      }),
+      Animated.timing(sheetLaserY, { toValue: 0, duration: 0, useNativeDriver: true })
+    ]));
+    sweep.start();
+    return () => sweep.stop();
+  }, [scanStage?.photoNumber, scanStage?.uri, scanImageLayout.height, sheetLaserY]);
 
   useEffect(() => {
     if (!scanStage?.activeBounds) {
@@ -813,7 +833,7 @@ export default function ProductionScreen() {
                     </Animated.View>
                   );
                 })}
-                {scanStage.detections.length === 0 && <Animated.View style={[styles.sheetScanLaser, { opacity: sheetMaskAnim }]} />}
+                {scanStage.detections.length === 0 && <Animated.View style={[styles.sheetScanLaser, { opacity: sheetMaskAnim, transform: [{ translateY: sheetLaserY }] }]} />}
               </View>
               <Text style={styles.sheetScanStatus}>
                 {scanStage.total
@@ -976,7 +996,7 @@ const styles = StyleSheet.create({
   barcodeGreenMask: { position: "absolute", borderWidth: 2, borderColor: "#35E68B", borderRadius: 5, backgroundColor: "rgba(25,190,105,0.13)" },
   barcodeMaskTag: { position: "absolute", top: -1, left: -1, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 4, paddingVertical: 2, borderBottomRightRadius: 6, backgroundColor: "#07964F" },
   barcodeMaskText: { color: "#fff", fontSize: 9, fontWeight: "800" },
-  sheetScanLaser: { position: "absolute", top: "50%", left: 0, right: 0, height: 3, backgroundColor: "#35E68B", shadowColor: "#35E68B", shadowOpacity: 1, shadowRadius: 10, elevation: 5 },
+  sheetScanLaser: { position: "absolute", top: 0, left: 0, right: 0, height: 3, backgroundColor: "#35E68B", shadowColor: "#35E68B", shadowOpacity: 1, shadowRadius: 10, elevation: 5 },
   sheetScanStatus: { color: "#fff", fontSize: 14, fontWeight: "700", textAlign: "center", marginTop: 20 },
   sheetScanHint: { color: "#B9C9BE", fontSize: 11, lineHeight: 17, textAlign: "center", marginTop: 8, paddingHorizontal: 14 },
   sheetScanProgressTrack: { width: "100%", height: 6, borderRadius: 6, backgroundColor: "#34443A", marginTop: 18, overflow: "hidden" },
