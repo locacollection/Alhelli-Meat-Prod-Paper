@@ -5,6 +5,7 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
+import * as ImageManipulator from "expo-image-manipulator";
 import { scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanProgress } from "../../lib/barcode-sheet";
 import { useRouter } from "expo-router";
 
@@ -83,6 +84,13 @@ export default function ProductionScreen() {
   const [sheetScanning, setSheetScanning] = useState(false);
   const [scanStage, setScanStage] = useState<SheetScanStage | null>(null);
   const [scanImageLayout, setScanImageLayout] = useState({ width: 0, height: 0 });
+  const [photoEditorVisible, setPhotoEditorVisible] = useState(false);
+  const [photoEditorAssets, setPhotoEditorAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
+  const [photoEditorIndex, setPhotoEditorIndex] = useState(0);
+  const [photoEditorLayout, setPhotoEditorLayout] = useState({ width: 0, height: 0 });
+  const [photoCropSelection, setPhotoCropSelection] = useState<SheetBarcodeBounds | null>(null);
+  const [photoCropStart, setPhotoCropStart] = useState<{ x: number; y: number } | null>(null);
+  const [photoEditorBusy, setPhotoEditorBusy] = useState(false);
   const [barcode, setBarcode] = useState("");
   const [weight, setWeight] = useState("");
   const [unit, setUnit] = useState("");
@@ -270,28 +278,12 @@ export default function ProductionScreen() {
     setCameraOpen(false);
   }
 
-  async function scanSheetPhoto(source: "camera" | "library") {
-    if (!selectedRecipe || sheetScanning) return;
-    if (editingId) {
-      Alert.alert("Finish label correction", "Save or cancel the current label correction before scanning a sheet.");
+  async function processSheetAssets(assets: ImagePicker.ImagePickerAsset[]) {
+    if (!selectedRecipe || !assets.length) {
+      setSheetScanning(false);
       return;
     }
-    setSheetScanning(true);
-    setMessage("Opening image selection…");
     try {
-      let result: ImagePicker.ImagePickerResult;
-      if (source === "camera") {
-        const permission = await ImagePicker.requestCameraPermissionsAsync();
-        if (!permission.granted) {
-          Alert.alert("Camera permission needed", "Allow camera access to photograph a production sheet.");
-          return;
-        }
-        result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false });
-      } else {
-        result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: false, allowsMultipleSelection: true, selectionLimit: 20 });
-      }
-      if (result.canceled || !result.assets?.length) { setMessage(""); return; }
-      const assets = result.assets;
       let id = nextId;
       const additions: LabelEntry[] = [];
       let imageBarcodeCount = 0;
@@ -305,22 +297,26 @@ export default function ProductionScreen() {
           photoNumber: index + 1, photoTotal: assets.length,
           detections: [], activeBounds: null, activeBarcode: "", current: 0, total: 0
         });
-        setMessage("");
-        const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height, (progress: SheetScanProgress) => {
-          setScanStage(current => {
-            if (!current) return current;
-            if (progress.phase === "detected") {
-              return { ...current, detections: progress.detections, total: progress.detections.length, current: 0 };
-            }
-            return {
-              ...current,
-              activeBounds: progress.bounds,
-              activeBarcode: progress.barcode,
-              current: progress.current,
-              total: progress.total
-            };
-          });
-        });
+        const detected = await scanAndCropSheetLabels(
+          asset.uri, asset.width, asset.height,
+          (progress: SheetScanProgress) => {
+            setScanStage(current => {
+              if (!current) return current;
+              if (progress.phase === "detected") {
+                return { ...current, detections: progress.detections, total: progress.detections.length, current: 0 };
+              }
+              return {
+                ...current,
+                activeBounds: progress.bounds,
+                activeBarcode: progress.barcode,
+                current: progress.current,
+                total: progress.total
+              };
+            });
+          },
+          undefined,
+          Number(asset.exif?.Orientation ?? 1)
+        );
         const decoded = detected.map(item => ({ ...item, result: decodeBarcode(item.barcode, selectedRecipe) }));
         imageBarcodeCount += detected.length;
         const sheetId = "Sheet " + scanSessionId + "-" + (index + 1);
@@ -358,7 +354,7 @@ export default function ProductionScreen() {
       if (!additions.length) {
         setMessage(imageBarcodeCount
           ? "Found " + imageBarcodeCount + " barcode(s), but none matched the selected recipe. " + invalidRecipeLabels + " label(s) were skipped because their PLUs are not in this recipe."
-          : "No EAN-13 barcodes were detected in the selected photos. Try a clearer, straight-on photo.");
+          : "No EAN-13 barcodes were detected in the selected photos. Try rotating or cropping the images, then scan again.");
         return;
       }
       setEntries(current => [...current, ...additions]);
@@ -370,7 +366,7 @@ export default function ProductionScreen() {
       setMessage(additions.length + " recipe label(s) detected across " + assets.length + " photo(s), scanned column-by-column from top to bottom." +
         (inputCount ? " " + inputCount + " input label(s) detected. Each needs a matching output label below it in the same column." : "") +
         (invalidRecipeLabels ? " " + invalidRecipeLabels + " barcode(s) did not belong to this recipe and were skipped." : "") +
-        (needsEditing ? " " + needsEditing + " label(s) moved to Under Review because OCR values did not verify against the barcode." : " All detected labels were verified and confirmed."));
+        (needsEditing ? " " + needsEditing + " label(s) moved to Under Review because label values did not verify against the barcode." : " All detected labels were verified and confirmed."));
     } catch (error) {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
     } finally {
@@ -378,6 +374,116 @@ export default function ProductionScreen() {
       setScanStage(null);
       setScanImageLayout({ width: 0, height: 0 });
     }
+  }
+
+  async function scanSheetPhoto(source: "camera" | "library") {
+    if (!selectedRecipe || sheetScanning) return;
+    if (editingId) {
+      Alert.alert("Finish label correction", "Save or cancel the current label correction before scanning a sheet.");
+      return;
+    }
+    setSheetScanning(true);
+    setMessage("");
+    try {
+      let result: ImagePicker.ImagePickerResult;
+      if (source === "camera") {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          setSheetScanning(false);
+          Alert.alert("Camera permission needed", "Allow camera access to photograph a production sheet.");
+          return;
+        }
+        result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: true });
+      } else {
+        result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: true,
+          allowsMultipleSelection: true, selectionLimit: 20
+        });
+      }
+      if (result.canceled || !result.assets?.length) {
+        setSheetScanning(false);
+        return;
+      }
+      setPhotoEditorAssets(result.assets);
+      setPhotoEditorIndex(0);
+      setPhotoEditorLayout({ width: 0, height: 0 });
+      setPhotoCropSelection(null);
+      setPhotoCropStart(null);
+      setPhotoEditorVisible(true);
+    } catch (error) {
+      setSheetScanning(false);
+      setMessage(error instanceof Error ? error.message : "Could not open the selected photos.");
+    }
+  }
+
+  async function rotateEditorPhoto(direction: -1 | 1) {
+    const asset = photoEditorAssets[photoEditorIndex];
+    if (!asset || photoEditorBusy) return;
+    setPhotoEditorBusy(true);
+    try {
+      const rotated = await ImageManipulator.manipulateAsync(
+        asset.uri,
+        [{ rotate: direction * 90 }],
+        { compress: 1, format: ImageManipulator.SaveFormat.JPEG }
+      );
+      setPhotoEditorAssets(current => current.map((item, index) =>
+        index === photoEditorIndex ? { ...item, uri: rotated.uri, width: rotated.width, height: rotated.height, exif: undefined } : item
+      ));
+      setPhotoCropSelection(null);
+      setPhotoEditorLayout({ width: 0, height: 0 });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not rotate this photo.");
+    } finally {
+      setPhotoEditorBusy(false);
+    }
+  }
+
+  async function applyPhotoEditor() {
+    const asset = photoEditorAssets[photoEditorIndex];
+    if (!asset || photoEditorBusy) return;
+    setPhotoEditorBusy(true);
+    try {
+      let prepared = asset;
+      const crop = photoCropSelection;
+      if (crop && crop.width >= 80 && crop.height >= 80) {
+        const x = Math.max(0, Math.min(asset.width - 1, Math.round(crop.x)));
+        const y = Math.max(0, Math.min(asset.height - 1, Math.round(crop.y)));
+        const width = Math.max(1, Math.min(asset.width - x, Math.round(crop.width)));
+        const height = Math.max(1, Math.min(asset.height - y, Math.round(crop.height)));
+        const cropped = await ImageManipulator.manipulateAsync(
+          asset.uri,
+          [{ crop: { originX: x, originY: y, width, height } }],
+          { compress: 1, format: ImageManipulator.SaveFormat.JPEG }
+        );
+        prepared = { ...asset, uri: cropped.uri, width: cropped.width, height: cropped.height, exif: undefined };
+      }
+      const updated = photoEditorAssets.map((item, index) => index === photoEditorIndex ? prepared : item);
+      setPhotoEditorAssets(updated);
+      setPhotoCropSelection(null);
+      setPhotoCropStart(null);
+      if (photoEditorIndex + 1 < updated.length) {
+        setPhotoEditorIndex(index => index + 1);
+        setPhotoEditorLayout({ width: 0, height: 0 });
+      } else {
+        setPhotoEditorVisible(false);
+        setPhotoEditorAssets([]);
+        setPhotoEditorIndex(0);
+        void processSheetAssets(updated);
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not prepare this photo for scanning.");
+    } finally {
+      setPhotoEditorBusy(false);
+    }
+  }
+
+  function cancelPhotoEditing() {
+    setPhotoEditorVisible(false);
+    setPhotoEditorAssets([]);
+    setPhotoEditorIndex(0);
+    setPhotoCropSelection(null);
+    setPhotoCropStart(null);
+    setSheetScanning(false);
   }
 
   function resetLabelFields() {
