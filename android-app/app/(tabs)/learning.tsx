@@ -4,6 +4,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
+import * as ImageManipulator from "expo-image-manipulator";
 import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
@@ -84,6 +85,15 @@ export default function LearningScreen() {
   const [trainingPhotos, setTrainingPhotos] = useState<string[]>([]);
   const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string; manualVerified?: boolean }>>([]);
   const [trainingScanBusy, setTrainingScanBusy] = useState(false);
+  const [photoEditorVisible, setPhotoEditorVisible] = useState(false);
+  const [photoEditorAssets, setPhotoEditorAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
+  const [photoEditorIndex, setPhotoEditorIndex] = useState(0);
+  const [photoEditorLayout, setPhotoEditorLayout] = useState({ width: 0, height: 0 });
+  const [photoCropSelection, setPhotoCropSelection] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const [photoCropStart, setPhotoCropStart] = useState<{ x: number; y: number } | null>(null);
+  const [photoCropMode, setPhotoCropMode] = useState(false);
+  const [photoEditorBusy, setPhotoEditorBusy] = useState(false);
+  const editorPhoto = photoEditorAssets[photoEditorIndex] ?? null;
 
   const loadProfiles = useCallback(async (manual = false) => {
     if (!supabase || !session?.user?.id) {
