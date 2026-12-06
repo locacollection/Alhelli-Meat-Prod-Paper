@@ -857,6 +857,63 @@ export default function LearningScreen() {
           )}
         </>
       )}
+      <Modal visible={photoEditorVisible} animationType="slide" onRequestClose={cancelPhotoEditing}>
+        <View style={styles.photoEditorScreen}>
+          <View style={styles.photoEditorHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.photoEditorTitle}>Prepare label photos</Text>
+              <Text style={styles.photoEditorSubtitle}>Photo {photoEditorIndex + 1} of {photoEditorAssets.length}</Text>
+            </View>
+            <Pressable onPress={cancelPhotoEditing} hitSlop={12}><Ionicons name="close" size={27} color="#fff" /></Pressable>
+          </View>
+          {editorPhoto && <>
+            <View style={styles.photoEditorBody}>
+              <View
+                style={[styles.photoEditorFrame, { aspectRatio: editorPhoto.width / Math.max(1, editorPhoto.height) }]}
+                onLayout={event => setPhotoEditorLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
+                onStartShouldSetResponder={() => photoCropMode && !photoEditorBusy}
+                onMoveShouldSetResponder={() => photoCropMode && !photoEditorBusy}
+                onResponderGrant={event => {
+                  if (!photoCropMode || !photoEditorLayout.width || !photoEditorLayout.height) return;
+                  const point = { x: event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width, y: event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height };
+                  setPhotoCropStart(point); setPhotoCropSelection({ ...point, width: 0, height: 0 });
+                }}
+                onResponderMove={event => {
+                  if (!photoCropStart || !photoEditorLayout.width || !photoEditorLayout.height) return;
+                  const x = event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width;
+                  const y = event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height;
+                  setPhotoCropSelection({ x: Math.min(photoCropStart.x, x), y: Math.min(photoCropStart.y, y), width: Math.abs(x-photoCropStart.x), height: Math.abs(y-photoCropStart.y) });
+                }}
+                onResponderRelease={() => setPhotoCropStart(null)}
+              >
+                <Image source={{ uri: editorPhoto.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" />
+                {!!photoCropSelection && photoEditorLayout.width > 0 && <View pointerEvents="none" style={{
+                  position: "absolute", left: photoCropSelection.x / editorPhoto.width * photoEditorLayout.width,
+                  top: photoCropSelection.y / editorPhoto.height * photoEditorLayout.height,
+                  width: photoCropSelection.width / editorPhoto.width * photoEditorLayout.width,
+                  height: photoCropSelection.height / editorPhoto.height * photoEditorLayout.height,
+                  borderWidth: 2, borderColor: "#35E68B", backgroundColor: "rgba(25,190,105,0.12)"
+                }} />}
+              </View>
+              <Text style={styles.photoEditorHint}>{photoCropMode ? "Drag over the photo to mark the area to keep." : "Use Crop to select the label sheet area, or rotate the photo."}</Text>
+            </View>
+            <View style={styles.photoEditorActions}>
+              <Pressable onPress={() => { setPhotoCropMode(value => !value); setPhotoCropSelection(null); }} disabled={photoEditorBusy} style={[styles.photoEditorTool, photoCropMode && styles.photoEditorToolActive]}>
+                <Ionicons name="crop-outline" size={21} color="#fff" /><Text style={styles.photoEditorToolText}>{photoCropMode ? "Cropping…" : "Crop"}</Text>
+              </Pressable>
+              <Pressable onPress={() => void rotateEditorPhoto()} disabled={photoEditorBusy} style={styles.photoEditorRotate}>
+                <Ionicons name="refresh" size={23} color="#fff" />
+              </Pressable>
+            </View>
+            <View style={styles.photoEditorFooter}>
+              <Pressable onPress={cancelPhotoEditing} disabled={photoEditorBusy} style={styles.photoEditorCancel}><Text style={styles.photoEditorCancelText}>Cancel</Text></Pressable>
+              <Pressable onPress={() => void applyPhotoEditor()} disabled={photoEditorBusy} style={styles.photoEditorApply}>
+                {photoEditorBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.photoEditorApplyText}>{photoEditorIndex + 1 < photoEditorAssets.length ? "Done · Next photo" : "Done · Start scanning"}</Text>}
+              </Pressable>
+            </View>
+          </>}
+        </View>
+      </Modal>
       <Modal visible={!!previewUri} transparent animationType="fade" onRequestClose={() => setPreviewUri(null)}>
         <Pressable onPress={() => setPreviewUri(null)} style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.92)", justifyContent: "center", alignItems: "center", padding: 18 }}>
           {!!previewUri && <Image source={{ uri: previewUri }} style={{ width: "100%", height: "82%" }} resizeMode="contain" />}
@@ -950,5 +1007,22 @@ const styles = StyleSheet.create({
   success: { color: colors.green, fontSize: 12, lineHeight: 18, marginTop: 10 },
   link: { color: colors.green, fontSize: 12, fontWeight: "700", marginTop: 10 },
   loading: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 22 },
+  photoEditorScreen: { flex: 1, backgroundColor: "#101713", paddingTop: 42 },
+  photoEditorHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingBottom: 14 },
+  photoEditorTitle: { color: "#fff", fontSize: 18, fontWeight: "800" },
+  photoEditorSubtitle: { color: "#B9C9BE", fontSize: 11, marginTop: 5 },
+  photoEditorBody: { flex: 1, justifyContent: "center", paddingHorizontal: 14 },
+  photoEditorFrame: { width: "100%", maxHeight: 490, alignSelf: "center", overflow: "hidden", borderRadius: 12, backgroundColor: "#202B24" },
+  photoEditorHint: { color: "#B9C9BE", fontSize: 12, lineHeight: 18, textAlign: "center", marginTop: 14 },
+  photoEditorActions: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 16, paddingHorizontal: 18, paddingBottom: 14 },
+  photoEditorTool: { minWidth: 112, minHeight: 48, borderRadius: 10, backgroundColor: "#263C31", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  photoEditorToolActive: { backgroundColor: colors.green },
+  photoEditorToolText: { color: "#fff", fontSize: 12, fontWeight: "700" },
+  photoEditorRotate: { width: 50, height: 50, borderRadius: 25, backgroundColor: "#263C31", alignItems: "center", justifyContent: "center" },
+  photoEditorFooter: { flexDirection: "row", gap: 10, paddingHorizontal: 14, paddingBottom: 22 },
+  photoEditorCancel: { flex: 1, minHeight: 48, borderRadius: 10, borderWidth: 1, borderColor: "#496052", alignItems: "center", justifyContent: "center" },
+  photoEditorCancelText: { color: "#fff", fontSize: 13, fontWeight: "700" },
+  photoEditorApply: { flex: 1.7, minHeight: 48, borderRadius: 10, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
+  photoEditorApplyText: { color: "#fff", fontSize: 13, fontWeight: "800" },
   footer: { color: colors.muted, fontSize: 9, fontWeight: "700", letterSpacing: 0.6, textAlign: "center", marginTop: 24 }
 });
