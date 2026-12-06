@@ -5,7 +5,6 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
-import * as ImageManipulator from "expo-image-manipulator";
 import { scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanProgress } from "../../lib/barcode-sheet";
 import { useRouter } from "expo-router";
 
@@ -84,13 +83,6 @@ export default function ProductionScreen() {
   const [sheetScanning, setSheetScanning] = useState(false);
   const [scanStage, setScanStage] = useState<SheetScanStage | null>(null);
   const [scanImageLayout, setScanImageLayout] = useState({ width: 0, height: 0 });
-  const [photoEditorVisible, setPhotoEditorVisible] = useState(false);
-  const [photoEditorAssets, setPhotoEditorAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
-  const [photoEditorIndex, setPhotoEditorIndex] = useState(0);
-  const [photoEditorLayout, setPhotoEditorLayout] = useState({ width: 0, height: 0 });
-  const [photoCropSelection, setPhotoCropSelection] = useState<SheetBarcodeBounds | null>(null);
-  const [photoCropStart, setPhotoCropStart] = useState<{ x: number; y: number } | null>(null);
-  const [photoEditorBusy, setPhotoEditorBusy] = useState(false);
   const [barcode, setBarcode] = useState("");
   const [weight, setWeight] = useState("");
   const [unit, setUnit] = useState("");
@@ -121,7 +113,6 @@ export default function ProductionScreen() {
     return { confirmed, unconfirmed, review };
   }, [entries]);
   const visibleLabels = labelGroups[labelView];
-  const editorPhoto = photoEditorAssets[photoEditorIndex] ?? null;
 
   useEffect(() => {
     if (!entries.length) return;
@@ -394,97 +385,25 @@ export default function ProductionScreen() {
           Alert.alert("Camera permission needed", "Allow camera access to photograph a production sheet.");
           return;
         }
-        result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: true });
+        result = await ImagePicker.launchCameraAsync({
+          mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false
+        });
       } else {
         result = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: true,
-          allowsMultipleSelection: true, selectionLimit: 20
+          mediaTypes: ["images"], quality: 1, allowsEditing: true, exif: false
         });
       }
       if (result.canceled || !result.assets?.length) {
         setSheetScanning(false);
         return;
       }
-      setPhotoEditorAssets(result.assets);
-      setPhotoEditorIndex(0);
-      setPhotoEditorLayout({ width: 0, height: 0 });
-      setPhotoCropSelection(null);
-      setPhotoCropStart(null);
-      setPhotoEditorVisible(true);
+      // Use Android's native image editor. It provides the standard crop
+      // toolbar and one-tap 90-degree rotate control before scanning begins.
+      await processSheetAssets(result.assets);
     } catch (error) {
       setSheetScanning(false);
-      setMessage(error instanceof Error ? error.message : "Could not open the selected photos.");
+      setMessage(error instanceof Error ? error.message : "Could not open or prepare the selected photo.");
     }
-  }
-
-  async function rotateEditorPhoto(direction: -1 | 1) {
-    const asset = photoEditorAssets[photoEditorIndex];
-    if (!asset || photoEditorBusy) return;
-    setPhotoEditorBusy(true);
-    try {
-      const rotated = await ImageManipulator.manipulateAsync(
-        asset.uri,
-        [{ rotate: direction * 90 }],
-        { compress: 1, format: ImageManipulator.SaveFormat.JPEG }
-      );
-      setPhotoEditorAssets(current => current.map((item, index) =>
-        index === photoEditorIndex ? { ...item, uri: rotated.uri, width: rotated.width, height: rotated.height, exif: undefined } : item
-      ));
-      setPhotoCropSelection(null);
-      setPhotoEditorLayout({ width: 0, height: 0 });
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not rotate this photo.");
-    } finally {
-      setPhotoEditorBusy(false);
-    }
-  }
-
-  async function applyPhotoEditor() {
-    const asset = photoEditorAssets[photoEditorIndex];
-    if (!asset || photoEditorBusy) return;
-    setPhotoEditorBusy(true);
-    try {
-      let prepared = asset;
-      const crop = photoCropSelection;
-      if (crop && crop.width >= 80 && crop.height >= 80) {
-        const x = Math.max(0, Math.min(asset.width - 1, Math.round(crop.x)));
-        const y = Math.max(0, Math.min(asset.height - 1, Math.round(crop.y)));
-        const width = Math.max(1, Math.min(asset.width - x, Math.round(crop.width)));
-        const height = Math.max(1, Math.min(asset.height - y, Math.round(crop.height)));
-        const cropped = await ImageManipulator.manipulateAsync(
-          asset.uri,
-          [{ crop: { originX: x, originY: y, width, height } }],
-          { compress: 1, format: ImageManipulator.SaveFormat.JPEG }
-        );
-        prepared = { ...asset, uri: cropped.uri, width: cropped.width, height: cropped.height, exif: undefined };
-      }
-      const updated = photoEditorAssets.map((item, index) => index === photoEditorIndex ? prepared : item);
-      setPhotoEditorAssets(updated);
-      setPhotoCropSelection(null);
-      setPhotoCropStart(null);
-      if (photoEditorIndex + 1 < updated.length) {
-        setPhotoEditorIndex(index => index + 1);
-        setPhotoEditorLayout({ width: 0, height: 0 });
-      } else {
-        setPhotoEditorVisible(false);
-        setPhotoEditorAssets([]);
-        setPhotoEditorIndex(0);
-        void processSheetAssets(updated);
-      }
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not prepare this photo for scanning.");
-    } finally {
-      setPhotoEditorBusy(false);
-    }
-  }
-
-  function cancelPhotoEditing() {
-    setPhotoEditorVisible(false);
-    setPhotoEditorAssets([]);
-    setPhotoEditorIndex(0);
-    setPhotoCropSelection(null);
-    setPhotoCropStart(null);
-    setSheetScanning(false);
   }
 
   function resetLabelFields() {
@@ -895,101 +814,6 @@ export default function ProductionScreen() {
         {!!message && <Text style={styles.message}>{message}</Text>}
       </ScrollView>
 
-      <Modal visible={photoEditorVisible} animationType="slide" onRequestClose={cancelPhotoEditing}>
-        <View style={styles.photoEditorScreen}>
-          <View style={styles.photoEditorHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.photoEditorTitle}>Prepare production photo</Text>
-              <Text style={styles.photoEditorSubtitle}>
-                Photo {photoEditorIndex + 1} of {photoEditorAssets.length} · Rotate or draw around the sheet area to crop before scanning
-              </Text>
-            </View>
-            <Pressable onPress={cancelPhotoEditing} hitSlop={12}>
-              <Ionicons name="close" size={27} color="#fff" />
-            </Pressable>
-          </View>
-          {editorPhoto && (
-            <>
-              <View style={styles.photoEditorBody}>
-                <View
-                  style={[styles.photoEditorFrame, { aspectRatio: editorPhoto.width / Math.max(1, editorPhoto.height) }]}
-                  onLayout={event => setPhotoEditorLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
-                  onStartShouldSetResponder={() => !photoEditorBusy}
-                  onMoveShouldSetResponder={() => !photoEditorBusy}
-                  onResponderGrant={event => {
-                    if (!photoEditorLayout.width || !photoEditorLayout.height) return;
-                    const point = {
-                      x: event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width,
-                      y: event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height
-                    };
-                    setPhotoCropStart(point);
-                    setPhotoCropSelection({ ...point, width: 0, height: 0 });
-                  }}
-                  onResponderMove={event => {
-                    if (!photoCropStart || !photoEditorLayout.width || !photoEditorLayout.height) return;
-                    const x = event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width;
-                    const y = event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height;
-                    setPhotoCropSelection({
-                      x: Math.min(photoCropStart.x, x),
-                      y: Math.min(photoCropStart.y, y),
-                      width: Math.abs(x - photoCropStart.x),
-                      height: Math.abs(y - photoCropStart.y)
-                    });
-                  }}
-                  onResponderRelease={() => setPhotoCropStart(null)}
-                >
-                  <Image source={{ uri: editorPhoto.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" />
-                  {!!photoCropSelection && photoEditorLayout.width > 0 && (
-                    <View pointerEvents="none" style={{
-                      position: "absolute",
-                      left: photoCropSelection.x / editorPhoto.width * photoEditorLayout.width,
-                      top: photoCropSelection.y / editorPhoto.height * photoEditorLayout.height,
-                      width: photoCropSelection.width / editorPhoto.width * photoEditorLayout.width,
-                      height: photoCropSelection.height / editorPhoto.height * photoEditorLayout.height,
-                      borderWidth: 2, borderColor: "#35E68B", backgroundColor: "rgba(25,190,105,0.12)"
-                    }} />
-                  )}
-                </View>
-                <Text style={styles.photoEditorHint}>
-                  Drag across the image to select a crop area. Leave it untouched to scan the full sheet.
-                </Text>
-                {!!photoCropSelection && (
-                  <Text style={styles.photoEditorCropMeta}>
-                    Crop selected: {Math.round(photoCropSelection.width)} × {Math.round(photoCropSelection.height)} px
-                  </Text>
-                )}
-              </View>
-              <View style={styles.photoEditorActions}>
-                <Pressable onPress={() => void rotateEditorPhoto(-1)} disabled={photoEditorBusy} style={styles.photoEditorTool}>
-                  <Ionicons name="arrow-undo" size={19} color="#fff" />
-                  <Text style={styles.photoEditorToolText}>Rotate left</Text>
-                </Pressable>
-                <Pressable onPress={() => void rotateEditorPhoto(1)} disabled={photoEditorBusy} style={styles.photoEditorTool}>
-                  <Ionicons name="arrow-redo" size={19} color="#fff" />
-                  <Text style={styles.photoEditorToolText}>Rotate right</Text>
-                </Pressable>
-                <Pressable onPress={() => { setPhotoCropSelection(null); setPhotoCropStart(null); }} disabled={photoEditorBusy} style={styles.photoEditorTool}>
-                  <Ionicons name="scan-outline" size={19} color="#fff" />
-                  <Text style={styles.photoEditorToolText}>Full image</Text>
-                </Pressable>
-              </View>
-              <View style={styles.photoEditorFooter}>
-                <Pressable onPress={cancelPhotoEditing} disabled={photoEditorBusy} style={styles.photoEditorCancel}>
-                  <Text style={styles.photoEditorCancelText}>Cancel</Text>
-                </Pressable>
-                <Pressable onPress={() => void applyPhotoEditor()} disabled={photoEditorBusy} style={styles.photoEditorApply}>
-                  {photoEditorBusy ? <ActivityIndicator color="#fff" /> : (
-                    <Text style={styles.photoEditorApplyText}>
-                      {photoEditorIndex + 1 < photoEditorAssets.length ? "Apply & next photo" : "Apply & start scanning"}
-                    </Text>
-                  )}
-                </Pressable>
-              </View>
-            </>
-          )}
-        </View>
-      </Modal>
-
       <Modal visible={!!scanStage} animationType="fade" onRequestClose={() => setScanStage(null)}>
         <View style={styles.sheetScanScreen}>
           <View style={styles.sheetScanHeader}>
@@ -1190,22 +1014,6 @@ const styles = StyleSheet.create({
   confirmButtonText: { color: colors.green, fontSize: 12, fontWeight: "900" },
   editText: { color: colors.ink, fontSize: 11, fontWeight: "700" },
   message: { color: colors.green, fontSize: 12, lineHeight: 18, paddingHorizontal: 3, marginBottom: 12 },
-  photoEditorScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
-  photoEditorHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingBottom: 14 },
-  photoEditorTitle: { color: "#fff", fontSize: 18, fontWeight: "800" },
-  photoEditorSubtitle: { color: "#B9C9BE", fontSize: 11, lineHeight: 16, marginTop: 5 },
-  photoEditorBody: { flex: 1, justifyContent: "center", paddingHorizontal: 14 },
-  photoEditorFrame: { width: "100%", maxHeight: 490, alignSelf: "center", overflow: "hidden", borderRadius: 12, backgroundColor: "#202B24" },
-  photoEditorHint: { color: "#B9C9BE", fontSize: 12, lineHeight: 18, textAlign: "center", marginTop: 14 },
-  photoEditorCropMeta: { color: "#35E68B", fontSize: 11, fontWeight: "700", textAlign: "center", marginTop: 7 },
-  photoEditorActions: { flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingBottom: 12 },
-  photoEditorTool: { flex: 1, minHeight: 48, borderRadius: 10, backgroundColor: "#263C31", alignItems: "center", justifyContent: "center", gap: 3 },
-  photoEditorToolText: { color: "#fff", fontSize: 10, fontWeight: "700" },
-  photoEditorFooter: { flexDirection: "row", gap: 10, paddingHorizontal: 14, paddingBottom: 22 },
-  photoEditorCancel: { flex: 1, minHeight: 48, borderRadius: 10, borderWidth: 1, borderColor: "#496052", alignItems: "center", justifyContent: "center" },
-  photoEditorCancelText: { color: "#fff", fontSize: 13, fontWeight: "700" },
-  photoEditorApply: { flex: 1.7, minHeight: 48, borderRadius: 10, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
-  photoEditorApplyText: { color: "#fff", fontSize: 13, fontWeight: "800" },
   sheetScanScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
   sheetScanHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingBottom: 16 },
   sheetScanTitle: { color: "#fff", fontSize: 18, fontWeight: "800" },
