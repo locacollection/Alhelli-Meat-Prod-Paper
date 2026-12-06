@@ -406,6 +406,30 @@ export default function ProductionScreen() {
     }
   }
 
+  async function scanMultipleSheetPhotos() {
+    if (!selectedRecipe || sheetScanning) return;
+    if (editingId) {
+      Alert.alert("Finish label correction", "Save or cancel the current label correction before scanning a sheet.");
+      return;
+    }
+    setSheetScanning(true);
+    setMessage("");
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"], quality: 1, allowsEditing: false,
+        allowsMultipleSelection: true, selectionLimit: 20, exif: true
+      });
+      if (result.canceled || !result.assets?.length) {
+        setSheetScanning(false);
+        return;
+      }
+      await processSheetAssets(result.assets);
+    } catch (error) {
+      setSheetScanning(false);
+      setMessage(error instanceof Error ? error.message : "Could not open the selected photos.");
+    }
+  }
+
   function resetLabelFields() {
     setBarcode("");
     setWeight("");
@@ -700,6 +724,10 @@ export default function ProductionScreen() {
                     <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("library")} disabled={sheetScanning}>
                       <Ionicons name="images-outline" size={18} color={colors.green} />
                       <Text style={styles.photoButtonText}>Choose photo</Text>
+                    </Pressable>
+                    <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanMultipleSheetPhotos()} disabled={sheetScanning}>
+                      <Ionicons name="albums-outline" size={18} color={colors.green} />
+                      <Text style={styles.photoButtonText}>Choose multiple</Text>
                     </Pressable>
                   </View>
                   <Pressable style={styles.primaryButton} onPress={addLabel}>
