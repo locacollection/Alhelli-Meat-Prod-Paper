@@ -90,6 +90,7 @@ export default function ProductionScreen() {
   const [photoEditorLayout, setPhotoEditorLayout] = useState({ width: 0, height: 0 });
   const [photoCropSelection, setPhotoCropSelection] = useState<SheetBarcodeBounds | null>(null);
   const [photoCropStart, setPhotoCropStart] = useState<{ x: number; y: number } | null>(null);
+  const [photoCropMode, setPhotoCropMode] = useState(false);
   const [photoEditorBusy, setPhotoEditorBusy] = useState(false);
   const [barcode, setBarcode] = useState("");
   const [weight, setWeight] = useState("");
@@ -417,14 +418,14 @@ export default function ProductionScreen() {
     }
   }
 
-  async function rotateEditorPhoto(direction: -1 | 1) {
+  async function rotateEditorPhoto() {
     const asset = photoEditorAssets[photoEditorIndex];
     if (!asset || photoEditorBusy) return;
     setPhotoEditorBusy(true);
     try {
       const rotated = await ImageManipulator.manipulateAsync(
         asset.uri,
-        [{ rotate: direction * 90 }],
+        [{ rotate: 90 }],
         { compress: 1, format: ImageManipulator.SaveFormat.JPEG }
       );
       setPhotoEditorAssets(current => current.map((item, index) =>
@@ -465,10 +466,12 @@ export default function ProductionScreen() {
       if (photoEditorIndex + 1 < updated.length) {
         setPhotoEditorIndex(index => index + 1);
         setPhotoEditorLayout({ width: 0, height: 0 });
+        setPhotoCropMode(false);
       } else {
         setPhotoEditorVisible(false);
         setPhotoEditorAssets([]);
         setPhotoEditorIndex(0);
+        setPhotoCropMode(false);
         void processSheetAssets(updated);
       }
     } catch (error) {
@@ -484,6 +487,7 @@ export default function ProductionScreen() {
     setPhotoEditorIndex(0);
     setPhotoCropSelection(null);
     setPhotoCropStart(null);
+    setPhotoCropMode(false);
     setSheetScanning(false);
   }
 
@@ -780,7 +784,7 @@ export default function ProductionScreen() {
                     </Pressable>
                     <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("library")} disabled={sheetScanning}>
                       <Ionicons name="images-outline" size={18} color={colors.green} />
-                      <Text style={styles.photoButtonText}>Choose photo</Text>
+                      <Text style={styles.photoButtonText}>Choose photos</Text>
                     </Pressable>
                   </View>
                   <Pressable style={styles.primaryButton} onPress={addLabel}>
@@ -914,10 +918,10 @@ export default function ProductionScreen() {
                 <View
                   style={[styles.photoEditorFrame, { aspectRatio: editorPhoto.width / Math.max(1, editorPhoto.height) }]}
                   onLayout={event => setPhotoEditorLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
-                  onStartShouldSetResponder={() => !photoEditorBusy}
-                  onMoveShouldSetResponder={() => !photoEditorBusy}
+                  onStartShouldSetResponder={() => photoCropMode && !photoEditorBusy}
+                  onMoveShouldSetResponder={() => photoCropMode && !photoEditorBusy}
                   onResponderGrant={event => {
-                    if (!photoEditorLayout.width || !photoEditorLayout.height) return;
+                    if (!photoCropMode || !photoEditorLayout.width || !photoEditorLayout.height) return;
                     const point = {
                       x: event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width,
                       y: event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height
@@ -951,7 +955,7 @@ export default function ProductionScreen() {
                   )}
                 </View>
                 <Text style={styles.photoEditorHint}>
-                  Drag across the image to select a crop area. Leave it untouched to scan the full sheet.
+                  {photoCropMode ? "Drag over the photo to mark the area to keep." : "Use Crop to select the sheet area, or rotate the photo."}
                 </Text>
                 {!!photoCropSelection && (
                   <Text style={styles.photoEditorCropMeta}>
@@ -960,17 +964,12 @@ export default function ProductionScreen() {
                 )}
               </View>
               <View style={styles.photoEditorActions}>
-                <Pressable onPress={() => void rotateEditorPhoto(-1)} disabled={photoEditorBusy} style={styles.photoEditorTool}>
-                  <Ionicons name="arrow-undo" size={19} color="#fff" />
-                  <Text style={styles.photoEditorToolText}>Rotate left</Text>
+                <Pressable onPress={() => { setPhotoCropMode(value => !value); setPhotoCropSelection(null); }} disabled={photoEditorBusy} style={[styles.photoEditorTool, photoCropMode && styles.photoEditorToolActive]}>
+                  <Ionicons name="crop-outline" size={21} color="#fff" />
+                  <Text style={styles.photoEditorToolText}>{photoCropMode ? "Cropping…" : "Crop"}</Text>
                 </Pressable>
-                <Pressable onPress={() => void rotateEditorPhoto(1)} disabled={photoEditorBusy} style={styles.photoEditorTool}>
-                  <Ionicons name="arrow-redo" size={19} color="#fff" />
-                  <Text style={styles.photoEditorToolText}>Rotate right</Text>
-                </Pressable>
-                <Pressable onPress={() => { setPhotoCropSelection(null); setPhotoCropStart(null); }} disabled={photoEditorBusy} style={styles.photoEditorTool}>
-                  <Ionicons name="scan-outline" size={19} color="#fff" />
-                  <Text style={styles.photoEditorToolText}>Full image</Text>
+                <Pressable onPress={() => void rotateEditorPhoto()} disabled={photoEditorBusy} style={styles.photoEditorRotate}>
+                  <Ionicons name="refresh" size={23} color="#fff" />
                 </Pressable>
               </View>
               <View style={styles.photoEditorFooter}>
@@ -1199,7 +1198,9 @@ const styles = StyleSheet.create({
   photoEditorHint: { color: "#B9C9BE", fontSize: 12, lineHeight: 18, textAlign: "center", marginTop: 14 },
   photoEditorCropMeta: { color: "#35E68B", fontSize: 11, fontWeight: "700", textAlign: "center", marginTop: 7 },
   photoEditorActions: { flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingBottom: 12 },
-  photoEditorTool: { flex: 1, minHeight: 48, borderRadius: 10, backgroundColor: "#263C31", alignItems: "center", justifyContent: "center", gap: 3 },
+  photoEditorTool: { minWidth: 112, minHeight: 48, borderRadius: 10, backgroundColor: "#263C31", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  photoEditorToolActive: { backgroundColor: colors.green },
+  photoEditorRotate: { width: 50, height: 50, borderRadius: 25, backgroundColor: "#263C31", alignItems: "center", justifyContent: "center" },
   photoEditorToolText: { color: "#fff", fontSize: 10, fontWeight: "700" },
   photoEditorFooter: { flexDirection: "row", gap: 10, paddingHorizontal: 14, paddingBottom: 22 },
   photoEditorCancel: { flex: 1, minHeight: 48, borderRadius: 10, borderWidth: 1, borderColor: "#496052", alignItems: "center", justifyContent: "center" },
