@@ -319,10 +319,10 @@ export default function LearningScreen() {
     return { ok: false as const, reason: "This weight matches more than one saved price version for this PLU. The barcode total cannot identify which price version was used, so this label cannot be assigned safely." };
   }
 
-  async function scanTrainingPhotos() {
+  async function scanTrainingPhotos(allowMultiple = false) {
     if (trainingScanBusy || !selected) return;
     setTrainingScanBusy(true);
-    setSampleMessage("Select one or more label sheets…");
+    setSampleMessage("Select a label sheet and crop or rotate it before review…");
     try {
       // The barcode family prefix is the fixed leading "96" + four-digit PLU.
       // Older price versions can contain stale prefixes (including verifier/price
@@ -331,7 +331,7 @@ export default function LearningScreen() {
       const savedPrefix = String(selected.barcode_prefix || "").replace(/\D/g, "");
       const expectedPrefix = pluPrefix || savedPrefix.slice(0, 6);
       if (!expectedPrefix) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, exif: true, allowsEditing: false, allowsMultipleSelection: true, selectionLimit: 20 });
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, exif: !allowMultiple, allowsEditing: !allowMultiple, allowsMultipleSelection: allowMultiple, selectionLimit: allowMultiple ? 20 : 1 });
       if (result.canceled || !result.assets?.length) { setSampleMessage(""); return; }
       setTrainingPhotos(result.assets.map(asset => asset.uri));
       const detectedLabels: Array<{ barcode: string; photoUri: string }> = [];
@@ -689,7 +689,11 @@ export default function LearningScreen() {
                         )}
                         <Text style={styles.examplesTitle}>Train this price version</Text>
                         <Text style={styles.panelText}>Select multiple sheets. Barcodes identify the PLU and encoded total first. The barcode total is decoded directly and the entered weight is checked against every saved unit-price version for this PLU. If saved prices produce different possible weights, enter the printed weight manually. Confirmation is blocked unless the barcode total and entered weight match a saved price version. No OCR is used for weight validation.</Text>
-                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & review matching labels</Text>}</Pressable>
+                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Choose sheet, crop & review matching labels</Text>}</Pressable>
+                        <Pressable onPress={() => void scanTrainingPhotos(true)} disabled={trainingScanBusy} style={[styles.addPriceButton, trainingScanBusy && styles.disabled]}>
+                          <Ionicons name="albums-outline" size={17} color={colors.green} />
+                          <Text style={styles.addPriceButtonText}>Choose multiple sheets (without crop)</Text>
+                        </Pressable>
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
                           <View style={styles.panel}>
