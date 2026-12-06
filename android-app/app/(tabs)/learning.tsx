@@ -4,6 +4,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
+import * as ImageManipulator from "expo-image-manipulator";
 import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
@@ -84,6 +85,15 @@ export default function LearningScreen() {
   const [trainingPhotos, setTrainingPhotos] = useState<string[]>([]);
   const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string; manualVerified?: boolean }>>([]);
   const [trainingScanBusy, setTrainingScanBusy] = useState(false);
+  const [photoEditorVisible, setPhotoEditorVisible] = useState(false);
+  const [photoEditorAssets, setPhotoEditorAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
+  const [photoEditorIndex, setPhotoEditorIndex] = useState(0);
+  const [photoEditorLayout, setPhotoEditorLayout] = useState({ width: 0, height: 0 });
+  const [photoCropSelection, setPhotoCropSelection] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const [photoCropStart, setPhotoCropStart] = useState<{ x: number; y: number } | null>(null);
+  const [photoCropMode, setPhotoCropMode] = useState(false);
+  const [photoEditorBusy, setPhotoEditorBusy] = useState(false);
+  const editorPhoto = photoEditorAssets[photoEditorIndex] ?? null;
 
   const loadProfiles = useCallback(async (manual = false) => {
     if (!supabase || !session?.user?.id) {
@@ -319,29 +329,21 @@ export default function LearningScreen() {
     return { ok: false as const, reason: "This weight matches more than one saved price version for this PLU. The barcode total cannot identify which price version was used, so this label cannot be assigned safely." };
   }
 
-  async function scanTrainingPhotos(allowMultiple = false) {
-    if (trainingScanBusy || !selected) return;
-    setTrainingScanBusy(true);
-    setSampleMessage("Select a label sheet and crop or rotate it before review…");
+  async function processTrainingAssets(assets: ImagePicker.ImagePickerAsset[]) {
+    if (!selected || !assets.length) { setTrainingScanBusy(false); return; }
     try {
-      // The barcode family prefix is the fixed leading "96" + four-digit PLU.
-      // Older price versions can contain stale prefixes (including verifier/price
-      // digits), so never let those values hide valid labels during batch scanning.
       const pluPrefix = /^\d{4}$/.test(String(selected.item_code)) ? "96" + String(selected.item_code) : "";
       const savedPrefix = String(selected.barcode_prefix || "").replace(/\D/g, "");
       const expectedPrefix = pluPrefix || savedPrefix.slice(0, 6);
       if (!expectedPrefix) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, exif: !allowMultiple, allowsEditing: !allowMultiple, allowsMultipleSelection: allowMultiple, selectionLimit: allowMultiple ? 20 : 1 });
-      if (result.canceled || !result.assets?.length) { setSampleMessage(""); return; }
-      setTrainingPhotos(result.assets.map(asset => asset.uri));
+      setTrainingPhotos(assets.map(asset => asset.uri));
       const detectedLabels: Array<{ barcode: string; photoUri: string }> = [];
-      for (let i=0;i<result.assets.length;i++) {
-        const asset=result.assets[i];
-        setSampleMessage("Finding PLU " + selected.item_code + " labels in sheet " + (i+1) + " of " + result.assets.length + "…");
+      for (let i=0;i<assets.length;i++) {
+        const asset=assets[i];
+        setSampleMessage("Finding PLU " + selected.item_code + " labels in sheet " + (i+1) + " of " + assets.length + "…");
         const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height, undefined, expectedPrefix, Number(asset.exif?.Orientation ?? 1));
         detectedLabels.push(...detected);
       }
-
       const reviewed: Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }> = [];
       let skippedOtherPrice = 0;
       let skippedUnverified = 0;
@@ -362,20 +364,16 @@ export default function LearningScreen() {
         const possibleWeights = [...new Set(candidates.map(candidate => candidate.grams as number))];
         if (!possibleWeights.length) {
           skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: total,
-            status: "Barcode total does not match any saved unit price for this PLU." });
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: total, status: "Barcode total does not match any saved unit price for this PLU." });
           continue;
         }
         if (possibleWeights.length > 1) {
           skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: total,
-            status: "Saved price versions produce different weights. Enter the printed weight manually; confirmation will check it against every saved price." });
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: total, status: "Saved price versions produce different weights. Enter the printed weight manually; confirmation will check it against every saved price." });
           continue;
         }
         const inferredGrams = possibleWeights[0];
-        const checked = validateAgainstSavedPriceVersions({
-          barcode: item.barcode, weight_grams: inferredGrams, total_price_fils: total
-        });
+        const checked = validateAgainstSavedPriceVersions({ barcode: item.barcode, weight_grams: inferredGrams, total_price_fils: total });
         if (!checked.ok) {
           skippedOtherPrice++;
           reviewed.push({ ...item, weight_grams: inferredGrams, total_price_fils: total, status: checked.reason });
@@ -383,22 +381,102 @@ export default function LearningScreen() {
         }
         const alreadySaved = examples.some(example => example.barcode === checked.checked.barcode &&
           Number(example.weight_grams) === checked.checked.weight && Number(example.total_price_fils) === checked.checked.price);
-        reviewed.push({
-          ...item, weight_grams: inferredGrams, total_price_fils: checked.checked.price,
-          status: alreadySaved ? "Already saved" : "Ready for confirmation"
-        });
+        reviewed.push({ ...item, weight_grams: inferredGrams, total_price_fils: checked.checked.price, status: alreadySaved ? "Already saved" : "Ready for confirmation" });
       }
       setTrainingCodes(reviewed);
       setSampleBarcode(""); setSampleWeight(""); setSampleTotal("");
       setShowManualEdit(false); setEditingTrainingIndex(null);
       setSampleMessage(reviewed.length
-        ? "Found " + reviewed.length + " PLU " + selected.item_code + " barcode label(s). " +
-          skippedOtherPrice + " need manual review or did not match a saved price; " +
-          skippedUnverified + " have an unverified barcode total. Confirm only after the calculated weight and barcode total match a saved price version."
+        ? "Found " + reviewed.length + " PLU " + selected.item_code + " barcode label(s). " + skippedOtherPrice + " need manual review or did not match a saved price; " + skippedUnverified + " have an unverified barcode total. Confirm only after the calculated weight and barcode total match a saved price version."
         : "No barcode labels for PLU " + selected.item_code + " were found. Other PLUs were skipped.");
+    } catch(e) {
+      setSampleMessage(e instanceof Error ? e.message : "Photo scan failed.");
+    } finally { setTrainingScanBusy(false); }
+  }
 
-    } catch(e) { setSampleMessage(e instanceof Error ? e.message : "Photo scan failed."); }
-    finally { setTrainingScanBusy(false); }
+  async function scanTrainingPhotos() {
+    if (trainingScanBusy || !selected) return;
+    setTrainingScanBusy(true);
+    setSampleMessage("Choose the label sheets to prepare…");
+    try {
+      const pluPrefix = /^\d{4}$/.test(String(selected.item_code)) ? "96" + String(selected.item_code) : "";
+      const savedPrefix = String(selected.barcode_prefix || "").replace(/\D/g, "");
+      if (!(pluPrefix || savedPrefix.slice(0, 6))) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"], quality: 1, exif: true,
+        allowsEditing: false, allowsMultipleSelection: true, selectionLimit: 20
+      });
+      if (result.canceled || !result.assets?.length) { setTrainingScanBusy(false); setSampleMessage(""); return; }
+      setPhotoEditorAssets(result.assets);
+      setPhotoEditorIndex(0);
+      setPhotoEditorLayout({ width: 0, height: 0 });
+      setPhotoCropSelection(null);
+      setPhotoCropMode(false);
+      setPhotoEditorVisible(true);
+    } catch(e) {
+      setTrainingScanBusy(false);
+      setSampleMessage(e instanceof Error ? e.message : "Could not open the selected photos.");
+    }
+  }
+
+  async function rotateEditorPhoto() {
+    const asset = photoEditorAssets[photoEditorIndex];
+    if (!asset || photoEditorBusy) return;
+    setPhotoEditorBusy(true);
+    try {
+      const rotated = await ImageManipulator.manipulateAsync(asset.uri, [{ rotate: 90 }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
+      setPhotoEditorAssets(current => current.map((item, index) => index === photoEditorIndex
+        ? { ...item, uri: rotated.uri, width: rotated.width, height: rotated.height, exif: undefined } : item));
+      setPhotoCropSelection(null);
+      setPhotoEditorLayout({ width: 0, height: 0 });
+    } catch(e) {
+      setSampleMessage(e instanceof Error ? e.message : "Could not rotate this photo.");
+    } finally { setPhotoEditorBusy(false); }
+  }
+
+  async function applyPhotoEditor() {
+    const asset = photoEditorAssets[photoEditorIndex];
+    if (!asset || photoEditorBusy) return;
+    setPhotoEditorBusy(true);
+    try {
+      let prepared = asset;
+      const crop = photoCropSelection;
+      if (crop && crop.width >= 80 && crop.height >= 80) {
+        const x = Math.max(0, Math.min(asset.width - 1, Math.round(crop.x)));
+        const y = Math.max(0, Math.min(asset.height - 1, Math.round(crop.y)));
+        const width = Math.max(1, Math.min(asset.width - x, Math.round(crop.width)));
+        const height = Math.max(1, Math.min(asset.height - y, Math.round(crop.height)));
+        const cropped = await ImageManipulator.manipulateAsync(asset.uri, [{ crop: { originX: x, originY: y, width, height } }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
+        prepared = { ...asset, uri: cropped.uri, width: cropped.width, height: cropped.height, exif: undefined };
+      }
+      const updated = photoEditorAssets.map((item, index) => index === photoEditorIndex ? prepared : item);
+      if (photoEditorIndex + 1 < updated.length) {
+        setPhotoEditorAssets(updated);
+        setPhotoEditorIndex(index => index + 1);
+        setPhotoEditorLayout({ width: 0, height: 0 });
+        setPhotoCropSelection(null);
+        setPhotoCropMode(false);
+      } else {
+        setPhotoEditorVisible(false);
+        setPhotoEditorAssets([]);
+        setPhotoEditorIndex(0);
+        setPhotoCropSelection(null);
+        setPhotoCropMode(false);
+        void processTrainingAssets(updated);
+      }
+    } catch(e) {
+      setSampleMessage(e instanceof Error ? e.message : "Could not prepare this photo.");
+    } finally { setPhotoEditorBusy(false); }
+  }
+
+  function cancelPhotoEditing() {
+    setPhotoEditorVisible(false);
+    setPhotoEditorAssets([]);
+    setPhotoEditorIndex(0);
+    setPhotoCropSelection(null);
+    setPhotoCropMode(false);
+    setTrainingScanBusy(false);
+    setSampleMessage("");
   }
 
   async function confirmDetectedLabel(index: number) {
@@ -689,11 +767,7 @@ export default function LearningScreen() {
                         )}
                         <Text style={styles.examplesTitle}>Train this price version</Text>
                         <Text style={styles.panelText}>Select multiple sheets. Barcodes identify the PLU and encoded total first. The barcode total is decoded directly and the entered weight is checked against every saved unit-price version for this PLU. If saved prices produce different possible weights, enter the printed weight manually. Confirmation is blocked unless the barcode total and entered weight match a saved price version. No OCR is used for weight validation.</Text>
-                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Choose sheet, crop & review matching labels</Text>}</Pressable>
-                        <Pressable onPress={() => void scanTrainingPhotos(true)} disabled={trainingScanBusy} style={[styles.addPriceButton, trainingScanBusy && styles.disabled]}>
-                          <Ionicons name="albums-outline" size={17} color={colors.green} />
-                          <Text style={styles.addPriceButtonText}>Choose multiple sheets (without crop)</Text>
-                        </Pressable>
+                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & review matching labels</Text>}</Pressable>
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
                           <View style={styles.panel}>
@@ -783,6 +857,63 @@ export default function LearningScreen() {
           )}
         </>
       )}
+      <Modal visible={photoEditorVisible} animationType="slide" onRequestClose={cancelPhotoEditing}>
+        <View style={styles.photoEditorScreen}>
+          <View style={styles.photoEditorHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.photoEditorTitle}>Prepare label photos</Text>
+              <Text style={styles.photoEditorSubtitle}>Photo {photoEditorIndex + 1} of {photoEditorAssets.length}</Text>
+            </View>
+            <Pressable onPress={cancelPhotoEditing} hitSlop={12}><Ionicons name="close" size={27} color="#fff" /></Pressable>
+          </View>
+          {editorPhoto && <>
+            <View style={styles.photoEditorBody}>
+              <View
+                style={[styles.photoEditorFrame, { aspectRatio: editorPhoto.width / Math.max(1, editorPhoto.height) }]}
+                onLayout={event => setPhotoEditorLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
+                onStartShouldSetResponder={() => photoCropMode && !photoEditorBusy}
+                onMoveShouldSetResponder={() => photoCropMode && !photoEditorBusy}
+                onResponderGrant={event => {
+                  if (!photoCropMode || !photoEditorLayout.width || !photoEditorLayout.height) return;
+                  const point = { x: event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width, y: event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height };
+                  setPhotoCropStart(point); setPhotoCropSelection({ ...point, width: 0, height: 0 });
+                }}
+                onResponderMove={event => {
+                  if (!photoCropStart || !photoEditorLayout.width || !photoEditorLayout.height) return;
+                  const x = event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width;
+                  const y = event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height;
+                  setPhotoCropSelection({ x: Math.min(photoCropStart.x, x), y: Math.min(photoCropStart.y, y), width: Math.abs(x-photoCropStart.x), height: Math.abs(y-photoCropStart.y) });
+                }}
+                onResponderRelease={() => setPhotoCropStart(null)}
+              >
+                <Image source={{ uri: editorPhoto.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" />
+                {!!photoCropSelection && photoEditorLayout.width > 0 && <View pointerEvents="none" style={{
+                  position: "absolute", left: photoCropSelection.x / editorPhoto.width * photoEditorLayout.width,
+                  top: photoCropSelection.y / editorPhoto.height * photoEditorLayout.height,
+                  width: photoCropSelection.width / editorPhoto.width * photoEditorLayout.width,
+                  height: photoCropSelection.height / editorPhoto.height * photoEditorLayout.height,
+                  borderWidth: 2, borderColor: "#35E68B", backgroundColor: "rgba(25,190,105,0.12)"
+                }} />}
+              </View>
+              <Text style={styles.photoEditorHint}>{photoCropMode ? "Drag over the photo to mark the area to keep." : "Use Crop to select the label sheet area, or rotate the photo."}</Text>
+            </View>
+            <View style={styles.photoEditorActions}>
+              <Pressable onPress={() => { setPhotoCropMode(value => !value); setPhotoCropSelection(null); }} disabled={photoEditorBusy} style={[styles.photoEditorTool, photoCropMode && styles.photoEditorToolActive]}>
+                <Ionicons name="crop-outline" size={21} color="#fff" /><Text style={styles.photoEditorToolText}>{photoCropMode ? "Cropping…" : "Crop"}</Text>
+              </Pressable>
+              <Pressable onPress={() => void rotateEditorPhoto()} disabled={photoEditorBusy} style={styles.photoEditorRotate}>
+                <Ionicons name="refresh" size={23} color="#fff" />
+              </Pressable>
+            </View>
+            <View style={styles.photoEditorFooter}>
+              <Pressable onPress={cancelPhotoEditing} disabled={photoEditorBusy} style={styles.photoEditorCancel}><Text style={styles.photoEditorCancelText}>Cancel</Text></Pressable>
+              <Pressable onPress={() => void applyPhotoEditor()} disabled={photoEditorBusy} style={styles.photoEditorApply}>
+                {photoEditorBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.photoEditorApplyText}>{photoEditorIndex + 1 < photoEditorAssets.length ? "Done · Next photo" : "Done · Start scanning"}</Text>}
+              </Pressable>
+            </View>
+          </>}
+        </View>
+      </Modal>
       <Modal visible={!!previewUri} transparent animationType="fade" onRequestClose={() => setPreviewUri(null)}>
         <Pressable onPress={() => setPreviewUri(null)} style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.92)", justifyContent: "center", alignItems: "center", padding: 18 }}>
           {!!previewUri && <Image source={{ uri: previewUri }} style={{ width: "100%", height: "82%" }} resizeMode="contain" />}
@@ -876,5 +1007,22 @@ const styles = StyleSheet.create({
   success: { color: colors.green, fontSize: 12, lineHeight: 18, marginTop: 10 },
   link: { color: colors.green, fontSize: 12, fontWeight: "700", marginTop: 10 },
   loading: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 22 },
+  photoEditorScreen: { flex: 1, backgroundColor: "#101713", paddingTop: 42 },
+  photoEditorHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingBottom: 14 },
+  photoEditorTitle: { color: "#fff", fontSize: 18, fontWeight: "800" },
+  photoEditorSubtitle: { color: "#B9C9BE", fontSize: 11, marginTop: 5 },
+  photoEditorBody: { flex: 1, justifyContent: "center", paddingHorizontal: 14 },
+  photoEditorFrame: { width: "100%", maxHeight: 490, alignSelf: "center", overflow: "hidden", borderRadius: 12, backgroundColor: "#202B24" },
+  photoEditorHint: { color: "#B9C9BE", fontSize: 12, lineHeight: 18, textAlign: "center", marginTop: 14 },
+  photoEditorActions: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 16, paddingHorizontal: 18, paddingBottom: 14 },
+  photoEditorTool: { minWidth: 112, minHeight: 48, borderRadius: 10, backgroundColor: "#263C31", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  photoEditorToolActive: { backgroundColor: colors.green },
+  photoEditorToolText: { color: "#fff", fontSize: 12, fontWeight: "700" },
+  photoEditorRotate: { width: 50, height: 50, borderRadius: 25, backgroundColor: "#263C31", alignItems: "center", justifyContent: "center" },
+  photoEditorFooter: { flexDirection: "row", gap: 10, paddingHorizontal: 14, paddingBottom: 22 },
+  photoEditorCancel: { flex: 1, minHeight: 48, borderRadius: 10, borderWidth: 1, borderColor: "#496052", alignItems: "center", justifyContent: "center" },
+  photoEditorCancelText: { color: "#fff", fontSize: 13, fontWeight: "700" },
+  photoEditorApply: { flex: 1.7, minHeight: 48, borderRadius: 10, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
+  photoEditorApplyText: { color: "#fff", fontSize: 13, fontWeight: "800" },
   footer: { color: colors.muted, fontSize: 9, fontWeight: "700", letterSpacing: 0.6, textAlign: "center", marginTop: 24 }
 });
