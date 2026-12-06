@@ -329,29 +329,21 @@ export default function LearningScreen() {
     return { ok: false as const, reason: "This weight matches more than one saved price version for this PLU. The barcode total cannot identify which price version was used, so this label cannot be assigned safely." };
   }
 
-  async function scanTrainingPhotos() {
-    if (trainingScanBusy || !selected) return;
-    setTrainingScanBusy(true);
-    setSampleMessage("Select one or more label sheets…");
+  async function processTrainingAssets(assets: ImagePicker.ImagePickerAsset[]) {
+    if (!selected || !assets.length) { setTrainingScanBusy(false); return; }
     try {
-      // The barcode family prefix is the fixed leading "96" + four-digit PLU.
-      // Older price versions can contain stale prefixes (including verifier/price
-      // digits), so never let those values hide valid labels during batch scanning.
       const pluPrefix = /^\d{4}$/.test(String(selected.item_code)) ? "96" + String(selected.item_code) : "";
       const savedPrefix = String(selected.barcode_prefix || "").replace(/\D/g, "");
       const expectedPrefix = pluPrefix || savedPrefix.slice(0, 6);
       if (!expectedPrefix) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, exif: true, allowsEditing: false, allowsMultipleSelection: true, selectionLimit: 20 });
-      if (result.canceled || !result.assets?.length) { setSampleMessage(""); return; }
-      setTrainingPhotos(result.assets.map(asset => asset.uri));
+      setTrainingPhotos(assets.map(asset => asset.uri));
       const detectedLabels: Array<{ barcode: string; photoUri: string }> = [];
-      for (let i=0;i<result.assets.length;i++) {
-        const asset=result.assets[i];
-        setSampleMessage("Finding PLU " + selected.item_code + " labels in sheet " + (i+1) + " of " + result.assets.length + "…");
+      for (let i=0;i<assets.length;i++) {
+        const asset=assets[i];
+        setSampleMessage("Finding PLU " + selected.item_code + " labels in sheet " + (i+1) + " of " + assets.length + "…");
         const detected = await scanAndCropSheetLabels(asset.uri, asset.width, asset.height, undefined, expectedPrefix, Number(asset.exif?.Orientation ?? 1));
         detectedLabels.push(...detected);
       }
-
       const reviewed: Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }> = [];
       let skippedOtherPrice = 0;
       let skippedUnverified = 0;
@@ -372,20 +364,16 @@ export default function LearningScreen() {
         const possibleWeights = [...new Set(candidates.map(candidate => candidate.grams as number))];
         if (!possibleWeights.length) {
           skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: total,
-            status: "Barcode total does not match any saved unit price for this PLU." });
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: total, status: "Barcode total does not match any saved unit price for this PLU." });
           continue;
         }
         if (possibleWeights.length > 1) {
           skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: total,
-            status: "Saved price versions produce different weights. Enter the printed weight manually; confirmation will check it against every saved price." });
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: total, status: "Saved price versions produce different weights. Enter the printed weight manually; confirmation will check it against every saved price." });
           continue;
         }
         const inferredGrams = possibleWeights[0];
-        const checked = validateAgainstSavedPriceVersions({
-          barcode: item.barcode, weight_grams: inferredGrams, total_price_fils: total
-        });
+        const checked = validateAgainstSavedPriceVersions({ barcode: item.barcode, weight_grams: inferredGrams, total_price_fils: total });
         if (!checked.ok) {
           skippedOtherPrice++;
           reviewed.push({ ...item, weight_grams: inferredGrams, total_price_fils: total, status: checked.reason });
@@ -393,22 +381,102 @@ export default function LearningScreen() {
         }
         const alreadySaved = examples.some(example => example.barcode === checked.checked.barcode &&
           Number(example.weight_grams) === checked.checked.weight && Number(example.total_price_fils) === checked.checked.price);
-        reviewed.push({
-          ...item, weight_grams: inferredGrams, total_price_fils: checked.checked.price,
-          status: alreadySaved ? "Already saved" : "Ready for confirmation"
-        });
+        reviewed.push({ ...item, weight_grams: inferredGrams, total_price_fils: checked.checked.price, status: alreadySaved ? "Already saved" : "Ready for confirmation" });
       }
       setTrainingCodes(reviewed);
       setSampleBarcode(""); setSampleWeight(""); setSampleTotal("");
       setShowManualEdit(false); setEditingTrainingIndex(null);
       setSampleMessage(reviewed.length
-        ? "Found " + reviewed.length + " PLU " + selected.item_code + " barcode label(s). " +
-          skippedOtherPrice + " need manual review or did not match a saved price; " +
-          skippedUnverified + " have an unverified barcode total. Confirm only after the calculated weight and barcode total match a saved price version."
+        ? "Found " + reviewed.length + " PLU " + selected.item_code + " barcode label(s). " + skippedOtherPrice + " need manual review or did not match a saved price; " + skippedUnverified + " have an unverified barcode total. Confirm only after the calculated weight and barcode total match a saved price version."
         : "No barcode labels for PLU " + selected.item_code + " were found. Other PLUs were skipped.");
+    } catch(e) {
+      setSampleMessage(e instanceof Error ? e.message : "Photo scan failed.");
+    } finally { setTrainingScanBusy(false); }
+  }
 
-    } catch(e) { setSampleMessage(e instanceof Error ? e.message : "Photo scan failed."); }
-    finally { setTrainingScanBusy(false); }
+  async function scanTrainingPhotos() {
+    if (trainingScanBusy || !selected) return;
+    setTrainingScanBusy(true);
+    setSampleMessage("Choose the label sheets to prepare…");
+    try {
+      const pluPrefix = /^\d{4}$/.test(String(selected.item_code)) ? "96" + String(selected.item_code) : "";
+      const savedPrefix = String(selected.barcode_prefix || "").replace(/\D/g, "");
+      if (!(pluPrefix || savedPrefix.slice(0, 6))) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"], quality: 1, exif: true,
+        allowsEditing: false, allowsMultipleSelection: true, selectionLimit: 20
+      });
+      if (result.canceled || !result.assets?.length) { setTrainingScanBusy(false); setSampleMessage(""); return; }
+      setPhotoEditorAssets(result.assets);
+      setPhotoEditorIndex(0);
+      setPhotoEditorLayout({ width: 0, height: 0 });
+      setPhotoCropSelection(null);
+      setPhotoCropMode(false);
+      setPhotoEditorVisible(true);
+    } catch(e) {
+      setTrainingScanBusy(false);
+      setSampleMessage(e instanceof Error ? e.message : "Could not open the selected photos.");
+    }
+  }
+
+  async function rotateEditorPhoto() {
+    const asset = photoEditorAssets[photoEditorIndex];
+    if (!asset || photoEditorBusy) return;
+    setPhotoEditorBusy(true);
+    try {
+      const rotated = await ImageManipulator.manipulateAsync(asset.uri, [{ rotate: 90 }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
+      setPhotoEditorAssets(current => current.map((item, index) => index === photoEditorIndex
+        ? { ...item, uri: rotated.uri, width: rotated.width, height: rotated.height, exif: undefined } : item));
+      setPhotoCropSelection(null);
+      setPhotoEditorLayout({ width: 0, height: 0 });
+    } catch(e) {
+      setSampleMessage(e instanceof Error ? e.message : "Could not rotate this photo.");
+    } finally { setPhotoEditorBusy(false); }
+  }
+
+  async function applyPhotoEditor() {
+    const asset = photoEditorAssets[photoEditorIndex];
+    if (!asset || photoEditorBusy) return;
+    setPhotoEditorBusy(true);
+    try {
+      let prepared = asset;
+      const crop = photoCropSelection;
+      if (crop && crop.width >= 80 && crop.height >= 80) {
+        const x = Math.max(0, Math.min(asset.width - 1, Math.round(crop.x)));
+        const y = Math.max(0, Math.min(asset.height - 1, Math.round(crop.y)));
+        const width = Math.max(1, Math.min(asset.width - x, Math.round(crop.width)));
+        const height = Math.max(1, Math.min(asset.height - y, Math.round(crop.height)));
+        const cropped = await ImageManipulator.manipulateAsync(asset.uri, [{ crop: { originX: x, originY: y, width, height } }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
+        prepared = { ...asset, uri: cropped.uri, width: cropped.width, height: cropped.height, exif: undefined };
+      }
+      const updated = photoEditorAssets.map((item, index) => index === photoEditorIndex ? prepared : item);
+      if (photoEditorIndex + 1 < updated.length) {
+        setPhotoEditorAssets(updated);
+        setPhotoEditorIndex(index => index + 1);
+        setPhotoEditorLayout({ width: 0, height: 0 });
+        setPhotoCropSelection(null);
+        setPhotoCropMode(false);
+      } else {
+        setPhotoEditorVisible(false);
+        setPhotoEditorAssets([]);
+        setPhotoEditorIndex(0);
+        setPhotoCropSelection(null);
+        setPhotoCropMode(false);
+        void processTrainingAssets(updated);
+      }
+    } catch(e) {
+      setSampleMessage(e instanceof Error ? e.message : "Could not prepare this photo.");
+    } finally { setPhotoEditorBusy(false); }
+  }
+
+  function cancelPhotoEditing() {
+    setPhotoEditorVisible(false);
+    setPhotoEditorAssets([]);
+    setPhotoEditorIndex(0);
+    setPhotoCropSelection(null);
+    setPhotoCropMode(false);
+    setTrainingScanBusy(false);
+    setSampleMessage("");
   }
 
   async function confirmDetectedLabel(index: number) {
