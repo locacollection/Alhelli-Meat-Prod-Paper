@@ -411,6 +411,7 @@ export default function ProductionScreen() {
       setPhotoEditorLayout({ width: 0, height: 0 });
       setPhotoCropSelection(null);
       setPhotoCropStart(null);
+      setPhotoCropMode(false);
       setPhotoEditorVisible(true);
     } catch (error) {
       setSheetScanning(false);
