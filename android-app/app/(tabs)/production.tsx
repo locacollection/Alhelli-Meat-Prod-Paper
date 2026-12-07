@@ -579,6 +579,7 @@ export default function ProductionScreen() {
       matchedProfileId: inferred.matched ? inferred.profileId : undefined,
       manualEvidence: true,
       confirmed: false,
+      autoConfirmed: false,
       reviewReason: inferred.matched ? undefined : inferred.reason
     };
     setEntries(current => current.map(item => item.id === editingId ? updated : item));
