@@ -1,89 +1,43 @@
-import { useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
-import { useAuth } from "../../providers/auth-provider";
-import { colors, radius, spacing } from "../../theme";
-
-export default function SettingsScreen() {
-  const { configured, loading, user, signOut } = useAuth();
-  const [signingOut, setSigningOut] = useState(false);
-  async function handleSignOut() {
-    setSigningOut(true);
-    const result = await signOut();
-    setSigningOut(false);
-    if (result.error) Alert.alert("Could not sign out", result.error);
-  }
-  return (
-    <ScrollView style={styles.page} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      <Text style={styles.eyebrow}>PREFERENCES</Text>
-      <Text style={styles.title}>Settings</Text>
-      <Text style={styles.description}>Account and connection information for this device.</Text>
-      <View style={styles.themePanel}>
-        <View style={styles.themePanelTop}>
-          <View style={styles.themeSwatch}><View style={styles.swatchDeep} /><View style={styles.swatchSage} /><View style={styles.swatchWarm} /></View>
-          <View style={styles.panelCopy}><Text style={styles.panelTitle}>Midnight Forest</Text><Text style={styles.panelSub}>Current app theme · Dark premium</Text></View>
-          <View style={styles.activePill}><Text style={styles.activePillText}>ACTIVE</Text></View>
-        </View>
-        <Text style={styles.panelText}>The original Alhelli light theme is preserved in the app as “Classic Light” for a future theme switcher. Your records and production workflows are unchanged.</Text>
-        <View style={styles.savedThemeRow}><Ionicons name="bookmark" size={15} color={colors.amber} /><Text style={styles.savedThemeText}>Classic Light · Saved</Text></View>
-      </View>
-      <View style={styles.panel}>
-        <View style={styles.panelHead}>
-          <View style={styles.panelIcon}><Ionicons name="cloud-outline" size={19} color={colors.green} /></View>
-          <View style={styles.panelCopy}><Text style={styles.panelTitle}>Cloud connection</Text><Text style={styles.panelSub}>Supabase workspace status</Text></View>
-          <View style={[styles.connectionPill, !configured && styles.connectionPillOff]}><View style={[styles.statusDot, !configured && styles.statusDotOff]} /><Text style={[styles.connectionText, !configured && styles.connectionTextOff]}>{configured ? "Connected" : "Not configured"}</Text></View>
-        </View>
-        <Text style={styles.panelText}>{configured ? "The app is configured to use your existing secure workspace." : "Connection details are missing. Configure the Supabase URL and publishable key in the app environment."}</Text>
-        <View style={styles.divider} />
-        <Text style={styles.metaLabel}>ACCOUNT</Text>
-        {loading ? <Text style={styles.panelText}>Checking saved session…</Text> : user ? (
-          <>
-            <Text style={styles.accountValue}>{user.email ?? "Signed-in account"}</Text>
-            <Pressable style={({ pressed }) => [styles.signOutButton, pressed && styles.pressed]} onPress={handleSignOut} disabled={signingOut}>
-              <Ionicons name="log-out-outline" size={17} color={colors.danger} /><Text style={styles.signOutText}>{signingOut ? "Signing out…" : "Sign out"}</Text>
-            </Pressable>
-          </>
-        ) : <Text style={styles.panelText}>{configured ? "No account is signed in on this device." : "Account sign-in will be available after connection setup."}</Text>}
-      </View>
-      <View style={styles.info}><Ionicons name="shield-checkmark-outline" size={18} color={colors.green} /><Text style={styles.infoText}>Your existing production papers, barcode profiles and recipes are not changed by this visual redesign.</Text></View>
-    </ScrollView>
-  );
+import {useState} from "react";
+import {Alert,Pressable,ScrollView,StyleSheet,Text,View} from "react-native";
+import {Ionicons} from "@expo/vector-icons";
+import {useAuth} from "../../providers/auth-provider";
+import {colors,spacing,type} from "../../theme";
+import {AlhelliSeal} from "../../components/AlhelliSeal";
+export default function SettingsScreen(){
+const{configured,loading,user,signOut}=useAuth();const[signingOut,setSigningOut]=useState(false);
+async function handleSignOut(){setSigningOut(true);const result=await signOut();setSigningOut(false);if(result.error)Alert.alert("Could not sign out",result.error);}
+return <ScrollView style={styles.page} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+<View style={styles.masthead}><AlhelliSeal/><View style={styles.mastCopy}><Text style={styles.kicker}>ALHELLI  /  PREFERENCES</Text><Text style={styles.title}>The back office</Text></View></View>
+<Text style={styles.description}>Account, connection and appearance information for this device.</Text>
+<View style={styles.sectionHead}><Text style={styles.sectionTitle}>Appearance</Text><Text style={styles.sectionNo}>01</Text></View>
+<View style={styles.themeSheet}><View style={styles.themeHeader}><View style={styles.swatches}><View style={[styles.swatch,{backgroundColor:"#F0EBDD"}]}/><View style={[styles.swatch,{backgroundColor:"#292820"}]}/><View style={[styles.swatch,{backgroundColor:"#974C38"}]}/><View style={[styles.swatch,{backgroundColor:"#626A4D"}]}/></View>
+<View style={styles.themeCopy}><Text style={styles.themeName}>Butcher's Ledger</Text><Text style={styles.themeMeta}>CURRENT DESIGN  /  PAPER & INK</Text></View><Text style={styles.active}>IN USE</Text></View>
+<Text style={styles.themeDescription}>A practical shop-floor interface inspired by printed stock books, old labels and handwritten records.</Text>
+<View style={styles.savedRow}><Ionicons name="bookmark-outline" size={15} color={colors.brand}/><Text style={styles.savedText}>Classic Light palette preserved separately</Text></View></View>
+<View style={styles.sectionHead}><Text style={styles.sectionTitle}>Connection</Text><Text style={styles.sectionNo}>02</Text></View>
+<View style={styles.infoSheet}><View style={styles.connectionHead}><Ionicons name="cloud-outline" size={20} color={colors.green}/><View style={styles.themeCopy}><Text style={styles.themeName}>Cloud workspace</Text><Text style={styles.themeMeta}>SUPABASE CONNECTION</Text></View><View style={[styles.connectionState,!configured&&styles.connectionOff]}><View style={[styles.dot,!configured&&styles.dotOff]}/><Text style={[styles.connectionText,!configured&&styles.connectionTextOff]}>{configured?"Connected":"Not configured"}</Text></View></View>
+<Text style={styles.themeDescription}>{configured?"This device is connected to the existing secure workspace.":"The Supabase URL and publishable key are not configured in this app build."}</Text></View>
+<View style={styles.sectionHead}><Text style={styles.sectionTitle}>Account</Text><Text style={styles.sectionNo}>03</Text></View>
+<View style={styles.infoSheet}>{loading?<Text style={styles.themeDescription}>Checking saved session…</Text>:user?<><Text style={styles.themeMeta}>SIGNED IN AS</Text><Text style={styles.account}>{user.email??"Signed-in account"}</Text>
+<Pressable style={({pressed})=>[styles.signOut,pressed&&styles.pressed]} onPress={handleSignOut} disabled={signingOut}><Ionicons name="log-out-outline" size={17} color={colors.danger}/><Text style={styles.signOutText}>{signingOut?"Signing out…":"Sign out"}</Text></Pressable></>:<Text style={styles.themeDescription}>{configured?"No account is signed in on this device.":"Sign-in will be available when the workspace connection is configured."}</Text>}</View>
+<Text style={styles.footer}>ALHELLI MEAT OPERATIONS  ·  EDITION 01</Text>
+</ScrollView>;
 }
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 30 },
-  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.2, marginBottom: 7 },
-  title: { color: colors.ink, fontSize: 27, lineHeight: 33, fontWeight: "800", letterSpacing: -0.5 },
-  description: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 7, marginBottom: 22 },
-  themePanel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.lg, padding: 15, marginBottom: 14 },
-  themePanelTop: { flexDirection: "row", alignItems: "center", gap: 11 },
-  themeSwatch: { width: 44, height: 44, borderRadius: 13, overflow: "hidden", flexDirection: "row", padding: 5, gap: 3, backgroundColor: colors.canvas },
-  swatchDeep: { flex: 1, borderRadius: 6, backgroundColor: "#101715" },
-  swatchSage: { flex: 1, borderRadius: 6, backgroundColor: "#86B39A" },
-  swatchWarm: { flex: 1, borderRadius: 6, backgroundColor: "#E1AD69" },
-  activePill: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: colors.greenSoft },
-  activePillText: { color: colors.green, fontSize: 8, fontWeight: "900", letterSpacing: 0.8 },
-  savedThemeRow: { flexDirection: "row", alignItems: "center", gap: 7, borderTopWidth: 1, borderTopColor: colors.line, marginTop: 13, paddingTop: 11 },
-  savedThemeText: { color: colors.amber, fontSize: 10, fontWeight: "800" },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.md, padding: 15 },
-  panelHead: { flexDirection: "row", alignItems: "center", gap: 10 },
-  panelIcon: { width: 40, height: 40, borderRadius: 11, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
-  panelCopy: { flex: 1 },
-  panelTitle: { color: colors.ink, fontSize: 14, fontWeight: "800" },
-  panelSub: { color: colors.muted, fontSize: 10, marginTop: 3 },
-  connectionPill: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 9, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.greenSoft },
-  connectionPillOff: { backgroundColor: colors.amberSoft },
-  connectionText: { color: colors.green, fontSize: 9, fontWeight: "800" },
-  connectionTextOff: { color: colors.amber },
-  statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.green },
-  statusDotOff: { backgroundColor: colors.amber },
-  panelText: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 13 },
-  divider: { height: 1, backgroundColor: colors.line, marginVertical: 16 },
-  metaLabel: { color: colors.muted, fontSize: 9, fontWeight: "800", letterSpacing: 1, marginBottom: 8 },
-  accountValue: { color: colors.ink, fontSize: 13, fontWeight: "700" },
-  signOutButton: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 8, marginTop: 15, paddingVertical: 10, paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.canvas },
-  signOutText: { color: colors.danger, fontSize: 12, fontWeight: "700" },
-  info: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.greenSoft, borderRadius: radius.md, padding: 13, marginTop: 15 },
-  infoText: { flex: 1, color: colors.green, fontSize: 10, lineHeight: 15 },
-  pressed: { opacity: 0.8 }
+const styles=StyleSheet.create({page:{flex:1,backgroundColor:colors.canvas},content:{paddingHorizontal:spacing.lg,paddingTop:22,paddingBottom:36},
+masthead:{flexDirection:"row",alignItems:"center",gap:12,paddingBottom:17,borderBottomWidth:2,borderBottomColor:colors.ink},mastCopy:{flex:1},
+kicker:{color:colors.brand,fontSize:8,fontWeight:"900",letterSpacing:1.2},title:{color:colors.ink,fontFamily:type.display,fontSize:27,fontWeight:"700",marginTop:3},
+description:{color:colors.muted,fontSize:12,lineHeight:19,marginTop:13,marginBottom:25},
+sectionHead:{flexDirection:"row",alignItems:"baseline",justifyContent:"space-between",borderBottomWidth:1,borderBottomColor:colors.line,paddingBottom:8,marginBottom:10,marginTop:19},
+sectionTitle:{color:colors.ink,fontFamily:type.display,fontSize:17,fontWeight:"700"},sectionNo:{color:colors.brand,fontFamily:type.mono,fontSize:10},
+themeSheet:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,padding:15},themeHeader:{flexDirection:"row",alignItems:"center",gap:10},
+swatches:{flexDirection:"row",gap:3},swatch:{width:12,height:35,borderWidth:1,borderColor:colors.line},themeCopy:{flex:1},
+themeName:{color:colors.ink,fontSize:13,fontWeight:"800"},themeMeta:{color:colors.muted,fontSize:8,fontWeight:"800",letterSpacing:1,marginTop:4},
+active:{color:colors.green,fontSize:8,fontWeight:"900",letterSpacing:0.8},themeDescription:{color:colors.muted,fontSize:11,lineHeight:17,marginTop:12},
+savedRow:{flexDirection:"row",alignItems:"center",gap:7,borderTopWidth:1,borderTopColor:colors.line,marginTop:13,paddingTop:11},savedText:{color:colors.brand,fontSize:10,fontWeight:"700"},
+infoSheet:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,padding:15},connectionHead:{flexDirection:"row",alignItems:"center",gap:10},
+connectionState:{flexDirection:"row",alignItems:"center",gap:5,paddingHorizontal:8,paddingVertical:5,backgroundColor:colors.greenSoft},connectionOff:{backgroundColor:colors.amberSoft},
+dot:{width:6,height:6,backgroundColor:colors.green},dotOff:{backgroundColor:colors.amber},connectionText:{color:colors.green,fontSize:9,fontWeight:"800"},connectionTextOff:{color:colors.amber},
+account:{color:colors.ink,fontSize:13,fontWeight:"700",marginTop:7},signOut:{flexDirection:"row",alignItems:"center",gap:8,alignSelf:"flex-start",paddingVertical:10,paddingHorizontal:12,borderWidth:1,borderColor:colors.danger,marginTop:14},
+signOutText:{color:colors.danger,fontSize:11,fontWeight:"800"},footer:{color:colors.muted,fontSize:8,fontWeight:"800",letterSpacing:1,marginTop:27,textAlign:"center"},pressed:{opacity:0.65}
 });
