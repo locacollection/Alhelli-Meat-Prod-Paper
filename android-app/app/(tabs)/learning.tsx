@@ -948,7 +948,7 @@ const styles = StyleSheet.create({
   choiceActive: { backgroundColor: colors.greenSoft, borderColor: colors.green },
   choiceText: { color: colors.muted, fontSize: 12, fontWeight: "700" },
   choiceTextActive: { color: colors.green },
-  title: { color: colors.ink, fontSize: 26, lineHeight: 32, fontWeight: "800", letterSpacing: -0.5 },
+  title: { color: colors.ink, fontSize: 30, lineHeight: 36, fontWeight: "900", letterSpacing: -0.8 },
   description: { color: colors.muted, fontSize: 14, lineHeight: 22, marginTop: 10, marginBottom: 22 },
   summary: { flexDirection: "row", alignItems: "center", padding: 17, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, marginBottom: 25 },
   summaryCell: { flex: 1, alignItems: "center" },
