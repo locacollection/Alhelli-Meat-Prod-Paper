@@ -860,10 +860,22 @@ export default function ProductionScreen() {
                               {entry.matchedProfileId ? <Text style={styles.labelMeta}>Matched price profile: {entry.matchedProfileId}</Text> : null}
                             </View>
                             <Text style={[styles.labelStatus, entry.confirmed ? styles.labelConfirmed : styles.labelPending]}>
-                              {entry.confirmed ? "Confirmed for production" : entry.reviewReason ? "Under Review · Verification failed" : (entry.weight || entry.unit || entry.printed) ? "Predicted values · Review required" : "Unconfirmed · Values not detected"}
+                              {entry.confirmed
+                                ? "Confirmed for production"
+                                : !check.ok
+                                  ? "Under Review · Verification failed"
+                                  : entry.reviewReason
+                                    ? "Calculated · Visual confirmation needed"
+                                    : (entry.weight || entry.unit || entry.printed)
+                                      ? "Predicted values · Review required"
+                                      : "Unconfirmed · Values not detected"}
                             </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
-                            {!entry.confirmed && <Text style={styles.helper}>Weight, unit price and total are checked against the encoded barcode price. Multiple-version labels use OCR from the sheet photo; mismatches stay Under Review.</Text>}
+                            {!entry.confirmed && <Text style={styles.helper}>
+                              {check.ok && entry.reviewReason
+                                ? "OCR could not reliably read this sticker, but the barcode and saved recipe produced one valid result. Check the printed label once, then confirm."
+                                : "Weight, unit price and total are checked against the encoded barcode price and saved recipe. Any unresolved mismatch stays Under Review."}
+                            </Text>}
                             {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
                             <View style={styles.labelActions}>
                               {!entry.confirmed && (
