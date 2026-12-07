@@ -131,14 +131,14 @@ export default function ProductionHistoryScreen() {
   );
 }
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colors.canvas }, content: { padding: spacing.lg, paddingTop: 45, paddingBottom: 40 },
+  page: { flex: 1, backgroundColor: colors.canvas }, content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 40 },
   back: { flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 24 }, backText: { color: colors.ink, fontSize: 13, fontWeight: "600" },
   eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.3, marginBottom: 12 },
   title: { color: colors.ink, fontSize: 27, fontWeight: "700", letterSpacing: -0.5 }, subtitle: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 8, marginBottom: 22 },
   loading: { alignItems: "center", gap: 10, padding: 35 }, muted: { color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: "center" },
   empty: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 25, alignItems: "center", gap: 10 },
   emptyTitle: { color: colors.ink, fontSize: 15, fontWeight: "700" }, error: { padding: 15, backgroundColor: colors.surface, borderRadius: radius.md, gap: 8 }, errorText: { color: colors.danger }, retry: { color: colors.green, fontWeight: "700" },
-  card: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 15, marginBottom: 12 },
+  card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, padding: 14, marginBottom: 10 },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 10 }, cardControls: { flexDirection: "row", alignItems: "center", gap: 14 }, dateIcon: { width: 38, height: 38, backgroundColor: colors.greenSoft, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   cardTitleArea: { flex: 1 }, date: { color: colors.ink, fontSize: 15, fontWeight: "700" }, plant: { color: colors.muted, fontSize: 12, marginTop: 3 }, reference: { color: colors.muted, fontSize: 10, marginTop: 2 },
   stats: { flexDirection: "row", gap: 5, marginTop: 15 }, stat: { flex: 1, backgroundColor: colors.canvas, borderRadius: radius.md, padding: 9 }, statLabel: { color: colors.muted, fontSize: 10 }, statValue: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 3 },
