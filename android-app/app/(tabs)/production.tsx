@@ -1063,7 +1063,7 @@ export default function ProductionScreen() {
             {editingEntry?.photoUri ? <Image source={{ uri: editingEntry.photoUri }} style={styles.editStickerPreview} resizeMode="contain" /> : null}
             <View style={styles.editInstructions}>
               <Ionicons name="information-circle-outline" size={20} color={colors.green} />
-              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Enter the printed weight and unit price. The app checks both against every saved price profile and the barcode's encoded total. OCR-detected values, when available, must also agree.</Text>
+              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Values already calculated from the barcode and saved recipe are filled in. Enter only a blank value if the barcode still matches more than one saved price/weight combination.</Text>
             </View>
             {editingEntry && <>
               <Text style={styles.editFieldLabel}>Label weight (kg)</Text>
