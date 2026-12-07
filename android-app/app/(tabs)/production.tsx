@@ -247,7 +247,7 @@ export default function ProductionScreen() {
       );
       const outputProfilesByCode = new Map<string, ProfileRow[]>();
       for (const profile of verifiedProfiles) {
-        if (!/(?:without\\s+bone|minced)$/i.test(cleanProductName(profile.product_name))) continue;
+        if (!/(?:without\s+bone|minced)$/i.test(cleanProductName(profile.product_name))) continue;
         const group = outputProfilesByCode.get(String(profile.item_code)) ?? [];
         group.push(profile);
         outputProfilesByCode.set(String(profile.item_code), group);
@@ -258,7 +258,7 @@ export default function ProductionScreen() {
       const derived: ProductionRecipe[] = [];
       const inputProfilesByCode = new Map<string, ProfileRow[]>();
       for (const profile of verifiedProfiles) {
-        if (!/\\bwith\\s+bone$/i.test(cleanProductName(profile.product_name))) continue;
+        if (!/\bwith\s+bone$/i.test(cleanProductName(profile.product_name))) continue;
         const group = inputProfilesByCode.get(String(profile.item_code)) ?? [];
         group.push(profile);
         inputProfilesByCode.set(String(profile.item_code), group);
