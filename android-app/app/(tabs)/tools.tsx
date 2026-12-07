@@ -3,66 +3,53 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing } from "../../theme";
 
-export default function Screen() {
+const groups = [
+  { title: "Production records", items: [{ title: "Production history", subtitle: "Saved papers, yield, wastage and label details", icon: "time-outline", route: "/production-history" }] },
+  { title: "Barcode utilities", items: [
+    { title: "Barcode Tester", subtitle: "Scan or enter an EAN-13 and inspect matches", icon: "scan-outline", route: "/barcode-tester" },
+    { title: "Barcode Catalog", subtitle: "Find a barcode for a product and weight", icon: "barcode-outline", route: "/barcode-catalog" }
+  ] },
+  { title: "Setup", items: [{ title: "Recipe Manager", subtitle: "Configure input products and output products", icon: "restaurant-outline", route: "/recipe-manager" }] }
+] as const;
+
+export default function ToolsScreen() {
   const router = useRouter();
   return (
-    <ScrollView style={styles.page} contentContainerStyle={styles.content}>
-      <Text style={styles.eyebrow}>ALHELLI • MEAT PRODUCTION</Text>
-      <View style={styles.icon}><Ionicons name="construct-outline" size={25} color={colors.green} /></View>
-      <Text style={styles.title}>Department Tools</Text>
-      <Text style={styles.description}>Barcode Manager, Barcode Tester, Barcode Predictor, Catalog and Weight & Price Checker.</Text>
-      <Pressable style={styles.historyCard} onPress={() => router.push("/production-history")}>
-        <View style={styles.historyIcon}><Ionicons name="time-outline" size={21} color={colors.green} /></View>
-        <View style={styles.historyText}>
-          <Text style={styles.historyTitle}>Production history</Text>
-          <Text style={styles.historySubtitle}>Review saved papers, weights, wastage, value and scanned labels.</Text>
+    <ScrollView style={styles.page} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <Text style={styles.eyebrow}>WORKSPACE</Text>
+      <Text style={styles.title}>Tools & records</Text>
+      <Text style={styles.description}>Everything outside the daily production and barcode profile workflows.</Text>
+      {groups.map((group) => (
+        <View key={group.title} style={styles.group}>
+          <Text style={styles.groupTitle}>{group.title}</Text>
+          <View style={styles.groupCard}>
+            {group.items.map((item, index) => (
+              <Pressable key={item.route} onPress={() => router.push(item.route as any)} style={({ pressed }) => [styles.item, index > 0 && styles.itemBorder, pressed && styles.pressed]}>
+                <View style={styles.icon}><Ionicons name={item.icon as any} size={20} color={colors.green} /></View>
+                <View style={styles.copy}><Text style={styles.itemTitle}>{item.title}</Text><Text style={styles.itemSub}>{item.subtitle}</Text></View>
+                <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+              </Pressable>
+            ))}
+          </View>
         </View>
-        <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-      </Pressable>
-      <Pressable style={styles.historyCard} onPress={() => router.push("/barcode-tester" as any)}>
-        <View style={styles.historyIcon}><Ionicons name="scan-outline" size={21} color={colors.green} /></View>
-        <View style={styles.historyText}>
-          <Text style={styles.historyTitle}>Barcode Tester</Text>
-          <Text style={styles.historySubtitle}>Scan or enter any EAN-13 and check saved examples and learned patterns.</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-      </Pressable>
-      <Pressable style={styles.historyCard} onPress={() => router.push("/barcode-catalog" as any)}>
-        <View style={styles.historyIcon}><Ionicons name="barcode-outline" size={21} color={colors.green} /></View>
-        <View style={styles.historyText}>
-          <Text style={styles.historyTitle}>Barcode Catalog</Text>
-          <Text style={styles.historySubtitle}>Find a saved EAN-13 barcode using a product and exact weight.</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-      </Pressable>
-      <Pressable style={styles.historyCard} onPress={() => router.push("/recipe-manager" as any)}>
-        <View style={styles.historyIcon}><Ionicons name="restaurant-outline" size={21} color={colors.green} /></View>
-        <View style={styles.historyText}>
-          <Text style={styles.historyTitle}>Recipe Manager</Text>
-          <Text style={styles.historySubtitle}>Create, edit and delete production recipes from your saved learning profiles.</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-      </Pressable>
-      <View style={styles.panel}>
-        <Text style={styles.panelTitle}>Native app workspace</Text>
-        <Text style={styles.panelText}>This section is being rebuilt as a native Android experience. The existing website and database remain unchanged while each workflow is carefully migrated and tested.</Text>
-      </View>
+      ))}
     </ScrollView>
   );
 }
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingTop: 58 },
-  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginBottom: 26 },
-  icon: { width: 54, height: 54, borderRadius: 17, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 20 },
-  title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.5 },
-  description: { color: colors.muted, fontSize: 14, lineHeight: 22, marginTop: 10, marginBottom: 26 },
-  historyCard: { flexDirection: "row", alignItems: "center", gap: 11, backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.lg, padding: 15, marginBottom: 14 },
-  historyIcon: { width: 40, height: 40, borderRadius: 13, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
-  historyText: { flex: 1 },
-  historyTitle: { color: colors.ink, fontSize: 14, fontWeight: "700" },
-  historySubtitle: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 4 },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.lg, padding: 18 },
-  panelTitle: { color: colors.ink, fontSize: 15, fontWeight: "700", marginBottom: 8 },
-  panelText: { color: colors.muted, fontSize: 12, lineHeight: 19 }
+  content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 30 },
+  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.2, marginBottom: 7 },
+  title: { color: colors.ink, fontSize: 27, lineHeight: 33, fontWeight: "800", letterSpacing: -0.5 },
+  description: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 7, marginBottom: 24 },
+  group: { marginBottom: 21 },
+  groupTitle: { color: colors.muted, fontSize: 10, fontWeight: "800", letterSpacing: 0.9, marginBottom: 9, textTransform: "uppercase" },
+  groupCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, overflow: "hidden" },
+  item: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 13, paddingVertical: 13 },
+  itemBorder: { borderTopWidth: 1, borderTopColor: colors.line },
+  icon: { width: 39, height: 39, borderRadius: 11, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
+  copy: { flex: 1 },
+  itemTitle: { color: colors.ink, fontSize: 13, fontWeight: "800" },
+  itemSub: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
+  pressed: { backgroundColor: colors.canvas }
 });
