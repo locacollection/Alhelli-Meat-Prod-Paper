@@ -342,7 +342,7 @@ export default function ProductionScreen() {
             matchedProfileId: detectedValues.profileId || undefined,
             ocrText: item.ocrText,
             reviewReason: requiresReview ? detectedValues.reason || "Please review the barcode-based calculation." : undefined,
-            autoConfirmed: autoConfirmed && Boolean(detectedValues.reason),
+            autoConfirmed,
             kind: isInput ? "input" : "normal",
             sheetId,
             sheetColumn: item.column,
@@ -882,7 +882,7 @@ export default function ProductionScreen() {
                                       : "Unconfirmed · Values not detected"}
                             </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
-                            {entry.autoConfirmed && <Text style={styles.helper}>
+                            {entry.autoConfirmed && Boolean(entry.reviewReason) && <Text style={styles.helper}>
                               One saved price profile and the encoded barcode total produced a unique calculated result, so this label was confirmed automatically. OCR could not fully verify the print; please check the sticker visually.
                             </Text>}
                             {!entry.confirmed && <Text style={styles.helper}>
