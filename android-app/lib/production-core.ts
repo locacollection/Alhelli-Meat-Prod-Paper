@@ -176,13 +176,14 @@ export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrTex
     };
   }
 
-  const uniqueGrams = [...new Set(candidates.map(match => match.grams))];
-  const uniqueUnits = [...new Set(candidates.map(match => match.version.unitPriceFils))];
-  const uniqueProfiles = [...new Set(candidates.map(match => match.version.id))];
+  const remaining = ocrMatches.length ? ocrMatches : candidates;
+  const uniqueGrams = [...new Set(remaining.map(match => match.grams))];
+  const uniqueUnits = [...new Set(remaining.map(match => match.version.unitPriceFils))];
+  const uniqueProfiles = [...new Set(remaining.map(match => match.version.id))];
   const weight = uniqueGrams.length === 1 ? formatKg(uniqueGrams[0]) : "";
   const unit = uniqueUnits.length === 1 ? formatMoney(uniqueUnits[0]) : "";
   const profileId = uniqueProfiles.length === 1 ? uniqueProfiles[0] : "";
-  const printed = formatMoney(candidates[0].total);
+  const printed = formatMoney(remaining[0].total);
   const reason = !ocrText.trim()
     ? "OCR did not detect readable text. Barcode total was checked against saved recipe prices, but more than one weight/price combination remains. Only the missing value needs review."
     : "OCR could not uniquely identify the saved price version and weight. Barcode total was checked against saved recipe prices. Review only the value that is still blank.";
@@ -199,12 +200,8 @@ export function inferManualValues(barcode: string, recipe: ProductionRecipe, wei
   if (enteredGrams === null || enteredUnit === null) {
     return { weight: weightText, unit: unitText, printed: "", profileId: "", matched: false, reason: "Enter both the label weight in kg and unit price in BD/kg." };
   }
-  const detectedWeight = parseOcrWeight(ocrText);
-  const detectedUnit = parseOcrUnitPrice(ocrText);
-  if ((detectedWeight !== null && detectedWeight !== enteredGrams) ||
-      (detectedUnit !== null && detectedUnit !== enteredUnit)) {
-    return { weight: weightText, unit: unitText, printed: "", profileId: "", matched: false, reason: "The manually entered weight or unit price conflicts with text detected by OCR. Check the physical label." };
-  }
+  // OCR is advisory only. The manual values must match the barcode's encoded
+  // total and exactly one saved price-version/weight pair.
   const matches = enumerateBarcodeCandidates(barcode, recipe).filter(match =>
     match.grams === enteredGrams && match.version.unitPriceFils === enteredUnit
   );
