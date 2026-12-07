@@ -178,13 +178,13 @@ export default function RecipeManagerScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingTop: 54, paddingBottom: 40 },
+  content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 40 },
   top: { flexDirection: "row", alignItems: "center", gap: 12 },
   back: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
   eyebrow: { color: colors.green, fontSize: 9, fontWeight: "800", letterSpacing: 1.2 },
-  title: { color: colors.ink, fontSize: 25, fontWeight: "800", marginTop: 3 },
+  title: { color: colors.ink, fontSize: 26, fontWeight: "800", marginTop: 3 },
   description: { color: colors.muted, fontSize: 12, lineHeight: 19, marginTop: 14, marginBottom: 18 },
-  panel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, padding: 15, marginBottom: 13 },
+  panel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, padding: 14, marginBottom: 11 },
   panelHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
   emptyState: { alignItems: "center", paddingVertical: 26 },
   recipeIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginRight: 11 },
