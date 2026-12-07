@@ -298,6 +298,7 @@ export type ProductionTotals = {
   pairedOutputGrams: number;
   wastageGrams: number;
   finishedGrams: number;
+  balanceGrams: number;
   finishedValueFils: number;
   pending: number;
   errors: string[];
@@ -329,15 +330,14 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
     }
   });
 
-  // Pair the recipe input with the first recipe output below it in the same
-  // column of the same sheet. Vertical gaps are allowed; labels are not.
+  // All output labels between one input label and the next belong to that
+  // input. This makes the paper reconcile across every recipe output product.
   const columns = new Map<string, typeof valid>();
   for (const item of valid) {
-    if (item.code === recipe.issue.code && (!item.entry.sheetId || item.entry.sheetColumn === undefined)) {
-      errors.push("Input label " + item.entry.barcode + " needs a sheet and column position so its output can be matched below it.");
+    if (!item.entry.sheetId || item.entry.sheetColumn === undefined) {
+      errors.push((item.code === recipe.issue.code ? "Input" : "Output") + " label " + item.entry.barcode + " needs a sheet and column position for weight reconciliation.");
       continue;
     }
-    if (!item.entry.sheetId || item.entry.sheetColumn === undefined) continue;
     const key = item.entry.sheetId + "::" + item.entry.sheetColumn;
     const group = columns.get(key) ?? [];
     group.push(item);
@@ -350,29 +350,44 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
       const by = b.entry.sheetY ?? b.entry.sheetRow ?? b.entry.sheetOrder ?? Number(b.entry.id);
       return ay - by || (a.entry.sheetOrder ?? 0) - (b.entry.sheetOrder ?? 0);
     });
-    let waitingInput: typeof group[number] | null = null;
-    for (const item of group) {
-      if (item.code === recipe.issue.code) {
-        if (waitingInput) errors.push("Input label " + waitingInput.entry.barcode + " in " + columnKey + " has no output label below it before the next input.");
-        waitingInput = item;
+
+    let index = 0;
+    while (index < group.length) {
+      const input = group[index];
+      if (input.code !== recipe.issue.code) {
+        errors.push("Output label " + input.entry.barcode + " in " + columnKey + " has no input label above it.");
+        index++;
         continue;
       }
-      if (!waitingInput) continue;
-      if (waitingInput.confirmed && item.confirmed) {
-        if (item.grams > waitingInput.grams) {
-          errors.push("Output " + item.entry.barcode + " is heavier than its paired input " + waitingInput.entry.barcode + ".");
+
+      let nextInputIndex = index + 1;
+      while (nextInputIndex < group.length && group[nextInputIndex].code !== recipe.issue.code) nextInputIndex++;
+      const outputs = group.slice(index + 1, nextInputIndex);
+      if (!outputs.length) {
+        errors.push("Input label " + input.entry.barcode + " in " + columnKey + " has no output labels below it.");
+        index = nextInputIndex;
+        continue;
+      }
+
+      if (input.confirmed && outputs.every(output => output.confirmed)) {
+        const outputWeight = outputs.reduce((sum, output) => sum + output.grams, 0);
+        if (outputWeight > input.grams) {
+          errors.push("Combined output weight (" + formatKg(outputWeight) + " kg) is greater than input weight (" + formatKg(input.grams) + " kg) for input " + input.entry.barcode + ".");
         } else {
-          issueGrams += waitingInput.grams;
-          pairedOutputGrams += item.grams;
-          wastageGrams += waitingInput.grams - item.grams;
+          issueGrams += input.grams;
+          pairedOutputGrams += outputWeight;
+          wastageGrams += input.grams - outputWeight;
           batches++;
         }
       }
-      waitingInput = null;
+      index = nextInputIndex;
     }
-    if (waitingInput) errors.push("Input label " + waitingInput.entry.barcode + " has no output label below it in the same column. Add the matching recipe output label to complete this pair.");
   }
 
   const finishedGrams = Object.values(outputGrams).reduce((sum, grams) => sum + grams, 0);
-  return { issueGrams, outputGrams, pairedOutputGrams, wastageGrams, finishedGrams, finishedValueFils, pending, errors, batches };
+  const balanceGrams = issueGrams - finishedGrams - wastageGrams;
+  if (pending === 0 && balanceGrams !== 0) {
+    errors.push("Production weights do not reconcile: input must equal the combined weight of every output product plus wastage.");
+  }
+  return { issueGrams, outputGrams, pairedOutputGrams, wastageGrams, finishedGrams, balanceGrams, finishedValueFils, pending, errors, batches };
 }

@@ -706,7 +706,7 @@ export default function ProductionScreen() {
   const canFinalize = Boolean(
     selectedRecipe && totals && entries.length > 0 &&
     totals.pending === 0 && totals.errors.length === 0 &&
-    totals.finishedGrams > 0
+    totals.finishedGrams > 0 && totals.balanceGrams === 0
   );
 
   async function saveProductionPaper() {
@@ -882,7 +882,7 @@ export default function ProductionScreen() {
                 {workStage === "scan" && (
                 <View style={styles.panel}>
                   <Text style={styles.sectionTitle}>Scan sheets or add barcodes</Text>
-                  <Text style={styles.body}>Scan a full sheet to detect and crop every recipe label, including the input product. Labels are read column-by-column from top to bottom. An input pairs only with the first recipe output label below it in the same column; empty gaps are allowed. Other output labels remain standalone.</Text>
+                  <Text style={styles.body}>Scan a full sheet to detect and crop every recipe label, including the input product. Labels are read column-by-column from top to bottom. Each input pairs with all recipe output labels below it in the same column, up to the next input label. The combined output weight plus wastage must equal the input weight.</Text>
                   <Text style={styles.manualEntryTitle}>Add a barcode manually</Text>\n                  <View style={styles.sourceRow}>
                     <Pressable onPress={() => setEntryKind("normal")} style={[styles.sourceButton, entryKind === "normal" && styles.sourceActive]}>
                       <Text style={[styles.sourceText, entryKind === "normal" && styles.sourceTextActive]}>Normal output</Text>
@@ -935,6 +935,8 @@ export default function ProductionScreen() {
                   ))}
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Wastage</Text><Text style={styles.totalValue}>{formatKg(totals?.wastageGrams ?? 0)} kg</Text></View>
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Finished product total</Text><Text style={styles.totalValue}>{formatKg(totals?.finishedGrams ?? 0)} kg</Text></View>
+                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Output + wastage total</Text><Text style={styles.totalValue}>{formatKg((totals?.finishedGrams ?? 0) + (totals?.wastageGrams ?? 0))} kg</Text></View>
+                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Weight difference</Text><Text style={styles.totalValue}>{formatKg(totals?.balanceGrams ?? 0)} kg</Text></View>
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Finished product value</Text><Text style={styles.totalValue}>{formatMoney(totals?.finishedValueFils ?? 0)} BD</Text></View>
                   {totals?.errors.map((error, index) => <Text style={styles.errorText} key={index}>{error}</Text>)}
                   <View style={styles.paperActions}>
