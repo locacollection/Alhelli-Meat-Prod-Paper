@@ -146,34 +146,48 @@ function parseOcrUnitPrice(text: string): number | null {
 export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrText: string) {
   const decoded = decodeBarcode(barcode, recipe);
   if ("error" in decoded) return { weight: "", unit: "", printed: "", profileId: "", matched: false, reason: decoded.error };
-  const versions = recipe.priceVersions[decoded.code] ?? [];
-  if (versions.length <= 1) {
-    const values = inferOutputValues(barcode, recipe);
-    const matched = Boolean(values.weight && values.unit && values.printed);
-    return { ...values, matched, reason: matched ? "" : "Barcode values could not be verified against the saved price profile." };
+
+  const candidates = enumerateBarcodeCandidates(barcode, recipe);
+  if (!candidates.length) {
+    return { weight: "", unit: "", printed: "", profileId: "", matched: false, reason: "The barcode total could not be matched to any saved price profile and allowed weight." };
   }
+
+  // OCR is supporting evidence, not a prerequisite. Prefer it when it uniquely
+  // identifies a candidate, but fall back to the encoded total and saved prices
+  // whenever OCR is missing, incomplete, or unreliable.
   const detectedWeight = parseOcrWeight(ocrText);
   const detectedUnit = parseOcrUnitPrice(ocrText);
-  if (detectedWeight === null && detectedUnit === null) {
-    return { weight: "", unit: "", printed: "", profileId: "", matched: false, reason: "OCR could not reliably read a label weight or unit price. This label needs review." };
-  }
-  const matches = enumerateBarcodeCandidates(barcode, recipe).filter(match =>
+  const ocrMatches = candidates.filter(match =>
     (detectedWeight === null || match.grams === detectedWeight) &&
     (detectedUnit === null || match.version.unitPriceFils === detectedUnit)
   );
-  if (matches.length !== 1) {
+  if ((detectedWeight !== null || detectedUnit !== null) && ocrMatches.length === 1) {
+    return { ...valuesFromMatch(ocrMatches[0]), matched: true, reason: "" };
+  }
+
+  // If the barcode and saved recipe identify exactly one possible pair, use it
+  // even when OCR failed. Keep it in Review so the operator can visually check
+  // the physical sticker once before confirming.
+  if (candidates.length === 1) {
     return {
-      weight: detectedWeight === null ? "" : formatKg(detectedWeight),
-      unit: detectedUnit === null ? "" : formatMoney(detectedUnit),
-      printed: "",
-      profileId: "",
-      matched: false,
-      reason: matches.length
-        ? "OCR values still match more than one saved price version and weight. This label needs review."
-        : "OCR-detected weight or unit price does not match the barcode's encoded total and saved price versions. This label needs review."
+      ...valuesFromMatch(candidates[0]),
+      matched: true,
+      reason: "OCR could not reliably verify this label. Weight and prices were calculated from the barcode and the saved recipe. Please review the sticker once and confirm."
     };
   }
-  return { ...valuesFromMatch(matches[0]), matched: true, reason: "" };
+
+  const remaining = ocrMatches.length ? ocrMatches : candidates;
+  const uniqueGrams = [...new Set(remaining.map(match => match.grams))];
+  const uniqueUnits = [...new Set(remaining.map(match => match.version.unitPriceFils))];
+  const uniqueProfiles = [...new Set(remaining.map(match => match.version.id))];
+  const weight = uniqueGrams.length === 1 ? formatKg(uniqueGrams[0]) : "";
+  const unit = uniqueUnits.length === 1 ? formatMoney(uniqueUnits[0]) : "";
+  const profileId = uniqueProfiles.length === 1 ? uniqueProfiles[0] : "";
+  const printed = formatMoney(remaining[0].total);
+  const reason = !ocrText.trim()
+    ? "OCR did not detect readable text. Barcode total was checked against saved recipe prices, but more than one weight/price combination remains. Only the missing value needs review."
+    : "OCR could not uniquely identify the saved price version and weight. Barcode total was checked against saved recipe prices. Review only the value that is still blank.";
+  return { weight, unit, printed, profileId, matched: false, reason };
 }
 
 /** Manual review uses both printed weight and unit price to identify one saved
@@ -186,12 +200,8 @@ export function inferManualValues(barcode: string, recipe: ProductionRecipe, wei
   if (enteredGrams === null || enteredUnit === null) {
     return { weight: weightText, unit: unitText, printed: "", profileId: "", matched: false, reason: "Enter both the label weight in kg and unit price in BD/kg." };
   }
-  const detectedWeight = parseOcrWeight(ocrText);
-  const detectedUnit = parseOcrUnitPrice(ocrText);
-  if ((detectedWeight !== null && detectedWeight !== enteredGrams) ||
-      (detectedUnit !== null && detectedUnit !== enteredUnit)) {
-    return { weight: weightText, unit: unitText, printed: "", profileId: "", matched: false, reason: "The manually entered weight or unit price conflicts with text detected by OCR. Check the physical label." };
-  }
+  // OCR is advisory only. The manual values must match the barcode's encoded
+  // total and exactly one saved price-version/weight pair.
   const matches = enumerateBarcodeCandidates(barcode, recipe).filter(match =>
     match.grams === enteredGrams && match.version.unitPriceFils === enteredUnit
   );

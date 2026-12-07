@@ -328,11 +328,9 @@ export default function ProductionScreen() {
             continue;
           }
           const isInput = item.result.code === selectedRecipe.issue.code;
-          const versions = selectedRecipe.priceVersions[item.result.code] ?? [];
-          const detectedValues = versions.length > 1
-            ? inferOcrValues(item.barcode, selectedRecipe, item.ocrText)
-            : { ...inferOutputValues(item.barcode, selectedRecipe), matched: true, reason: "" };
+          const detectedValues = inferOcrValues(item.barcode, selectedRecipe, item.ocrText || "");
           const matched = detectedValues.matched && Boolean(detectedValues.weight && detectedValues.unit && detectedValues.printed);
+          const requiresReview = !matched || Boolean(detectedValues.reason);
           additions.push({
             id: String(id++),
             barcode: item.barcode,
@@ -341,14 +339,14 @@ export default function ProductionScreen() {
             printed: detectedValues.printed,
             matchedProfileId: detectedValues.profileId || undefined,
             ocrText: item.ocrText,
-            reviewReason: matched ? undefined : detectedValues.reason || "Label values could not be verified.",
+            reviewReason: requiresReview ? detectedValues.reason || "Please review the barcode-based calculation." : undefined,
             kind: isInput ? "input" : "normal",
             sheetId,
             sheetColumn: item.column,
             sheetRow: item.row,
             sheetY: item.bounds.y + item.bounds.height / 2,
             sheetOrder: item.scanOrder,
-            confirmed: matched,
+            confirmed: matched && !requiresReview,
             photoUri: item.photoUri
           });
         }
@@ -1065,15 +1063,19 @@ export default function ProductionScreen() {
             {editingEntry?.photoUri ? <Image source={{ uri: editingEntry.photoUri }} style={styles.editStickerPreview} resizeMode="contain" /> : null}
             <View style={styles.editInstructions}>
               <Ionicons name="information-circle-outline" size={20} color={colors.green} />
-              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Enter the printed weight and unit price. The app checks both against every saved price profile and the barcode's encoded total. OCR-detected values, when available, must also agree.</Text>
+              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Values already calculated from the barcode and saved recipe are filled in. Enter only a blank value if the barcode still matches more than one saved price/weight combination.</Text>
             </View>
             {editingEntry && <>
               <Text style={styles.editFieldLabel}>Label weight (kg)</Text>
-              <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="For example, 5.995" placeholderTextColor={colors.muted} />
-              <Text style={styles.editFieldLabel}>Unit price (BD/kg)</Text>
-              <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="For example, 2.450" placeholderTextColor={colors.muted} />
-              {!!editingEntry?.ocrText && <Text style={styles.ocrDebugText}>OCR read: {editingEntry.ocrText.trim()}</Text>}
-              {editingEntry && !editingEntry.ocrText && <Text style={styles.ocrDebugText}>OCR did not detect readable text on this label. Enter the printed weight and unit price to match a saved profile.</Text>}
+              <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Calculated from barcode when possible" placeholderTextColor={colors.muted} />
+              {!!unit.trim() ? (
+                <Text style={styles.ocrDebugText}>Unit price: {unit} BD/kg (loaded from the saved recipe profile)</Text>
+              ) : <>
+                <Text style={styles.editFieldLabel}>Unit price (BD/kg)</Text>
+                <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Only needed to distinguish saved price versions" placeholderTextColor={colors.muted} />
+              </>}
+              {!!editingEntry?.ocrText && <Text style={styles.ocrDebugText}>OCR text: {editingEntry.ocrText.trim()}</Text>}
+              {editingEntry && !editingEntry.ocrText && <Text style={styles.ocrDebugText}>OCR did not read this sticker. The app has already calculated every value it can from the barcode and saved recipe. Only blank values need your input.</Text>}
             </>}
             {!!message && <Text style={styles.editError}>{message}</Text>}
             <View style={styles.editActions}>
