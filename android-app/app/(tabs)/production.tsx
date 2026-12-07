@@ -936,7 +936,7 @@ export default function ProductionScreen() {
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Wastage</Text><Text style={styles.totalValue}>{formatKg(totals?.wastageGrams ?? 0)} kg</Text></View>
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Finished product total</Text><Text style={styles.totalValue}>{formatKg(totals?.finishedGrams ?? 0)} kg</Text></View>
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Output + wastage total</Text><Text style={styles.totalValue}>{formatKg((totals?.finishedGrams ?? 0) + (totals?.wastageGrams ?? 0))} kg</Text></View>
-                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Weight difference</Text><Text style={[styles.totalValue, totals?.balanceGrams === 0 ? styles.balanceOk : styles.errorText]}>{formatKg(totals?.balanceGrams ?? 0)} kg</Text></View>
+                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Weight difference</Text><Text style={styles.totalValue}>{formatKg(totals?.balanceGrams ?? 0)} kg</Text></View>
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Finished product value</Text><Text style={styles.totalValue}>{formatMoney(totals?.finishedValueFils ?? 0)} BD</Text></View>
                   {totals?.errors.map((error, index) => <Text style={styles.errorText} key={index}>{error}</Text>)}
                   <View style={styles.paperActions}>
