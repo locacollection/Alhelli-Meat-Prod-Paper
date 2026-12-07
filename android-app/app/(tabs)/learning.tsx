@@ -8,7 +8,8 @@ import * as ImageManipulator from "expo-image-manipulator";
 import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
-import { colors, radius, spacing } from "../../theme";
+import { colors, radius, spacing, type } from "../../theme";
+import { AlhelliSeal } from "../../components/AlhelliSeal";
 import { analyzeLearning, checkLearningSample, decodeLearningBarcodePrice, inferLearningWeightGrams, type LearningSample } from "../../lib/barcode-learning-core";
 
 type Profile = {
@@ -640,16 +641,19 @@ export default function LearningScreen() {
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>
-      <Text style={styles.eyebrow}>ALHELLI • MEAT PRODUCTION</Text>
-      <View style={styles.headingRow}>
-        <View style={styles.icon}><Ionicons name="barcode-outline" size={25} color={colors.green} /></View>
+      <View style={styles.masthead}>
+        <AlhelliSeal />
+        <View style={styles.headingCopy}>
+          <Text style={styles.eyebrow}>ALHELLI  /  PRODUCT REGISTER</Text>
+          <Text style={styles.title}>Barcode book</Text>
+        </View>
         <Pressable onPress={() => void loadProfiles(true)} disabled={loading || refreshing} style={styles.refresh}>
-          {refreshing ? <ActivityIndicator size="small" color={colors.green} /> : <Ionicons name="refresh" size={19} color={colors.green} />}
-          <Text style={styles.refreshText}>Refresh</Text>
+          {refreshing ? <ActivityIndicator size="small" color={colors.brand} /> : <Ionicons name="refresh" size={17} color={colors.brand} />}
+          <Text style={styles.refreshText}>Reload</Text>
         </Pressable>
       </View>
-      <Text style={styles.title}>Learning Profiles</Text>
-      <Text style={styles.description}>Your saved barcode patterns and the real label samples used to train each profile.</Text>
+      <View style={styles.mastheadRule} />
+      <Text style={styles.description}>Saved products, unit prices and the label samples that verify each barcode pattern.</Text>
 
       {!session?.user ? (
         <View style={styles.panel}>
@@ -927,8 +931,11 @@ export default function LearningScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 36 },
-  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginBottom: 22 },
+  masthead: { flexDirection: "row", alignItems: "center", gap: 11, paddingBottom: 13 },
+  headingCopy: { flex: 1 },
+  mastheadRule: { height: 2, backgroundColor: colors.ink, marginBottom: 18 },
+  content: { paddingHorizontal: 18, paddingTop: 20, paddingBottom: 36 },
+  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.2, marginBottom: 4 },
   headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   icon: { width: 54, height: 54, borderRadius: 17, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 18 },
   refresh: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, marginBottom: 18 },
@@ -948,16 +955,16 @@ const styles = StyleSheet.create({
   choiceActive: { backgroundColor: colors.greenSoft, borderColor: colors.green },
   choiceText: { color: colors.muted, fontSize: 12, fontWeight: "700" },
   choiceTextActive: { color: colors.green },
-  title: { color: colors.ink, fontSize: 30, lineHeight: 36, fontWeight: "900", letterSpacing: -0.8 },
-  description: { color: colors.muted, fontSize: 14, lineHeight: 22, marginTop: 10, marginBottom: 22 },
+  title: { color: colors.ink, fontFamily: type.display, fontSize: 25, lineHeight: 30, fontWeight: "700" },
+  description: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 0, marginBottom: 20 },
   summary: { flexDirection: "row", alignItems: "center", padding: 17, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, marginBottom: 25 },
   summaryCell: { flex: 1, alignItems: "center" },
   summaryNumber: { color: colors.ink, fontSize: 25, fontWeight: "800" },
   summaryLabel: { color: colors.muted, fontSize: 9, fontWeight: "800", letterSpacing: 0.8, marginTop: 4 },
   summaryDivider: { width: 1, height: 38, backgroundColor: colors.line },
-  sectionTitle: { color: colors.ink, fontSize: 19, fontWeight: "700" },
+  sectionTitle: { color: colors.ink, fontFamily: type.display, fontSize: 18, fontWeight: "700" },
   sectionSub: { color: colors.muted, fontSize: 12, marginTop: 5, marginBottom: 13 },
-  profileCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, padding: 14, marginBottom: 10 },
+  profileCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 0, padding: 13, marginBottom: 9, borderLeftWidth: 3, borderLeftColor: colors.green },
   priceVersionList: { marginTop: 12, gap: 6 },
   priceVersionOption: { flexDirection: "row", alignItems: "center", paddingHorizontal: 11, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
   priceVersionOptionSelected: { borderColor: colors.green, backgroundColor: colors.greenSoft },
@@ -996,11 +1003,11 @@ const styles = StyleSheet.create({
   exampleMain: { flex: 1 },
   exampleBarcode: { color: colors.ink, fontSize: 12, fontWeight: "700", letterSpacing: 0.5 },
   exampleMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.lg, padding: 18 },
-  panelTitle: { color: colors.ink, fontSize: 15, fontWeight: "700", marginBottom: 8 },
+  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14 },
+  panelTitle: { color: colors.ink, fontFamily: type.display, fontSize: 17, fontWeight: "700", marginBottom: 8 },
   panelText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
-  input: { backgroundColor: colors.canvas, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, color: colors.ink, fontSize: 14, paddingHorizontal: 13, paddingVertical: 12, marginTop: 12 },
-  primaryButton: { backgroundColor: colors.brand, borderRadius: radius.md, alignItems: "center", justifyContent: "center", paddingVertical: 13, marginTop: 14, minHeight: 46 },
+  input: { backgroundColor: "#FFFDF7", borderWidth: 1, borderColor: colors.line, borderRadius: 0, color: colors.ink, fontSize: 14, paddingHorizontal: 12, paddingVertical: 12, marginTop: 12 },
+  primaryButton: { backgroundColor: colors.brand, borderRadius: 0, alignItems: "center", justifyContent: "center", paddingVertical: 13, marginTop: 14, minHeight: 46 },
   primaryButtonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
   disabled: { opacity: 0.5 },
   error: { color: colors.danger, fontSize: 12, lineHeight: 18, marginTop: 10 },
