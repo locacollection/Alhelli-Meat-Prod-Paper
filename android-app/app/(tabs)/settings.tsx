@@ -18,7 +18,7 @@ export default function SettingsScreen() {
       <Text style={styles.eyebrow}>PREFERENCES</Text>
       <Text style={styles.title}>Settings</Text>
       <Text style={styles.description}>Account and connection information for this device.</Text>
-      <View style={styles.panel}>
+      <View style={styles.themePanel}>\n        <View style={styles.themePanelTop}>\n          <View style={styles.themeSwatch}><View style={styles.swatchDeep} /><View style={styles.swatchSage} /><View style={styles.swatchWarm} /></View>\n          <View style={styles.panelCopy}><Text style={styles.panelTitle}>Midnight Forest</Text><Text style={styles.panelSub}>Current app theme · Dark premium</Text></View>\n          <View style={styles.activePill}><Text style={styles.activePillText}>ACTIVE</Text></View>\n        </View>\n        <Text style={styles.panelText}>The original Alhelli light theme is preserved in the app as “Classic Light” for a future theme switcher. Your records and production workflows are unchanged.</Text>\n        <View style={styles.savedThemeRow}><Ionicons name="bookmark" size={15} color={colors.amber} /><Text style={styles.savedThemeText}>Classic Light · Saved</Text></View>\n      </View>\n      <View style={styles.panel}>
         <View style={styles.panelHead}>
           <View style={styles.panelIcon}><Ionicons name="cloud-outline" size={19} color={colors.green} /></View>
           <View style={styles.panelCopy}><Text style={styles.panelTitle}>Cloud connection</Text><Text style={styles.panelSub}>Supabase workspace status</Text></View>
@@ -46,7 +46,7 @@ const styles = StyleSheet.create({
   eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.2, marginBottom: 7 },
   title: { color: colors.ink, fontSize: 27, lineHeight: 33, fontWeight: "800", letterSpacing: -0.5 },
   description: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 7, marginBottom: 22 },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.md, padding: 15 },
+  themePanel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.lg, padding: 15, marginBottom: 14 },\n  themePanelTop: { flexDirection: "row", alignItems: "center", gap: 11 },\n  themeSwatch: { width: 44, height: 44, borderRadius: 13, overflow: "hidden", flexDirection: "row", padding: 5, gap: 3, backgroundColor: colors.canvas },\n  swatchDeep: { flex: 1, borderRadius: 6, backgroundColor: "#101715" },\n  swatchSage: { flex: 1, borderRadius: 6, backgroundColor: "#86B39A" },\n  swatchWarm: { flex: 1, borderRadius: 6, backgroundColor: "#E1AD69" },\n  activePill: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: colors.greenSoft },\n  activePillText: { color: colors.green, fontSize: 8, fontWeight: "900", letterSpacing: 0.8 },\n  savedThemeRow: { flexDirection: "row", alignItems: "center", gap: 7, borderTopWidth: 1, borderTopColor: colors.line, marginTop: 13, paddingTop: 11 },\n  savedThemeText: { color: colors.amber, fontSize: 10, fontWeight: "800" },\n  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.md, padding: 15 },
   panelHead: { flexDirection: "row", alignItems: "center", gap: 10 },
   panelIcon: { width: 40, height: 40, borderRadius: 11, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
   panelCopy: { flex: 1 },
