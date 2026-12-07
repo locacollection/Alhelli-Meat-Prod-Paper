@@ -3,7 +3,8 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, Share, StyleSheet, Tex
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../providers/auth-provider";
 import { supabase } from "../lib/supabase";
-import { colors, radius, spacing } from "../theme";
+import { colors, radius, spacing, type } from "../theme";
+import { AlhelliSeal } from "../components/AlhelliSeal";
 
 type Product = { id: string; item_code: string; product_name: string; unit_price_fils: number; weight_step_grams: number; review_status: string; archived_at: string | null; price_version: number; created_at: string };
 type CatalogResult = {
@@ -115,15 +116,15 @@ export default function BarcodeCatalogScreen() {
   return (
     <>
     <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Text style={styles.eyebrow}>ALHELLI • DEPARTMENT TOOLS</Text>
       <View style={styles.heading}>
-        <View style={styles.icon}><Ionicons name="barcode-outline" size={24} color={colors.green} /></View>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.title}>Barcode Catalog</Text>
-          <Text style={styles.description}>Find a saved EAN-13 barcode by product and exact weight.</Text>
+        <AlhelliSeal/>
+        <View style={{flex:1}}>
+          <Text style={styles.eyebrow}>ALHELLI  /  PRODUCT INDEX</Text>
+          <Text style={styles.title}>Barcode catalogue</Text>
+          <Text style={styles.description}>Look up a saved barcode by product and exact weight.</Text>
         </View>
         <Pressable onPress={() => void loadProducts()} disabled={loading} hitSlop={10}>
-          {loading ? <ActivityIndicator color={colors.green} /> : <Ionicons name="refresh" size={20} color={colors.green} />}
+          {loading ? <ActivityIndicator color={colors.brand}/> : <Ionicons name="refresh" size={19} color={colors.brand}/>}
         </Pressable>
       </View>
 
@@ -224,13 +225,13 @@ export default function BarcodeCatalogScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 40 },
-  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginBottom: 20 },
+  content: { padding: spacing.lg, paddingTop: 20, paddingBottom: 40 },
+  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1, marginBottom: 3 },
   heading: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 22 },
   icon: { width: 48, height: 48, borderRadius: 15, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
-  title: { color: colors.ink, fontSize: 26, fontWeight: "800" },
+  title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700" },
   description: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 3 },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.md, padding: 15, marginBottom: 12 },
+  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 13 },
   panelTitle: { color: colors.ink, fontSize: 16, fontWeight: "700", marginBottom: 12 },
   body: { color: colors.muted, fontSize: 12, lineHeight: 18 },
   label: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 10, marginBottom: 6 },
@@ -253,9 +254,9 @@ const styles = StyleSheet.create({
   pickerProductNameActive: { color: "#fff" },
   pickerProductMeta: { color: colors.muted, fontSize: 10, marginTop: 4 },
   pickerProductStatus: { color: colors.muted, fontSize: 9, fontWeight: "700", marginTop: 5 },
-  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 13, color: colors.ink, fontSize: 15, backgroundColor: "#fff" },
+  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 13, color: colors.ink, fontSize: 15, backgroundColor: "#FFFDF7" },
   helper: { color: colors.muted, fontSize: 10, lineHeight: 16, marginTop: 8 },
-  primaryButton: { minHeight: 47, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center", marginTop: 14 },
+  primaryButton: { minHeight: 47, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", marginTop: 14 },
   primaryText: { color: "#fff", fontWeight: "700", fontSize: 13 },
   disabled: { opacity: .5 },
   notice: { padding: 12, borderRadius: radius.md, backgroundColor: colors.amberSoft, marginBottom: 12 },

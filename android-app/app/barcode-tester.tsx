@@ -7,7 +7,8 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../providers/auth-provider";
 import { supabase } from "../lib/supabase";
-import { colors, radius, spacing } from "../theme";
+import { colors, radius, spacing, type } from "../theme";
+import { AlhelliSeal } from "../components/AlhelliSeal";
 
 type Profile = {
   id: string; item_code: string; product_name: string; unit_price_fils: number;
@@ -224,12 +225,12 @@ export default function BarcodeTesterScreen() {
   return (
     <View style={styles.page}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.eyebrow}>ALHELLI • DEPARTMENT TOOLS</Text>
         <View style={styles.heading}>
-          <View style={styles.icon}><Ionicons name="scan-outline" size={24} color={colors.green} /></View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.title}>Barcode Tester</Text>
-            <Text style={styles.description}>Check any EAN-13 against saved training labels, catalog records and validated learning patterns.</Text>
+          <AlhelliSeal/>
+          <View style={{flex:1}}>
+            <Text style={styles.eyebrow}>ALHELLI  /  CHECKING DESK</Text>
+            <Text style={styles.title}>Barcode check</Text>
+            <Text style={styles.description}>Compare an EAN-13 with the saved product register.</Text>
           </View>
         </View>
         {!session?.user ? (
@@ -296,18 +297,18 @@ export default function BarcodeTesterScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 42 },
-  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginBottom: 20 },
+  content: { padding: spacing.lg, paddingTop: 20, paddingBottom: 42 },
+  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1, marginBottom: 3 },
   heading: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 22 },
   icon: { width: 48, height: 48, borderRadius: 15, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
-  title: { color: colors.ink, fontSize: 26, fontWeight: "800" },
+  title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700" },
   description: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 3 },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.md, padding: 15, marginBottom: 12 },
+  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 13 },
   panelTitle: { color: colors.ink, fontSize: 16, fontWeight: "700" },
   body: { color: colors.muted, fontSize: 12, lineHeight: 18 },
-  input: { minHeight: 49, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 13, color: colors.ink, fontSize: 16, backgroundColor: "#fff", marginTop: 12 },
+  input: { minHeight: 49, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 13, color: colors.ink, fontSize: 16, backgroundColor: "#FFFDF7", marginTop: 12 },
   actions: { flexDirection: "row", gap: 9, marginTop: 12 },
-  primaryButton: { flex: 1, minHeight: 46, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
+  primaryButton: { flex: 1, minHeight: 46, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
   primaryText: { color: "#fff", fontSize: 12, fontWeight: "700" },
   secondaryButton: { flex: 1, minHeight: 46, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.greenSoft, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center" },
   secondaryText: { color: colors.green, fontSize: 12, fontWeight: "700" },

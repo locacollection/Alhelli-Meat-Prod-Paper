@@ -4,7 +4,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../providers/auth-provider";
-import { colors, radius, spacing } from "../theme";
+import { colors, radius, spacing, type } from "../theme";
+import { AlhelliSeal } from "../components/AlhelliSeal";
 
 type Paper = {
   id: string;
@@ -78,12 +79,9 @@ export default function ProductionHistoryScreen() {
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.green} />}>
-      <Pressable style={styles.back} onPress={() => router.back()}>
-        <Ionicons name="arrow-back" size={19} color={colors.ink} /><Text style={styles.backText}>Back</Text>
-      </Pressable>
-      <Text style={styles.eyebrow}>ALHELLI • MEAT PRODUCTION</Text>
-      <Text style={styles.title}>Production history</Text>
-      <Text style={styles.subtitle}>Saved papers from your staff account. Pull down to refresh.</Text>
+      <Pressable style={styles.back} onPress={() => router.back()}><Ionicons name="arrow-back" size={17} color={colors.brand}/><Text style={styles.backText}>BACK TO RECORDS</Text></Pressable>
+      <View style={styles.masthead}><AlhelliSeal/><View style={{flex:1}}><Text style={styles.eyebrow}>ALHELLI  /  ARCHIVE</Text><Text style={styles.title}>Production history</Text></View></View>
+      <Text style={styles.subtitle}>Saved batch papers. Pull down to check for recent records.</Text>
       {loading ? <View style={styles.loading}><ActivityIndicator color={colors.green} /><Text style={styles.muted}>Loading papers…</Text></View> : null}
       {!!error && <View style={styles.error}><Text style={styles.errorText}>{error}</Text><Pressable onPress={() => void load()}><Text style={styles.retry}>Try again</Text></Pressable></View>}
       {!loading && !error && papers.length === 0 && <View style={styles.empty}><Ionicons name="document-text-outline" size={34} color={colors.muted} /><Text style={styles.emptyTitle}>No saved production papers</Text><Text style={styles.muted}>Once a completed paper is saved, it will appear here.</Text></View>}
@@ -131,14 +129,15 @@ export default function ProductionHistoryScreen() {
   );
 }
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colors.canvas }, content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 40 },
-  back: { flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 24 }, backText: { color: colors.ink, fontSize: 13, fontWeight: "600" },
-  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.2, marginBottom: 7 },
-  title: { color: colors.ink, fontSize: 26, fontWeight: "800", letterSpacing: -0.5 }, subtitle: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 8, marginBottom: 22 },
+  page: { flex: 1, backgroundColor: colors.canvas }, content: { padding: spacing.lg, paddingTop: 20, paddingBottom: 40 },
+  masthead: { flexDirection: "row", alignItems: "center", gap: 11, marginBottom: 12 },
+  back: { flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 16 }, backText: { color: colors.brand, fontSize: 9, fontWeight: "900", letterSpacing: 1 },
+  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.2, marginBottom: 3 },
+  title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700" }, subtitle: { color: colors.muted, fontSize: 11, lineHeight: 18, marginTop: 0, marginBottom: 20 },
   loading: { alignItems: "center", gap: 10, padding: 35 }, muted: { color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: "center" },
   empty: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 25, alignItems: "center", gap: 10 },
   emptyTitle: { color: colors.ink, fontSize: 15, fontWeight: "700" }, error: { padding: 15, backgroundColor: colors.surface, borderRadius: radius.md, gap: 8 }, errorText: { color: colors.danger }, retry: { color: colors.green, fontWeight: "700" },
-  card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, padding: 14, marginBottom: 10 },
+  card: { backgroundColor: colors.surface, borderRadius: 0, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderColor: colors.line, padding: 13, marginBottom: 10 },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 10 }, cardControls: { flexDirection: "row", alignItems: "center", gap: 14 }, dateIcon: { width: 38, height: 38, backgroundColor: colors.greenSoft, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   cardTitleArea: { flex: 1 }, date: { color: colors.ink, fontSize: 15, fontWeight: "700" }, plant: { color: colors.muted, fontSize: 12, marginTop: 3 }, reference: { color: colors.muted, fontSize: 10, marginTop: 2 },
   stats: { flexDirection: "row", gap: 5, marginTop: 15 }, stat: { flex: 1, backgroundColor: colors.canvas, borderRadius: radius.md, padding: 9 }, statLabel: { color: colors.muted, fontSize: 10 }, statValue: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 3 },

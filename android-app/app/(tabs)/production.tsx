@@ -18,7 +18,8 @@ import {
   calculateProduction, decodeBarcode, formatKg, formatMoney, inferManualValues, inferOcrValues, inferOutputValues, verifyProductionLabel,
   type LabelEntry, type ProductionPriceVersion, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
-import { colors, radius, spacing } from "../../theme";
+import { colors, radius, spacing, type } from "../../theme";
+import { AlhelliSeal } from "../../components/AlhelliSeal";
 import { buildProductionPaperHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
 
 type ProfileRow = {
@@ -757,14 +758,16 @@ export default function ProductionScreen() {
   return (
     <View style={styles.page}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.eyebrow}>ALHELLI • MEAT PRODUCTION</Text>
-        <View style={styles.headingRow}>
-          <View style={styles.icon}><Ionicons name="scale-outline" size={24} color={colors.green} /></View>
+        <View style={styles.masthead}>
+          <AlhelliSeal />
           <View style={styles.headingCopy}>
-            <Text style={styles.title}>Production Paper</Text>
-            <Text style={styles.description}>Scan labels, verify printed values and calculate finished weights.</Text>
+            <Text style={styles.eyebrow}>ALHELLI  /  PRODUCTION OFFICE</Text>
+            <Text style={styles.title}>Production book</Text>
+            <Text style={styles.description}>Weigh, check and account for each batch.</Text>
           </View>
+          <View style={styles.pageMark}><Text style={styles.pageMarkText}>01</Text></View>
         </View>
+        <View style={styles.mastheadRule} />
 
         {!configured ? (
           <View style={styles.notice}>
@@ -1234,21 +1237,25 @@ export default function ProductionScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 44 },
-  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginBottom: 22 },
+  masthead: { flexDirection: "row", alignItems: "center", gap: 11, marginBottom: 12 },
+  pageMark: { width: 30, height: 30, borderWidth: 1, borderColor: colors.brand, alignItems: "center", justifyContent: "center" },
+  pageMarkText: { color: colors.brand, fontFamily: type.display, fontSize: 13, fontWeight: "700" },
+  mastheadRule: { height: 2, backgroundColor: colors.ink, marginBottom: 22 },
+  content: { paddingHorizontal: 18, paddingTop: 20, paddingBottom: 44 },
+  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.2, marginBottom: 3 },
   headingRow: { flexDirection: "row", alignItems: "center", marginBottom: 22, gap: 14 },
   headingCopy: { flex: 1 },
   icon: { width: 52, height: 52, borderRadius: 16, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
-  title: { color: colors.ink, fontSize: 30, lineHeight: 36, fontWeight: "900", letterSpacing: -0.8 },
-  description: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 3 },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.md, padding: 15, marginBottom: 12 },
+  title: { color: colors.ink, fontFamily: type.display, fontSize: 25, lineHeight: 30, fontWeight: "700" },
+  description: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
+  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 15 },
   panelHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 13 },
-  sectionTitle: { color: colors.ink, fontSize: 16, fontWeight: "700" },
+  sectionTitle: { color: colors.ink, fontFamily: type.display, fontSize: 18, fontWeight: "700" },
   body: { color: colors.muted, fontSize: 12, lineHeight: 19, marginTop: 7, marginBottom: 12 },
   notice: { backgroundColor: colors.amberSoft, padding: 16, borderRadius: radius.lg },
   noticeTitle: { color: colors.ink, fontWeight: "700", fontSize: 14 },
-  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 13, color: colors.ink, fontSize: 14, marginTop: 9, backgroundColor: colors.surface },
-  primaryButton: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, marginTop: 12 },
+  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 12, color: colors.ink, fontSize: 14, marginTop: 9, backgroundColor: "#FFFDF7" },
+  primaryButton: { minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, marginTop: 12 }
   primaryText: { color: "#fff", fontWeight: "700", fontSize: 14 },
   recipeList: { gap: 8 },
   homeHeroIcon: { width: 58, height: 58, borderRadius: 18, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 16 },
@@ -1257,7 +1264,7 @@ const styles = StyleSheet.create({
   backStep: { flexDirection: "row", alignItems: "center", gap: 6 },
   emptyRecipe: { paddingTop: 8 },
   manualEntryTitle: { color: colors.ink, fontSize: 12, fontWeight: "800", marginTop: 16, marginBottom: 4 },
-  recipeOption: { flexDirection: "row", alignItems: "center", padding: 13, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
+  recipeOption: { flexDirection: "row", alignItems: "center", padding: 13, borderRadius: 0, borderWidth: 0, borderBottomWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },
   recipeSelected: { backgroundColor: colors.brand, borderColor: colors.green },
   recipeName: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   recipeMeta: { color: colors.muted, fontSize: 11, marginTop: 4 },
