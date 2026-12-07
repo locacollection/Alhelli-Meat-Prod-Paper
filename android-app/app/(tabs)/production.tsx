@@ -30,6 +30,9 @@ type ProfileRow = {
   rounding_fils: number;
   barcode_prefix: string | null;
   pattern_mode: string | null;
+  review_status: string;
+  archived_at: string | null;
+  price_version: number;
 };
 type RecipeRow = {
   id: string; name: string; issue_profile_id: string; output_profile_ids: string[];
@@ -177,11 +180,12 @@ export default function ProductionScreen() {
     try {
       const [profileResult, recipeResult] = await Promise.all([
         supabase.from("barcode_learning_profiles")
-          .select("id,item_code,product_name,unit_price_fils,weight_step_grams,rounding_fils,barcode_prefix,pattern_mode")
+          .select("id,item_code,product_name,unit_price_fils,weight_step_grams,rounding_fils,barcode_prefix,pattern_mode,review_status,archived_at,price_version")
           .eq("owner_id", session.user.id)
           .order("product_name"),
         supabase.from("meat_production_recipes")
           .select("id,name,issue_profile_id,output_profile_ids")
+          .eq("owner_id", session.user.id)
           .order("updated_at", { ascending: false })
       ]);
       if (profileResult.error) throw profileResult.error;
@@ -217,7 +221,7 @@ export default function ProductionScreen() {
           const priceVersions: Record<string, ProductionPriceVersion[]> = {};
           for (const product of products) {
             priceVersions[product.code] = profiles
-              .filter(item => String(item.item_code) === product.code)
+              .filter(item => String(item.item_code) === product.code && item.review_status === "validated" && Boolean(item.pattern_mode) && item.pattern_mode !== "unknown")
               .map(item => ({
                 id: item.id,
                 unitPriceFils: Number(item.unit_price_fils),
@@ -229,9 +233,86 @@ export default function ProductionScreen() {
           }
           return { id: row.id, name: row.name, issue, outputs, priceVersions };
         }).filter((r): r is ProductionRecipe => Boolean(r));
-      setRecipes(built);
-      setSelectedId(current => built.some(r => r.id === current) ? current : "");
-      if (!built.length) setMessage("No usable recipes found. Sign in and create a recipe in Barcode Learning on the existing system.");
+      // Keep explicitly saved recipes as the source of truth. When a validated
+      // input profile has verified output profiles with the same product family,
+      // expose any missing input/output combination as a derived recipe option.
+      // This is read-only: no profile or recipe rows are created or modified.
+      const cleanProductName = (name: string) => String(name || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+      const productFamily = (name: string) => cleanProductName(name)
+        .replace(/\s+(?:with|without)\s+bone$/i, "")
+        .replace(/\s+minced$/i, "")
+        .trim()
+        .toLocaleLowerCase();
+      const verifiedProfiles = profiles.filter(profile =>
+        profile.review_status === "validated" && Boolean(profile.pattern_mode) && profile.pattern_mode !== "unknown"
+      );
+      const outputProfilesByCode = new Map<string, ProfileRow[]>();
+      for (const profile of verifiedProfiles) {
+        if (!/(?:without\s+bone|minced)$/i.test(cleanProductName(profile.product_name))) continue;
+        const group = outputProfilesByCode.get(String(profile.item_code)) ?? [];
+        group.push(profile);
+        outputProfilesByCode.set(String(profile.item_code), group);
+      }
+      const coveredPairs = new Set(built.flatMap(recipe =>
+        recipe.outputs.map(output => recipe.issue.code + ":" + output.code)
+      ));
+      const derived: ProductionRecipe[] = [];
+      const inputProfilesByCode = new Map<string, ProfileRow[]>();
+      for (const profile of verifiedProfiles) {
+        if (!/\bwith\s+bone$/i.test(cleanProductName(profile.product_name))) continue;
+        const group = inputProfilesByCode.get(String(profile.item_code)) ?? [];
+        group.push(profile);
+        inputProfilesByCode.set(String(profile.item_code), group);
+      }
+      for (const [issueCode, issueRows] of inputProfilesByCode) {
+        const issueProfile = [...issueRows].sort((a, b) =>
+          Number(Boolean(a.archived_at)) - Number(Boolean(b.archived_at)) ||
+          Number(b.price_version || 0) - Number(a.price_version || 0)
+        )[0];
+        const family = productFamily(issueProfile.product_name);
+        for (const [outputCode, outputRows] of outputProfilesByCode) {
+          if (outputCode === issueCode || coveredPairs.has(issueCode + ":" + outputCode)) continue;
+          const outputProfile = [...outputRows]
+            .filter(profile => productFamily(profile.product_name) === family)
+            .sort((a, b) => Number(Boolean(a.archived_at)) - Number(Boolean(b.archived_at)) || Number(b.price_version || 0) - Number(a.price_version || 0))[0];
+          if (!outputProfile) continue;
+          const issue: RecipeProduct = {
+            code: issueCode,
+            name: cleanProductName(issueProfile.product_name),
+            rate: Number(issueProfile.unit_price_fils)
+          };
+          const output: RecipeProduct = {
+            code: outputCode,
+            name: cleanProductName(outputProfile.product_name) + (outputProfile.archived_at ? " · Archived profile" : ""),
+            rate: Number(outputProfile.unit_price_fils)
+          };
+          const priceVersions: Record<string, ProductionPriceVersion[]> = {};
+          for (const code of [issueCode, outputCode]) {
+            priceVersions[code] = profiles
+              .filter(item => String(item.item_code) === code && item.review_status === "validated" && Boolean(item.pattern_mode) && item.pattern_mode !== "unknown")
+              .map(item => ({
+                id: item.id,
+                unitPriceFils: Number(item.unit_price_fils),
+                weightStepGrams: Number(item.weight_step_grams),
+                roundingFils: Number(item.rounding_fils),
+                barcodePrefix: String(item.barcode_prefix || ""),
+                patternMode: String(item.pattern_mode || "unknown")
+              }));
+          }
+          derived.push({
+            id: "profile-derived:" + issueProfile.id + ":" + outputProfile.id,
+            name: cleanProductName(outputProfile.product_name),
+            issue,
+            outputs: [output],
+            priceVersions
+          });
+        }
+      }
+      const allRecipes = [...built, ...derived];
+      setRecipes(allRecipes);
+      setSelectedId(current => allRecipes.some(r => r.id === current) ? current : "");
+      if (!allRecipes.length) setMessage("No verified production recipes found. Validate the input and output barcode profiles in Barcode Learning first.");
+      else if (derived.length) setMessage("Additional production options were loaded from verified Barcode Learning profiles. Your saved recipes and profiles were not changed.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load production recipes.");
     } finally {
