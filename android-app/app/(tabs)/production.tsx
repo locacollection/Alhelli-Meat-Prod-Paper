@@ -1218,12 +1218,9 @@ export default function ProductionScreen() {
             {editingEntry && <>
               <Text style={styles.editFieldLabel}>Label weight (kg)</Text>
               <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Calculated from barcode when possible" placeholderTextColor={colors.muted} />
-              {!!unit.trim() ? (
-                <Text style={styles.ocrDebugText}>Unit price: {unit} BD/kg (loaded from the saved recipe profile)</Text>
-              ) : <>
-                <Text style={styles.editFieldLabel}>Unit price (BD/kg)</Text>
-                <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Only needed to distinguish saved price versions" placeholderTextColor={colors.muted} />
-              </>}
+              <Text style={styles.editFieldLabel}>Unit price (BD/kg)</Text>
+              <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Enter the unit price printed on the label" placeholderTextColor={colors.muted} />
+              {!!unit.trim() && <Text style={styles.ocrDebugText}>Check or correct this value against the physical label. It will be matched against every saved price profile.</Text>}
               {!!editingEntry?.ocrText && <Text style={styles.ocrDebugText}>OCR text: {editingEntry.ocrText.trim()}</Text>}
               {editingEntry && !editingEntry.ocrText && <Text style={styles.ocrDebugText}>OCR did not read this sticker. The app has already calculated every value it can from the barcode and saved recipe. Only blank values need your input.</Text>}
             </>}
