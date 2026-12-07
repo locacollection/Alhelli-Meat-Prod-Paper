@@ -1,4 +1,4 @@
-import { decodeLearningBarcodePrice, roundedLearningPrice } from "./barcode-learning-core";
+import { decodeLearningBarcodePrice, inferLearningWeightGrams, roundedLearningPrice } from "./barcode-learning-core";
 
 export type RecipeProduct = { code: string; name: string; rate?: number };
 export type ProductionPriceVersion = {
@@ -121,20 +121,19 @@ function nearestSingleVersionMatch(barcode: string, recipe: ProductionRecipe) {
   if ("error" in decoded) return null;
   const versions = recipe.priceVersions[decoded.code] ?? [];
   if (versions.length !== 1) return null;
-  const matches = enumerateBarcodeCandidates(barcode, recipe);
-  if (!matches.length) return null;
-  const targetGrams = matches[0].total * 1000 / versions[0].unitPriceFils;
-  const ranked = [...matches].sort((a, b) =>
-    Math.abs(a.grams - targetGrams) - Math.abs(b.grams - targetGrams)
+  const version = versions[0];
+  if (!Number.isSafeInteger(version.unitPriceFils) || version.unitPriceFils <= 0 ||
+      !Number.isSafeInteger(version.weightStepGrams) || version.weightStepGrams <= 0 ||
+      ![1, 5].includes(version.roundingFils) || !version.patternMode) return null;
+  const expectedPrefix = version.barcodePrefix || ("96" + decoded.code);
+  if (!decoded.barcode.startsWith(expectedPrefix)) return null;
+  const total = decodeLearningBarcodePrice(decoded.barcode, version.patternMode);
+  if (total === null) return null;
+  const grams = inferLearningWeightGrams(
+    total, version.unitPriceFils, version.weightStepGrams, version.roundingFils
   );
-  if (ranked.length > 1) {
-    const firstDistance = Math.abs(ranked[0].grams - targetGrams);
-    const secondDistance = Math.abs(ranked[1].grams - targetGrams);
-    if (Math.abs(firstDistance - secondDistance) < 1e-7) return null;
-  }
-  return ranked[0];
+  return grams === null ? null : { grams, version, total };
 }
-
 export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
   const decoded = decodeBarcode(barcode, recipe);
   if ("error" in decoded) return { weight: "", unit: "", printed: "", profileId: "" };
