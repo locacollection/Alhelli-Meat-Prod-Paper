@@ -75,6 +75,7 @@ export default function ProductionScreen() {
   const [recipes, setRecipes] = useState<ProductionRecipe[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [productionStep, setProductionStep] = useState<"home" | "recipe" | "work">("home");
+  const [workStage, setWorkStage] = useState<"details" | "scan" | "review" | "summary">("details");
   const [message, setMessage] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -818,7 +819,7 @@ export default function ProductionScreen() {
                   <View style={styles.recipeList}>
                     {recipes.map(recipe => (
                       <Pressable key={recipe.id} onPress={() => {
-                        setSelectedId(recipe.id); setEntries([]); setMessage(""); setSavedPaperId(null); setProductionStep("work");
+                        setSelectedId(recipe.id); setEntries([]); setMessage(""); setSavedPaperId(null); setWorkStage("details"); setProductionStep("work");
                       }} style={styles.recipeOption}>
                         <View style={{ flex: 1 }}>
                           <Text style={styles.recipeName}>{recipe.name}</Text>
@@ -843,7 +844,7 @@ export default function ProductionScreen() {
                 <View style={styles.panel}>
                   <View style={styles.panelHeader}>
                     <Text style={styles.sectionTitle}>Selected recipe</Text>
-                    <Pressable onPress={() => setProductionStep("recipe")} accessibilityRole="button" accessibilityLabel="Change selected recipe">
+                    <Pressable onPress={() => { setWorkStage("details"); setProductionStep("recipe"); }} accessibilityRole="button" accessibilityLabel="Change selected recipe">
                       <Text style={styles.historyButtonText}>Change recipe</Text>
                     </Pressable>
                   </View>
@@ -853,15 +854,32 @@ export default function ProductionScreen() {
                     <Text key={output.code} style={styles.recipeMeta}>Output: {output.name} · PLU {output.code}</Text>
                   ))}
                 </View>
+                <View style={styles.workflowRail}>
+                  {([
+                    { key: "details" as const, number: "01", label: "Batch" },
+                    { key: "scan" as const, number: "02", label: "Labels" },
+                    { key: "review" as const, number: "03", label: "Check" },
+                    { key: "summary" as const, number: "04", label: "Finish" }
+                  ]).map((step, index) => (
+                    <Pressable key={step.key} onPress={() => setWorkStage(step.key)} style={[styles.workflowStep, workStage === step.key && styles.workflowStepActive, index < 3 && styles.workflowStepDivider]}>
+                      <Text style={[styles.workflowNumber, workStage === step.key && styles.workflowTextActive]}>{step.number}</Text>
+                      <Text style={[styles.workflowLabel, workStage === step.key && styles.workflowTextActive]}>{step.label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
 
+                {workStage === "details" && (
                 <View style={styles.panel}>
                   <Text style={styles.sectionTitle}>Production paper details</Text>
                   <TextInput style={styles.input} value={paperDate} onChangeText={value => { setPaperDate(value); setSavedPaperId(null); }} placeholder="Production date (YYYY-MM-DD)" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperPlant} onChangeText={value => { setPaperPlant(value); setSavedPaperId(null); }} placeholder="Plant / location" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperStaff} onChangeText={value => { setPaperStaff(value); setSavedPaperId(null); }} placeholder="Staff name" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperReference} onChangeText={value => { setPaperReference(value); setSavedPaperId(null); }} placeholder="Document reference (optional)" placeholderTextColor={colors.muted} />
+                  <Pressable style={styles.stageContinue} onPress={() => setWorkStage("scan")}><Text style={styles.stageContinueText}>Continue to label intake</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
                 </View>
+                )}
 
+                {workStage === "scan" && (
                 <View style={styles.panel}>
                   <Text style={styles.sectionTitle}>Scan sheets or add barcodes</Text>
                   <Text style={styles.body}>Scan a full sheet to detect and crop every recipe label, including the input product. Labels are read column-by-column from top to bottom. An input pairs only with the first recipe output label below it in the same column; empty gaps are allowed. Other output labels remain standalone.</Text>
@@ -898,8 +916,11 @@ export default function ProductionScreen() {
                     <Text style={styles.primaryText}>Add label for review</Text>
                   </Pressable>
                   <Text style={styles.helper}>For both input and output labels, Production Paper calculates weight, unit price and total from the EAN-13 barcode and all saved price versions for that PLU. This is especially important when an input PLU has multiple saved prices. A label can be confirmed only when exactly one price version and weight match. You can edit a detected value to correct it, but confirmation is blocked unless it matches the barcode-derived result exactly.</Text>
+                  <View style={styles.intakeFooter}><Text style={styles.intakeCount}>{entries.length} label(s) collected</Text><Pressable style={styles.stageContinue} onPress={() => setWorkStage("review")}><Text style={styles.stageContinueText}>Review collected labels</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable></View>
                 </View>
+                )}
 
+                {workStage === "summary" && (
                 <Animated.View style={[styles.panel, { transform: [{ scale: totalsPulse }] }]}>
                   <View style={styles.panelHeader}>
                     <Text style={styles.sectionTitle}>Production summary</Text>
@@ -927,11 +948,14 @@ export default function ProductionScreen() {
                     </Pressable>
                   </View>
                   {!canFinalize && <Text style={styles.helper}>Confirm every label and resolve all pairing errors before saving or exporting.</Text>}
+                  <Pressable style={styles.stageBack} onPress={() => setWorkStage("review")}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.stageBackText}>Return to label check</Text></Pressable>
                 </Animated.View>
+                )}
 
+                {workStage === "review" && (
                 <View style={styles.panel}>
                   <View style={styles.panelHeader}>
-                    <Text style={styles.sectionTitle}>Scanned labels</Text>
+                    <Text style={styles.sectionTitle}>Label verification</Text>
                     <Pressable onPress={clearPaper}><Text style={styles.clearText}>New paper</Text></Pressable>
                   </View>
                   <View style={styles.labelQueueTabs}>
@@ -1014,7 +1038,9 @@ export default function ProductionScreen() {
                         </View>
                       );
                     })}
+                  <Pressable style={styles.stageContinue} onPress={() => setWorkStage("summary")}><Text style={styles.stageContinueText}>View production totals</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
                 </View>
+                )}
               </>
             )}
           </>
@@ -1237,6 +1263,19 @@ export default function ProductionScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
+  workflowRail: { flexDirection: "row", borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.ink, marginBottom: 16, backgroundColor: colors.surface },
+  workflowStep: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 10, gap: 3 },
+  workflowStepActive: { backgroundColor: colors.brand },
+  workflowStepDivider: { borderRightWidth: 1, borderRightColor: colors.line },
+  workflowNumber: { color: colors.muted, fontFamily: type.mono, fontSize: 9 },
+  workflowLabel: { color: colors.ink, fontSize: 10, fontWeight: "800" },
+  workflowTextActive: { color: "#FFFFFF" },
+  stageContinue: { minHeight: 47, backgroundColor: colors.brand, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 14, marginTop: 16 },
+  stageContinueText: { color: "#FFFFFF", fontSize: 12, fontWeight: "800" },
+  stageBack: { flexDirection: "row", alignItems: "center", gap: 7, paddingVertical: 12, marginTop: 5 },
+  stageBackText: { color: colors.brand, fontSize: 11, fontWeight: "800" },
+  intakeFooter: { borderTopWidth: 1, borderTopColor: colors.line, marginTop: 15, paddingTop: 12 },
+  intakeCount: { color: colors.muted, fontSize: 10, fontWeight: "800" },
   masthead: { flexDirection: "row", alignItems: "center", gap: 11, marginBottom: 12 },
   pageMark: { width: 30, height: 30, borderWidth: 1, borderColor: colors.brand, alignItems: "center", justifyContent: "center" },
   pageMarkText: { color: colors.brand, fontFamily: type.display, fontSize: 13, fontWeight: "700" },

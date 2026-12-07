@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../providers/auth-provider";
 import { supabase } from "../lib/supabase";
@@ -29,7 +29,8 @@ export default function BarcodeCatalogScreen() {
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<CatalogResult | null>(null);
-  const [showProductPicker, setShowProductPicker] = useState(false);
+  const [catalogView, setCatalogView] = useState<"products" | "weight" | "result">("products");
+  const [productSearch, setProductSearch] = useState("");
 
   const loadProducts = useCallback(async () => {
     if (!supabase || !session?.user) { setProducts([]); setLoading(false); return; }
@@ -64,6 +65,7 @@ export default function BarcodeCatalogScreen() {
   useEffect(() => { void loadProducts(); }, [loadProducts]);
 
   const selectedProfile = products.find(product => product.id === selectedProfileId) ?? null;
+  const filteredProducts = products.filter(product => (cleanProductName(product.product_name) + " " + product.item_code).toLocaleLowerCase().includes(productSearch.trim().toLocaleLowerCase()));
 
   async function findBarcode() {
     if (!supabase || !selectedProfile || searching) return;
@@ -87,6 +89,7 @@ export default function BarcodeCatalogScreen() {
       if (catalogError) throw catalogError;
       if (catalogData) {
         setResult({ ...(catalogData as CatalogResult), source: "catalog" });
+        setCatalogView("result");
       } else {
         const { data: sample, error: sampleError } = await supabase
           .from("barcode_learning_examples")
@@ -107,6 +110,7 @@ export default function BarcodeCatalogScreen() {
           item_code: selectedProfile.item_code,
           source: "sample"
         });
+        setCatalogView("result");
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Barcode lookup failed.");
@@ -114,117 +118,74 @@ export default function BarcodeCatalogScreen() {
   }
 
   return (
-    <>
     <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.heading}>
         <AlhelliSeal/>
         <View style={{flex:1}}>
-          <Text style={styles.eyebrow}>ALHELLI  /  PRODUCT INDEX</Text>
+          <Text style={styles.eyebrow}>ALHELLI  /  BARCODE LIBRARY</Text>
           <Text style={styles.title}>Barcode catalogue</Text>
-          <Text style={styles.description}>Look up a saved barcode by product and exact weight.</Text>
+          <Text style={styles.description}>Choose a saved product, enter its exact weight and retrieve a barcode.</Text>
         </View>
         <Pressable onPress={() => void loadProducts()} disabled={loading} hitSlop={10}>
           {loading ? <ActivityIndicator color={colors.brand}/> : <Ionicons name="refresh" size={19} color={colors.brand}/>}
         </Pressable>
       </View>
-
       {!session?.user ? (
-        <View style={styles.panel}>
-          <Text style={styles.panelTitle}>Staff sign-in required</Text>
-          <Text style={styles.body}>Sign in from the Learning Profiles or Production Paper screen, then return here.</Text>
-        </View>
-      ) : (
-        <View style={styles.panel}>
-          <Text style={styles.panelTitle}>Find a barcode</Text>
-          <Text style={styles.label}>Product</Text>
-          {loading ? (
-            <View style={styles.selectorLoading}><ActivityIndicator color={colors.green} /><Text style={styles.helper}>Loading saved profiles…</Text></View>
-          ) : products.length ? (
-            <Pressable onPress={() => setShowProductPicker(true)} style={styles.productSelector}>
-              <View style={styles.selectorIcon}><Ionicons name="pricetag-outline" size={18} color={colors.green} /></View>
-              <View style={styles.selectorTextWrap}>
-                <Text style={styles.selectorName} numberOfLines={1}>{selectedProfile ? cleanProductName(selectedProfile.product_name) : "Select a product"}</Text>
-                <Text style={styles.selectorMeta} numberOfLines={1}>{selectedProfile ? "PLU " + selectedProfile.item_code + " · Price " + selectedProfile.price_version + " · " + money(selectedProfile.unit_price_fils) + "/kg" : products.length + " saved price versions"}</Text>
-              </View>
-              <Ionicons name="chevron-down" size={19} color={colors.muted} />
+        <View style={styles.panel}><Text style={styles.panelTitle}>Staff sign-in required</Text><Text style={styles.body}>Sign in from the Products workspace, then return to the barcode catalogue.</Text></View>
+      ) : loading ? (
+        <View style={styles.panel}><ActivityIndicator color={colors.brand}/><Text style={styles.helper}>Loading product register…</Text></View>
+      ) : catalogView === "products" ? (
+        <View style={styles.directory}>
+          <View style={styles.directoryHeading}><View><Text style={styles.panelTitle}>Choose a product</Text><Text style={styles.helper}>{products.length} saved price profiles</Text></View><Text style={styles.directoryCount}>01 / 03</Text></View>
+          <TextInput value={productSearch} onChangeText={setProductSearch} placeholder="Search product name or PLU" placeholderTextColor={colors.muted} style={styles.input}/>
+          {filteredProducts.length ? filteredProducts.map(product => (
+            <Pressable key={product.id} onPress={() => { setSelectedProfileId(product.id); setResult(null); setError(""); setCatalogView("weight"); }} style={({pressed})=>[styles.directoryRow,pressed&&styles.directoryPressed]}>
+              <View style={styles.productCode}><Text style={styles.productCodeText}>{product.item_code}</Text></View>
+              <View style={styles.selectorTextWrap}><Text style={styles.selectorName}>{cleanProductName(product.product_name)}</Text><Text style={styles.selectorMeta}>Price {product.price_version}  ·  {money(product.unit_price_fils)}/kg</Text><Text style={styles.selectorMeta}>{product.review_status.toUpperCase()}{product.archived_at ? "  ·  PREVIOUS PRICE" : ""}</Text></View>
+              <Ionicons name="arrow-forward" size={18} color={colors.brand}/>
             </Pressable>
-          ) : <Text style={styles.body}>No saved learning profiles found. Create a profile in Learning first.</Text>}
-          {selectedProfile && <Text style={styles.helper}>{selectedProfile.review_status.toUpperCase()}{selectedProfile.archived_at ? " · Previous price profile" : ""}</Text>}
-          <Text style={styles.label}>Weight (kg)</Text>
-          <TextInput value={weight} onChangeText={value => { setWeight(value); setResult(null); }} keyboardType="decimal-pad" style={styles.input} placeholder="1.000" placeholderTextColor={colors.muted} />
-          <Text style={styles.helper}>Enter the exact printed weight. Allowed range and increments follow the selected profile.</Text>
-          <Pressable onPress={() => void findBarcode()} disabled={!selectedProfileId || searching || loading} style={[styles.primaryButton, (!selectedProfileId || searching || loading) && styles.disabled]}>
-            {searching ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Find barcode</Text>}
-          </Pressable>
+          )) : <Text style={styles.body}>No products match this search.</Text>}
         </View>
-      )}
-
-      {!!error && <View style={styles.notice}><Text style={styles.error}>{error}</Text></View>}
-      {result && (
+      ) : catalogView === "weight" ? (
         <View style={styles.panel}>
-          <View style={styles.resultHead}>
-            <Text style={styles.panelTitle}>Barcode result</Text>
-            <Text style={[styles.status, result.label_verified ? styles.verified : styles.calculated]}>{result.label_verified ? "Label verified" : "Calculated record"}</Text>
-          </View>
-          <Text style={styles.resultLabel}>EAN-13</Text>
-          <Text selectable style={styles.barcode}>{result.ean13}</Text>
+          <Pressable onPress={() => { setCatalogView("products"); setResult(null); }} style={styles.backRow}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.backText}>Product directory</Text></Pressable>
+          <Text style={styles.directoryCount}>02 / 03  ·  BARCODE LOOKUP</Text>
+          <Text style={styles.panelTitle}>{selectedProfile ? cleanProductName(selectedProfile.product_name) : "Select a product"}</Text>
+          {selectedProfile && <Text style={styles.helper}>PLU {selectedProfile.item_code}  ·  Price {selectedProfile.price_version}  ·  {money(selectedProfile.unit_price_fils)}/kg</Text>}
+          <Text style={styles.label}>Printed weight (kg)</Text>
+          <TextInput value={weight} onChangeText={value => { setWeight(value); setResult(null); }} keyboardType="decimal-pad" style={styles.input} placeholder="1.000" placeholderTextColor={colors.muted}/>
+          <Text style={styles.helper}>Allowed increments follow the selected saved profile: {selectedProfile?.weight_step_grams ?? "—"} g.</Text>
+          <Pressable onPress={() => void findBarcode()} disabled={!selectedProfileId || searching} style={[styles.primaryButton,(!selectedProfileId||searching)&&styles.disabled]}>{searching ? <ActivityIndicator color="#fff"/> : <Text style={styles.primaryText}>Find saved barcode</Text>}</Pressable>
+        </View>
+      ) : result ? (
+        <View style={styles.panel}>
+          <Pressable onPress={() => setCatalogView("weight")} style={styles.backRow}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.backText}>Back to weight</Text></Pressable>
+          <Text style={styles.directoryCount}>03 / 03  ·  RESULT</Text>
+          <View style={styles.resultHead}><Text style={styles.panelTitle}>Barcode result</Text><Text style={[styles.status,result.label_verified?styles.verified:styles.calculated]}>{result.label_verified?"Label verified":"Calculated record"}</Text></View>
+          <Text style={styles.resultLabel}>EAN-13</Text><Text selectable style={styles.barcode}>{result.ean13}</Text>
           <View style={styles.resultRow}><Text style={styles.body}>Weight</Text><Text style={styles.resultValue}>{kg(result.weight_grams)}</Text></View>
           <View style={styles.resultRow}><Text style={styles.body}>Total price</Text><Text style={styles.resultValue}>{money(result.total_price_fils)}</Text></View>
-          <Pressable onPress={() => void Share.share({ message: result.ean13 })} style={styles.copyButton}>
-            <Ionicons name="copy-outline" size={17} color={colors.green} /><Text style={styles.copyText}>Share barcode</Text>
-          </Pressable>
-          <Text style={styles.helper}>{result.source === "sample" ? "Retrieved from a confirmed label saved in this profile." : "Check the physical label and current item price. A catalog match does not guarantee checkout acceptance."}</Text>
+          <Pressable onPress={() => void Share.share({message:result.ean13})} style={styles.copyButton}><Ionicons name="share-outline" size={17} color={colors.green}/><Text style={styles.copyText}>Share barcode</Text></Pressable>
+          <Text style={styles.helper}>{result.source==="sample"?"Retrieved from a confirmed label saved in this profile.":"Check the physical label and current item price. A catalogue match does not guarantee checkout acceptance."}</Text>
+          <Pressable onPress={() => {setResult(null);setCatalogView("products");setProductSearch("");}} style={styles.primaryButton}><Text style={styles.primaryText}>Look up another product</Text></Pressable>
         </View>
-      )}
+      ) : null}
+      {!!error && <View style={styles.notice}><Text style={styles.error}>{error}</Text></View>}
     </ScrollView>
-
-      <Modal
-        visible={showProductPicker}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setShowProductPicker(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowProductPicker(false)} />
-          <View style={styles.pickerPanel}>
-            <View style={styles.pickerHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.pickerTitle}>Select Product</Text>
-                <Text style={styles.pickerSubtitle}>{products.length} saved price version{products.length === 1 ? "" : "s"}</Text>
-              </View>
-              <Pressable onPress={() => setShowProductPicker(false)} hitSlop={10} style={styles.closePicker}>
-                <Ionicons name="close" size={21} color={colors.ink} />
-              </Pressable>
-            </View>
-            <ScrollView style={styles.pickerList} keyboardShouldPersistTaps="handled">
-              {products.map(product => {
-                const active = selectedProfileId === product.id;
-                return (
-                  <Pressable
-                    key={product.id}
-                    onPress={() => { setSelectedProfileId(product.id); setResult(null); setShowProductPicker(false); }}
-                    style={[styles.pickerOption, active && styles.pickerOptionActive]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.pickerProductName, active && styles.pickerProductNameActive]}>{cleanProductName(product.product_name)}</Text>
-                      <Text style={[styles.pickerProductMeta, active && styles.pickerProductNameActive]}>PLU {product.item_code} · Price {product.price_version} · {money(product.unit_price_fils)}/kg</Text>
-                      <Text style={[styles.pickerProductStatus, active && styles.pickerProductNameActive]}>{product.review_status.toUpperCase()}{product.archived_at ? " · PREVIOUS PRICE" : ""}</Text>
-                    </View>
-                    {active && <Ionicons name="checkmark-circle" size={21} color="#fff" />}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-    </>
   );
 }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
+  directory: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, padding: 14 },
+  directoryHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
+  directoryCount: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1 },
+  directoryRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 68, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
+  directoryPressed: { backgroundColor: colors.greenSoft },
+  productCode: { width: 45, height: 38, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", backgroundColor: colors.canvas },
+  productCodeText: { color: colors.brand, fontFamily: type.mono, fontSize: 11, fontWeight: "800" },
+  backRow: { flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 18 },
+  backText: { color: colors.brand, fontSize: 10, fontWeight: "900" },
   content: { padding: spacing.lg, paddingTop: 20, paddingBottom: 40 },
   eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1, marginBottom: 3 },
   heading: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 22 },
