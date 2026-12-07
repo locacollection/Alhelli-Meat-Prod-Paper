@@ -8,6 +8,7 @@ export const colors = {
   ink: "#F1F0E8",
   muted: "#A2AEA6",
   green: "#86B39A",
+  brand: "#47785E",
   greenSoft: "#263B31",
   line: "#34443B",
   amber: "#E1AD69",
