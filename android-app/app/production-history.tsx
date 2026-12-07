@@ -85,7 +85,7 @@ export default function ProductionHistoryScreen() {
       {loading ? <View style={styles.loading}><ActivityIndicator color={colors.green} /><Text style={styles.muted}>Loading papers…</Text></View> : null}
       {!!error && <View style={styles.error}><Text style={styles.errorText}>{error}</Text><Pressable onPress={() => void load()}><Text style={styles.retry}>Try again</Text></Pressable></View>}
       {!loading && !error && papers.length === 0 && <View style={styles.empty}><Ionicons name="document-text-outline" size={34} color={colors.muted} /><Text style={styles.emptyTitle}>No saved production papers</Text><Text style={styles.muted}>Once a completed paper is saved, it will appear here.</Text></View>}
-      {papers.map(paper => {
+      {papers.filter(paper => !expanded || paper.id === expanded).map(paper => {
         const open = expanded === paper.id;
         const labels = paper.label_details ?? [];
         const outputTotals = new Map<string, { name: string; grams: number }>();
@@ -100,7 +100,7 @@ export default function ProductionHistoryScreen() {
           ? [...outputTotals.values()].reduce((sum, item) => sum + item.grams, 0)
           : paper.minced_weight_grams + paper.boneless_weight_grams;
         return <View key={paper.id} style={styles.card}>
-          <Pressable style={styles.cardHeader} onPress={() => setExpanded(open ? null : paper.id)}>
+          <Pressable style={styles.cardHeader} onPress={() => setExpanded(paper.id)}>
             <View style={styles.dateIcon}><Ionicons name="calendar-outline" size={19} color={colors.green} /></View>
             <View style={styles.cardTitleArea}><Text style={styles.date}>{paper.production_date}</Text><Text style={styles.plant}>{paper.plant}</Text>{paper.paper_reference ? <Text style={styles.reference}>Ref: {paper.paper_reference}</Text> : null}</View>
             <View style={styles.cardControls}><Pressable onPress={() => deletePaper(paper)} hitSlop={10} accessibilityLabel="Delete production paper"><Ionicons name="trash-outline" size={18} color={colors.danger} /></Pressable><Ionicons name={open ? "chevron-up" : "chevron-down"} size={19} color={colors.muted} /></View>
@@ -112,6 +112,7 @@ export default function ProductionHistoryScreen() {
           </View>
           <View style={styles.valueRow}><Text style={styles.valueLabel}>Finished value</Text><Text style={styles.value}>{money(paper.finished_value_fils)}</Text></View>
           {open && <View style={styles.details}>
+            <Pressable onPress={() => setExpanded(null)} style={styles.detailBack}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.detailBackText}>Back to production archive</Text></Pressable>
             <Text style={styles.detailHeading}>Paper details</Text>
             <Text style={styles.detailLine}>Staff: {paper.staff_name || "Not specified"}</Text>
             <Text style={styles.detailLine}>Labels: {paper.label_count}</Text>
@@ -137,6 +138,7 @@ const styles = StyleSheet.create({
   loading: { alignItems: "center", gap: 10, padding: 35 }, muted: { color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: "center" },
   empty: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 25, alignItems: "center", gap: 10 },
   emptyTitle: { color: colors.ink, fontSize: 15, fontWeight: "700" }, error: { padding: 15, backgroundColor: colors.surface, borderRadius: radius.md, gap: 8 }, errorText: { color: colors.danger }, retry: { color: colors.green, fontWeight: "700" },
+  detailBack: { flexDirection: "row", alignItems: "center", gap: 7, paddingVertical: 10, marginBottom: 5 }, detailBackText: { color: colors.brand, fontSize: 10, fontWeight: "900" },
   card: { backgroundColor: colors.surface, borderRadius: 0, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderColor: colors.line, padding: 13, marginBottom: 10 },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 10 }, cardControls: { flexDirection: "row", alignItems: "center", gap: 14 }, dateIcon: { width: 38, height: 38, backgroundColor: colors.greenSoft, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   cardTitleArea: { flex: 1 }, date: { color: colors.ink, fontSize: 15, fontWeight: "700" }, plant: { color: colors.muted, fontSize: 12, marginTop: 3 }, reference: { color: colors.muted, fontSize: 10, marginTop: 2 },
