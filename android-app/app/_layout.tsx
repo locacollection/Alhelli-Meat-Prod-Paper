@@ -6,7 +6,7 @@ import { colors } from "../theme";
 export default function RootLayout() {
   return (
     <AuthProvider>
-      <StatusBar style="dark" backgroundColor={colors.canvas} />
+      <StatusBar style="light" backgroundColor={colors.canvas} />
       <Stack screenOptions={{
         headerShown: false,
         contentStyle: { backgroundColor: colors.canvas },

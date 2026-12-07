@@ -19,27 +19,27 @@ export default function TabLayout() {
       tabBarActiveTintColor: colors.green,
       tabBarInactiveTintColor: colors.muted,
       tabBarStyle: {
-        height: 62 + insets.bottom,
-        paddingTop: 7,
-        paddingBottom: Math.max(insets.bottom, 7),
+        height: 66 + insets.bottom,
+        paddingTop: 9,
+        paddingBottom: Math.max(insets.bottom, 8),
         backgroundColor: colors.surface,
         borderTopColor: colors.line,
         borderTopWidth: 1,
-        elevation: 12,
-        shadowColor: "#17251E",
-        shadowOpacity: 0.06,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: -4 }
+        elevation: 18,
+        shadowColor: "#000000",
+        shadowOpacity: 0.22,
+        shadowRadius: 18,
+        shadowOffset: { width: 0, height: -5 }
       },
       tabBarHideOnKeyboard: true,
-      tabBarLabelStyle: { fontSize: 10, fontWeight: "600", marginTop: 1 },
+      tabBarLabelStyle: { fontSize: 10, fontWeight: "700", marginTop: 3, letterSpacing: 0.2 },
       tabBarIconStyle: { marginTop: 1 }
     }}>
       {items.map((item) => (
         <Tabs.Screen key={item.name} name={item.name} options={{
           title: item.title,
           tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={(focused ? item.active : item.icon) as any} size={focused ? 22 : size} color={color} />
+            <Ionicons name={(focused ? item.active : item.icon) as any} size={focused ? 23 : size} color={color} />
           )
         }} />
       ))}

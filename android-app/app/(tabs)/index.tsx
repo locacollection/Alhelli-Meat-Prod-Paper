@@ -17,8 +17,8 @@ export default function HomeScreen() {
         <View style={styles.status}><View style={styles.statusDot} /><Text style={styles.statusText}>Ready</Text></View>
       </View>
       <View style={styles.welcome}>
-        <Text style={styles.welcomeTitle}>Good morning</Text>
-        <Text style={styles.welcomeText}>What would you like to work on?</Text>
+        <Text style={styles.welcomeTitle}>Welcome back</Text>
+        <Text style={styles.welcomeText}>Your production workspace is ready.</Text>
       </View>
       <Pressable onPress={() => router.push("/(tabs)/production" as any)} style={({ pressed }) => [styles.hero, pressed && styles.pressed]}>
         <View style={styles.heroCopy}>
@@ -62,16 +62,16 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg, paddingTop: 22, paddingBottom: 28 },
   topline: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 34 },
   brand: { flexDirection: "row", alignItems: "center", gap: 11 },
-  brandMark: { width: 42, height: 42, borderRadius: 13, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
+  brandMark: { width: 42, height: 42, borderRadius: 13, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
   eyebrow: { color: colors.muted, fontSize: 9, fontWeight: "800", letterSpacing: 1.2 },
   brandTitle: { color: colors.ink, fontSize: 15, fontWeight: "800", marginTop: 3 },
-  status: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: colors.greenSoft },
-  statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.green },
+  status: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: colors.brandSoft },
+  statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.brand },
   statusText: { color: colors.green, fontSize: 10, fontWeight: "700" },
   welcome: { marginBottom: 19 },
   welcomeTitle: { color: colors.ink, fontSize: 27, lineHeight: 33, fontWeight: "800", letterSpacing: -0.6 },
   welcomeText: { color: colors.muted, fontSize: 13, marginTop: 5 },
-  hero: { flexDirection: "row", alignItems: "center", backgroundColor: colors.green, borderRadius: radius.lg, padding: 19, marginBottom: 29, overflow: "hidden" },
+  hero: { flexDirection: "row", alignItems: "center", backgroundColor: colors.brand, borderRadius: radius.lg, padding: 19, marginBottom: 29, overflow: "hidden" },
   heroCopy: { flex: 1 },
   heroEyebrow: { color: "#C8DCCF", fontSize: 9, fontWeight: "800", letterSpacing: 1.2, marginBottom: 9 },
   heroTitle: { color: "#FFFFFF", fontSize: 19, lineHeight: 24, fontWeight: "800", maxWidth: 235 },
@@ -82,21 +82,21 @@ const styles = StyleSheet.create({
   sectionTitle: { color: colors.ink, fontSize: 17, fontWeight: "800", marginBottom: 12 },
   actionList: { gap: 10 },
   actionCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, padding: 13 },
-  actionIcon: { width: 42, height: 42, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
+  actionIcon: { width: 42, height: 42, borderRadius: 12, backgroundColor: colors.brandSoft, alignItems: "center", justifyContent: "center" },
   actionCopy: { flex: 1 },
   tag: { color: colors.muted, fontSize: 8, fontWeight: "800", letterSpacing: 1, marginBottom: 4 },
   actionTitle: { color: colors.ink, fontSize: 14, fontWeight: "800" },
   actionSub: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
-  footer: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.greenSoft, borderRadius: radius.md, padding: 13, marginTop: 22 },
+  footer: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.brandSoft, borderRadius: radius.md, padding: 13, marginTop: 22 },
   footerIcon: { width: 34, height: 34, borderRadius: 10, backgroundColor: "#FFFFFF", alignItems: "center", justifyContent: "center" },
   footerCopy: { flex: 1 },
   footerTitle: { color: colors.green, fontSize: 11, fontWeight: "800" },
   footerText: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
-  otaLiveCard: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 18, padding: 13, borderRadius: radius.md, borderWidth: 1, borderColor: "#B8D4C3", backgroundColor: "#EAF3ED" },
-  otaLiveIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
+  otaLiveCard: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 18, padding: 13, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: "#263B31" },
+  otaLiveIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
   otaLiveCopy: { flex: 1, gap: 3 },
   otaLiveHeading: { flexDirection: "row", alignItems: "center", gap: 7 },
-  otaLiveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#23834F" },
+  otaLiveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.green },
   otaLiveTitle: { color: colors.green, fontSize: 11, fontWeight: "900", letterSpacing: 1 },
   otaLiveCommit: { color: colors.ink, fontSize: 12, fontWeight: "800", letterSpacing: 0.5 },
   otaLiveHint: { color: colors.muted, fontSize: 9, lineHeight: 13 },
