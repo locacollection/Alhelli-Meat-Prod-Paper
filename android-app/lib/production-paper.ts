@@ -109,7 +109,7 @@ export function buildProductionPaperHtml(
     "<tr><td>" + escapeHtml(output.code) + "</td><td>" + escapeHtml(output.name) +
     "</td><td>kg</td><td>" + formatKg(output.weight) + "</td></tr>"
   ).join("") +
-    "<tr><td colspan='3'><b>Total output + wastage</b></td><td><b>" +
+    "<tr><td colspan='3'><b>Total Production Output (including wastage)</b></td><td><b>" +
     formatKg(totals.finishedGrams + totals.wastageGrams) + "</b></td></tr>";
   return `<!doctype html>
 <html><head><meta charset="utf-8"><style>
