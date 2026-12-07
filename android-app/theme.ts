@@ -1,14 +1,17 @@
 export const colors = {
-  canvas: "#F4F1E9",
+  canvas: "#F5F7F5",
   surface: "#FFFFFF",
-  ink: "#202923",
-  muted: "#727A72",
-  green: "#244C3C",
-  greenSoft: "#E6EEE8",
-  line: "#E5E3DA",
-  amber: "#A86C24",
-  amberSoft: "#F6EEDF",
-  danger: "#A3473E",
+  ink: "#18251E",
+  muted: "#68766E",
+  green: "#1E4A38",
+  greenSoft: "#EAF2ED",
+  line: "#E1E8E3",
+  amber: "#9A5A16",
+  amberSoft: "#FFF4E5",
+  danger: "#B42318",
+  blue: "#315F83",
+  blueSoft: "#EDF4FA",
+  overlay: "rgba(15, 28, 20, 0.48)"
 };
-export const spacing = { xs: 6, sm: 10, md: 16, lg: 22, xl: 30, xxl: 40 };
-export const radius = { sm: 10, md: 16, lg: 22, pill: 999 };
+export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 };
+export const radius = { sm: 8, md: 12, lg: 16, pill: 999 };
