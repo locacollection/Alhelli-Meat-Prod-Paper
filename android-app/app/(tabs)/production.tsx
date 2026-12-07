@@ -838,7 +838,21 @@ export default function ProductionScreen() {
             {productionStep === "work" && selectedRecipe && (
               <>
                 <View style={styles.panel}>
-                  <View style={styles.panelHeader}><Text style={styles.sectionTitle}>Production paper details</Text><Pressable onPress={() => setProductionStep("recipe")}><Text style={styles.historyButtonText}>Change recipe</Text></Pressable></View>
+                  <View style={styles.panelHeader}>
+                    <Text style={styles.sectionTitle}>Selected recipe</Text>
+                    <Pressable onPress={() => setProductionStep("recipe")} accessibilityRole="button" accessibilityLabel="Change selected recipe">
+                      <Text style={styles.historyButtonText}>Change recipe</Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.recipeName}>{selectedRecipe.name}</Text>
+                  <Text style={styles.recipeMeta}>Input: {selectedRecipe.issue.name} · PLU {selectedRecipe.issue.code}</Text>
+                  {selectedRecipe.outputs.map(output => (
+                    <Text key={output.code} style={styles.recipeMeta}>Output: {output.name} · PLU {output.code}</Text>
+                  ))}
+                </View>
+
+                <View style={styles.panel}>
+                  <Text style={styles.sectionTitle}>Production paper details</Text>
                   <TextInput style={styles.input} value={paperDate} onChangeText={value => { setPaperDate(value); setSavedPaperId(null); }} placeholder="Production date (YYYY-MM-DD)" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperPlant} onChangeText={value => { setPaperPlant(value); setSavedPaperId(null); }} placeholder="Plant / location" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperStaff} onChangeText={value => { setPaperStaff(value); setSavedPaperId(null); }} placeholder="Staff name" placeholderTextColor={colors.muted} />
