@@ -4,7 +4,8 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../providers/auth-provider";
-import { colors, radius, spacing } from "../theme";
+import { colors, radius, spacing, type } from "../theme";
+import { AlhelliSeal } from "../components/AlhelliSeal";
 
 type Profile = { id: string; item_code: string; product_name: string; unit_price_fils: number; review_status: string; sample_count: number; archived_at: string | null; price_version: number; created_at: string };
 type Recipe = { id: string; name: string; issue_profile_id: string; output_profile_ids: string[]; updated_at?: string };
@@ -111,9 +112,10 @@ export default function RecipeManagerScreen() {
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.top}>
-        <Pressable onPress={() => router.back()} style={styles.back}><Ionicons name="arrow-back" size={20} color={colors.green} /></Pressable>
-        <View style={{ flex: 1 }}><Text style={styles.eyebrow}>ALHELLI • MEAT PRODUCTION</Text><Text style={styles.title}>Recipe Manager</Text></View>
-        <Pressable onPress={() => void load()}><Ionicons name="refresh" size={21} color={colors.green} /></Pressable>
+        <Pressable onPress={() => router.back()} style={styles.back}><Ionicons name="arrow-back" size={18} color={colors.brand}/></Pressable>
+        <AlhelliSeal/>
+        <View style={{flex:1}}><Text style={styles.eyebrow}>ALHELLI  /  RECIPE REGISTER</Text><Text style={styles.title}>Recipe book</Text></View>
+        <Pressable onPress={() => void load()}><Ionicons name="refresh" size={19} color={colors.brand}/></Pressable>
       </View>
       <Text style={styles.description}>Create and manage production recipes using your saved barcode learning profiles, just like the website.</Text>
       {!session?.user ? <View style={styles.panel}><Text style={styles.panelTitle}>Sign in required</Text><Text style={styles.body}>Sign in from the Learning tab with the same account used on the website.</Text></View> : loading ? <ActivityIndicator color={colors.green} /> : (
@@ -178,23 +180,23 @@ export default function RecipeManagerScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 40 },
+  content: { padding: spacing.lg, paddingTop: 20, paddingBottom: 40 },
   top: { flexDirection: "row", alignItems: "center", gap: 12 },
-  back: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
-  eyebrow: { color: colors.green, fontSize: 9, fontWeight: "800", letterSpacing: 1.2 },
-  title: { color: colors.ink, fontSize: 26, fontWeight: "800", marginTop: 3 },
+  back: { width: 30, height: 30, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
+  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1 },
+  title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700", marginTop: 3 },
   description: { color: colors.muted, fontSize: 12, lineHeight: 19, marginTop: 14, marginBottom: 18 },
-  panel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, padding: 14, marginBottom: 11 },
+  panel: { backgroundColor: colors.surface, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderColor: colors.line, borderRadius: 0, padding: 14, marginBottom: 13 },
   panelHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
   emptyState: { alignItems: "center", paddingVertical: 26 },
   recipeIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginRight: 11 },
-  newRecipeButton: { minHeight: 50, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 8, marginTop: 16 },
+  newRecipeButton: { minHeight: 50, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 8, marginTop: 16 },
   stepIndicator: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1, marginTop: 14 },
   backStep: { flexDirection: "row", alignItems: "center", gap: 6 },
   stepActions: { flexDirection: "row", gap: 9, marginTop: 18 },
   secondaryStep: { flex: 1, minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
   secondaryText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
-  nextStep: { flex: 1.5, minHeight: 48, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
+  nextStep: { flex: 1.5, minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
   panelTitle: { color: colors.ink, fontSize: 15, fontWeight: "800" },
   body: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 6, marginBottom: 8 },
   link: { color: colors.green, fontSize: 12, fontWeight: "800" },
@@ -203,11 +205,11 @@ const styles = StyleSheet.create({
   recipeName: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   small: { color: colors.muted, fontSize: 10, marginTop: 3 },
   fieldLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 15, marginBottom: 7 },
-  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 12, color: colors.ink, fontSize: 13, backgroundColor: "#fff" },
+  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 12, color: colors.ink, fontSize: 13, backgroundColor: "#FFFDF7" },
   option: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 11, borderTopWidth: 1, borderTopColor: colors.line },
   optionSelected: { backgroundColor: colors.greenSoft, marginHorizontal: -6, paddingHorizontal: 6, borderRadius: 9 },
   optionName: { color: colors.ink, fontSize: 12, fontWeight: "700" },
-  save: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.green, alignItems: "center", justifyContent: "center", marginTop: 18 },
+  save: { minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", marginTop: 18 },
   saveText: { color: "#fff", fontSize: 13, fontWeight: "800" },
   delete: { alignItems: "center", padding: 12, marginTop: 6 },
   deleteText: { color: colors.danger, fontSize: 12, fontWeight: "700" },
