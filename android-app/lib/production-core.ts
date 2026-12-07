@@ -35,6 +35,7 @@ export type LabelEntry = {
   reviewReason?: string;
   manualEvidence?: boolean;
   matchedProfileId?: string;
+  autoConfirmed?: boolean;
 };
 export type DecodedBarcode = { code: string; barcode: string } | { error: string };
 
@@ -112,7 +113,36 @@ function valuesFromMatch(match: { grams: number; version: ProductionPriceVersion
   };
 }
 
+/** With one saved price version, the encoded total can map to more than
+ * one adjacent weight increment because the printed total is rounded. Choose
+ * the valid increment nearest the exact total/unit-price quotient. */
+function nearestSingleVersionMatch(barcode: string, recipe: ProductionRecipe) {
+  const decoded = decodeBarcode(barcode, recipe);
+  if ("error" in decoded) return null;
+  const versions = recipe.priceVersions[decoded.code] ?? [];
+  if (versions.length !== 1) return null;
+  const matches = enumerateBarcodeCandidates(barcode, recipe);
+  if (!matches.length) return null;
+  const targetGrams = matches[0].total * 1000 / versions[0].unitPriceFils;
+  const ranked = [...matches].sort((a, b) =>
+    Math.abs(a.grams - targetGrams) - Math.abs(b.grams - targetGrams)
+  );
+  if (ranked.length > 1) {
+    const firstDistance = Math.abs(ranked[0].grams - targetGrams);
+    const secondDistance = Math.abs(ranked[1].grams - targetGrams);
+    if (Math.abs(firstDistance - secondDistance) < 1e-7) return null;
+  }
+  return ranked[0];
+}
+
 export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
+  const decoded = decodeBarcode(barcode, recipe);
+  if ("error" in decoded) return { weight: "", unit: "", printed: "", profileId: "" };
+  const versions = recipe.priceVersions[decoded.code] ?? [];
+  if (versions.length === 1) {
+    const match = nearestSingleVersionMatch(barcode, recipe);
+    return match ? valuesFromMatch(match) : { weight: "", unit: "", printed: "", profileId: "" };
+  }
   const matches = enumerateBarcodeCandidates(barcode, recipe);
   return matches.length === 1 ? valuesFromMatch(matches[0]) : { weight: "", unit: "", printed: "", profileId: "" };
 }
@@ -146,6 +176,25 @@ function parseOcrUnitPrice(text: string): number | null {
 export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrText: string) {
   const decoded = decodeBarcode(barcode, recipe);
   if ("error" in decoded) return { weight: "", unit: "", printed: "", profileId: "", matched: false, reason: decoded.error };
+
+  const versions = recipe.priceVersions[decoded.code] ?? [];
+  if (versions.length === 1) {
+    const match = nearestSingleVersionMatch(barcode, recipe);
+    if (!match) {
+      return { weight: "", unit: "", printed: "", profileId: "", matched: false, reason: "The barcode total could not be matched to one valid configured weight increment." };
+    }
+    const detectedWeight = parseOcrWeight(ocrText);
+    const detectedUnit = parseOcrUnitPrice(ocrText);
+    const ocrAgrees = (detectedWeight === null || detectedWeight === match.grams) &&
+      (detectedUnit === null || detectedUnit === match.version.unitPriceFils);
+    return {
+      ...valuesFromMatch(match),
+      matched: true,
+      reason: ocrAgrees
+        ? ""
+        : "This PLU has one saved price profile. Weight and total were calculated from the barcode and that profile, then auto-confirmed. OCR could not fully verify the sticker, so please check it visually."
+    };
+  }
 
   const candidates = enumerateBarcodeCandidates(barcode, recipe);
   if (!candidates.length) {
@@ -233,8 +282,13 @@ export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecip
   if (!inferred.matched || expectedGrams === null || expectedUnit === null || expectedPrinted === null) {
     return { ok: false as const, reason: inferred.reason || entry.reviewReason || "Confirmation blocked: the barcode and detected label values do not identify exactly one saved price version and weight." };
   }
-  if (enteredGrams !== expectedGrams || enteredUnit !== expectedUnit || enteredPrinted !== expectedPrinted) {
-    return { ok: false as const, reason: "Confirmation blocked: the label's weight or price does not match the barcode and detected label information. Correct the label information before confirming." };
+  const hasEnteredWeight = Boolean(String(entry.weight || "").trim());
+  const hasEnteredUnit = Boolean(String(entry.unit || "").trim());
+  const hasEnteredPrinted = Boolean(String(entry.printed || "").trim());
+  if ((hasEnteredWeight && enteredGrams !== expectedGrams) ||
+      (hasEnteredUnit && enteredUnit !== expectedUnit) ||
+      (hasEnteredPrinted && enteredPrinted !== expectedPrinted)) {
+    return { ok: false as const, reason: "Confirmation blocked: the label's weight or price does not match the barcode and saved price profile. Correct the label information before confirming." };
   }
   return { ok: true as const, code: decoded.code, grams: expectedGrams, unit: expectedUnit, printed: expectedPrinted, profileId: inferred.profileId || "", priceIgnored: false };
 }
