@@ -328,8 +328,10 @@ export default function ProductionScreen() {
             continue;
           }
           const isInput = item.result.code === selectedRecipe.issue.code;
+          const singleSavedVersion = (selectedRecipe.priceVersions[item.result.code] ?? []).length === 1;
           const detectedValues = inferOcrValues(item.barcode, selectedRecipe, item.ocrText || "");
           const matched = detectedValues.matched && Boolean(detectedValues.weight && detectedValues.unit && detectedValues.printed);
+          const autoConfirmed = singleSavedVersion && matched;
           const requiresReview = !matched || Boolean(detectedValues.reason);
           additions.push({
             id: String(id++),
@@ -340,13 +342,14 @@ export default function ProductionScreen() {
             matchedProfileId: detectedValues.profileId || undefined,
             ocrText: item.ocrText,
             reviewReason: requiresReview ? detectedValues.reason || "Please review the barcode-based calculation." : undefined,
+            autoConfirmed,
             kind: isInput ? "input" : "normal",
             sheetId,
             sheetColumn: item.column,
             sheetRow: item.row,
             sheetY: item.bounds.y + item.bounds.height / 2,
             sheetOrder: item.scanOrder,
-            confirmed: matched && !requiresReview,
+            confirmed: matched && (autoConfirmed || !requiresReview),
             photoUri: item.photoUri
           });
         }
@@ -503,8 +506,10 @@ export default function ProductionScreen() {
     const decoded = decodeBarcode(barcode, selectedRecipe);
     if ("error" in decoded) { setMessage(decoded.error); return; }
     const isInput = decoded.code === selectedRecipe.issue.code;
+    const singleSavedVersion = (selectedRecipe.priceVersions[decoded.code] ?? []).length === 1;
     const inferred = inferOutputValues(decoded.barcode, selectedRecipe);
     const matched = Boolean(inferred.weight && inferred.unit && inferred.printed);
+    const autoConfirmed = singleSavedVersion && matched;
     const entry: LabelEntry = {
       id: String(nextId),
       barcode: decoded.barcode,
@@ -516,7 +521,10 @@ export default function ProductionScreen() {
       sheetY: nextId,
       sheetOrder: nextId,
       confirmed: matched,
-      reviewReason: matched ? undefined : "Barcode alone does not identify exactly one saved price version and weight. This individual scan has no OCR evidence, so it remains under review."
+      autoConfirmed,
+      reviewReason: matched && autoConfirmed
+        ? "Auto-confirmed using the only saved price profile. Please visually check the sticker when convenient."
+        : matched ? undefined : "Barcode alone does not identify exactly one saved price version and weight. This individual scan remains under review."
     };
     setSavedPaperId(null);
     setEntries(current => [...current, entry]);
@@ -571,6 +579,7 @@ export default function ProductionScreen() {
       matchedProfileId: inferred.matched ? inferred.profileId : undefined,
       manualEvidence: true,
       confirmed: false,
+      autoConfirmed: false,
       reviewReason: inferred.matched ? undefined : inferred.reason
     };
     setEntries(current => current.map(item => item.id === editingId ? updated : item));
@@ -590,7 +599,7 @@ export default function ProductionScreen() {
     // Persist the freshly decoded barcode values before confirming. This also
     // repairs stale values already present in an older in-progress paper.
     setEntries(current => current.map(item => item.id === entry.id
-      ? { ...item, weight: formatKg(validation.grams), unit: formatMoney(validation.unit), printed: formatMoney(validation.printed), matchedProfileId: validation.profileId, kind: validation.code === selectedRecipe.issue.code ? "input" : "normal", confirmed: true }
+      ? { ...item, weight: formatKg(validation.grams), unit: formatMoney(validation.unit), printed: formatMoney(validation.printed), matchedProfileId: validation.profileId, kind: validation.code === selectedRecipe.issue.code ? "input" : "normal", confirmed: true, autoConfirmed: false, reviewReason: undefined }
       : item));
     setSavedPaperId(null);
     setMessage("Weight, unit price and total were written automatically from the barcode's encoded total price. Label confirmed.");
@@ -861,7 +870,9 @@ export default function ProductionScreen() {
                             </View>
                             <Text style={[styles.labelStatus, entry.confirmed ? styles.labelConfirmed : styles.labelPending]}>
                               {entry.confirmed
-                                ? "Confirmed for production"
+                                ? entry.autoConfirmed
+                                  ? "Auto-confirmed · Single saved price profile"
+                                  : "Confirmed for production"
                                 : !check.ok
                                   ? "Under Review · Verification failed"
                                   : entry.reviewReason
@@ -871,9 +882,12 @@ export default function ProductionScreen() {
                                       : "Unconfirmed · Values not detected"}
                             </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
+                            {entry.autoConfirmed && Boolean(entry.reviewReason) && <Text style={styles.helper}>
+                              One saved price profile and the encoded barcode total produced a unique calculated result, so this label was confirmed automatically. OCR could not fully verify the print; please check the sticker visually.
+                            </Text>}
                             {!entry.confirmed && <Text style={styles.helper}>
                               {check.ok && entry.reviewReason
-                                ? "OCR could not reliably read this sticker, but the barcode and saved recipe produced one valid result. Check the printed label once, then confirm."
+                                ? "The barcode and saved recipe produced one valid result. Check the printed label once, then confirm."
                                 : "Weight, unit price and total are checked against the encoded barcode price and saved recipe. Any unresolved mismatch stays Under Review."}
                             </Text>}
                             {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
