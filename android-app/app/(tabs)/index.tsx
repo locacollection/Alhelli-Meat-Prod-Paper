@@ -17,8 +17,8 @@ export default function HomeScreen() {
         <View style={styles.status}><View style={styles.statusDot} /><Text style={styles.statusText}>Ready</Text></View>
       </View>
       <View style={styles.welcome}>
-        <Text style={styles.welcomeTitle}>Good morning</Text>
-        <Text style={styles.welcomeText}>What would you like to work on?</Text>
+        <Text style={styles.welcomeTitle}>Welcome back</Text>
+        <Text style={styles.welcomeText}>Your production workspace is ready.</Text>
       </View>
       <Pressable onPress={() => router.push("/(tabs)/production" as any)} style={({ pressed }) => [styles.hero, pressed && styles.pressed]}>
         <View style={styles.heroCopy}>
@@ -92,7 +92,7 @@ const styles = StyleSheet.create({
   footerCopy: { flex: 1 },
   footerTitle: { color: colors.green, fontSize: 11, fontWeight: "800" },
   footerText: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
-  otaLiveCard: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 18, padding: 13, borderRadius: radius.md, borderWidth: 1, borderColor: "#B8D4C3", backgroundColor: "#EAF3ED" },
+  otaLiveCard: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 18, padding: 13, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: "#263B31" },
   otaLiveIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
   otaLiveCopy: { flex: 1, gap: 3 },
   otaLiveHeading: { flexDirection: "row", alignItems: "center", gap: 7 },
