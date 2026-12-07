@@ -1255,7 +1255,7 @@ const styles = StyleSheet.create({
   notice: { backgroundColor: colors.amberSoft, padding: 16, borderRadius: radius.lg },
   noticeTitle: { color: colors.ink, fontWeight: "700", fontSize: 14 },
   input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 12, color: colors.ink, fontSize: 14, marginTop: 9, backgroundColor: "#FFFDF7" },
-  primaryButton: { minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, marginTop: 12 }
+  primaryButton: { minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, marginTop: 12 },
   primaryText: { color: "#fff", fontWeight: "700", fontSize: 14 },
   recipeList: { gap: 8 },
   homeHeroIcon: { width: 58, height: 58, borderRadius: 18, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 16 },
