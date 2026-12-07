@@ -927,7 +927,7 @@ export default function LearningScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingTop: 58, paddingBottom: 36 },
+  content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 36 },
   eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginBottom: 22 },
   headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   icon: { width: 54, height: 54, borderRadius: 17, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 18 },
@@ -948,7 +948,7 @@ const styles = StyleSheet.create({
   choiceActive: { backgroundColor: colors.greenSoft, borderColor: colors.green },
   choiceText: { color: colors.muted, fontSize: 12, fontWeight: "700" },
   choiceTextActive: { color: colors.green },
-  title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.5 },
+  title: { color: colors.ink, fontSize: 26, lineHeight: 32, fontWeight: "800", letterSpacing: -0.5 },
   description: { color: colors.muted, fontSize: 14, lineHeight: 22, marginTop: 10, marginBottom: 22 },
   summary: { flexDirection: "row", alignItems: "center", padding: 17, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, marginBottom: 25 },
   summaryCell: { flex: 1, alignItems: "center" },
@@ -957,7 +957,7 @@ const styles = StyleSheet.create({
   summaryDivider: { width: 1, height: 38, backgroundColor: colors.line },
   sectionTitle: { color: colors.ink, fontSize: 19, fontWeight: "700" },
   sectionSub: { color: colors.muted, fontSize: 12, marginTop: 5, marginBottom: 13 },
-  profileCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, padding: 15, marginBottom: 11 },
+  profileCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, padding: 14, marginBottom: 10 },
   priceVersionList: { marginTop: 12, gap: 6 },
   priceVersionOption: { flexDirection: "row", alignItems: "center", paddingHorizontal: 11, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
   priceVersionOptionSelected: { borderColor: colors.green, backgroundColor: colors.greenSoft },
