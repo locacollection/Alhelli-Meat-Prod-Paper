@@ -296,13 +296,13 @@ export default function BarcodeTesterScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  content: { padding: spacing.lg, paddingTop: 56, paddingBottom: 42 },
+  content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 42 },
   eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.4, marginBottom: 20 },
   heading: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 22 },
   icon: { width: 48, height: 48, borderRadius: 15, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
-  title: { color: colors.ink, fontSize: 24, fontWeight: "700" },
+  title: { color: colors.ink, fontSize: 26, fontWeight: "800" },
   description: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 3 },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.lg, padding: 16, marginBottom: 14 },
+  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderRadius: radius.md, padding: 15, marginBottom: 12 },
   panelTitle: { color: colors.ink, fontSize: 16, fontWeight: "700" },
   body: { color: colors.muted, fontSize: 12, lineHeight: 18 },
   input: { minHeight: 49, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 13, color: colors.ink, fontSize: 16, backgroundColor: "#fff", marginTop: 12 },
