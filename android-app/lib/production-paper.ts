@@ -33,12 +33,8 @@ export function buildProductionPaperPayload(
   if (totals.finishedGrams <= 0) {
     throw new Error("The paper needs at least one confirmed finished-product label.");
   }
-  if (
-    totals.issueGrams !== totals.finishedGrams + totals.wastageGrams ||
-    totals.pairedOutputGrams !== totals.finishedGrams ||
-    totals.balanceGrams !== 0
-  ) {
-    throw new Error("Production paper cannot be saved: total input weight must exactly equal all finished output products combined plus wastage.");
+  if (totals.issueGrams !== totals.pairedOutputGrams + totals.wastageGrams) {
+    throw new Error("Paired input weight must equal its paired output weight plus wastage.");
   }
   const mincedOutput = recipe.outputs.find(output => /minced/i.test(output.name));
   const bonelessOutput = recipe.outputs.find(output => /without bone|boneless/i.test(output.name));
