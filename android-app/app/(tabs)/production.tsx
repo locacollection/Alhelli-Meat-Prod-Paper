@@ -236,10 +236,10 @@ export default function ProductionScreen() {
       // input profile has verified output profiles with the same product family,
       // expose any missing input/output combination as a derived recipe option.
       // This is read-only: no profile or recipe rows are created or modified.
-      const cleanProductName = (name: string) => String(name || "").replace(/\\s*\\([^)]*\\)\\s*$/, "").trim();
+      const cleanProductName = (name: string) => String(name || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
       const productFamily = (name: string) => cleanProductName(name)
-        .replace(/\\s+(?:with|without)\\s+bone$/i, "")
-        .replace(/\\s+minced$/i, "")
+        .replace(/\s+(?:with|without)\s+bone$/i, "")
+        .replace(/\s+minced$/i, "")
         .trim()
         .toLocaleLowerCase();
       const verifiedProfiles = profiles.filter(profile =>
