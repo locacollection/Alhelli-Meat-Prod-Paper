@@ -46,7 +46,14 @@ export default function HomeScreen() {
         <View style={styles.footerIcon}><Ionicons name="shield-checkmark-outline" size={17} color={colors.green} /></View>
         <View style={styles.footerCopy}><Text style={styles.footerTitle}>Connected workspace</Text><Text style={styles.footerText}>Your existing production and barcode records remain in place.</Text></View>
       </View>
-      <View style={styles.build}><Ionicons name="cloud-done-outline" size={13} color={colors.muted} /><Text style={styles.buildText}>APP VERSION · {otaCommit}</Text></View>
+      <View style={styles.otaLiveCard}>
+        <View style={styles.otaLiveIcon}><Ionicons name="cloud-done" size={18} color="#FFFFFF" /></View>
+        <View style={styles.otaLiveCopy}>
+          <View style={styles.otaLiveHeading}><View style={styles.otaLiveDot} /><Text style={styles.otaLiveTitle}>{otaCommit === "LOCAL BUILD" ? "LOCAL BUILD" : "OTA LIVE"}</Text></View>
+          <Text style={styles.otaLiveCommit}>COMMIT · {otaCommit}</Text>
+          <Text style={styles.otaLiveHint}>{otaCommit === "LOCAL BUILD" ? "This app was not launched from a published OTA bundle." : "Published production update · Android"}</Text>
+        </View>
+      </View>
     </ScrollView>
   );
 }
@@ -85,7 +92,13 @@ const styles = StyleSheet.create({
   footerCopy: { flex: 1 },
   footerTitle: { color: colors.green, fontSize: 11, fontWeight: "800" },
   footerText: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
-  build: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 6, marginTop: 17 },
-  buildText: { color: colors.muted, fontSize: 9, fontWeight: "700", letterSpacing: 0.7 },
+  otaLiveCard: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 18, padding: 13, borderRadius: radius.md, borderWidth: 1, borderColor: "#B8D4C3", backgroundColor: "#EAF3ED" },
+  otaLiveIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.green, alignItems: "center", justifyContent: "center" },
+  otaLiveCopy: { flex: 1, gap: 3 },
+  otaLiveHeading: { flexDirection: "row", alignItems: "center", gap: 7 },
+  otaLiveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#23834F" },
+  otaLiveTitle: { color: colors.green, fontSize: 11, fontWeight: "900", letterSpacing: 1 },
+  otaLiveCommit: { color: colors.ink, fontSize: 12, fontWeight: "800", letterSpacing: 0.5 },
+  otaLiveHint: { color: colors.muted, fontSize: 9, lineHeight: 13 },
   pressed: { opacity: 0.84, transform: [{ scale: 0.99 }] }
 });
