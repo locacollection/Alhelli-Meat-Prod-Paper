@@ -63,8 +63,8 @@ export default function LearningScreen() {
   const [password, setPassword] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
-  const [showTrainingProfiles, setShowTrainingProfiles] = useState(false);
-  const [showValidatedProfiles, setShowValidatedProfiles] = useState(false);
+  const [showTrainingProfiles, setShowTrainingProfiles] = useState(true);
+  const [showValidatedProfiles, setShowValidatedProfiles] = useState(true);
   const [creating, setCreating] = useState(false);
   const [newCode, setNewCode] = useState("");
   const [newName, setNewName] = useState("");
@@ -682,8 +682,8 @@ export default function LearningScreen() {
             </>
           ) : (
             <>
-              {renderCreateProfileSection()}
-              <Text style={styles.sectionSub}>Open a validated profile or continue training a saved one.</Text>
+              {!selectedId && renderCreateProfileSection()}
+              {selectedId ? <Pressable onPress={() => { setSelectedId(""); setShowNewPrice(false); setShowSavedExamples(false); setTrainingCodes([]); setTrainingPhotos([]); }} style={styles.backToProfiles}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.backToProfilesText}>Back to product register</Text></Pressable> : <Text style={styles.sectionSub}>Choose a product to open its price register and training history.</Text>}
               {[
                 { title: "Verified Barcode Samples", groups: validatedGroups },
                 { title: "Profiles in Training", groups: trainingGroups }
@@ -709,7 +709,7 @@ export default function LearningScreen() {
                       <Ionicons name={showTrainingProfiles ? "chevron-up" : "chevron-down"} size={20} color={colors.green} />
                     </Pressable>
                   )}
-                  {(section.title === "Verified Barcode Samples" ? showValidatedProfiles : showTrainingProfiles) && section.groups.map(group => {
+                  {(section.title === "Verified Barcode Samples" ? showValidatedProfiles : showTrainingProfiles) && section.groups.filter(group => !selectedId || group.profiles.some(item => item.id === selectedId)).map(group => {
                 const profile = group.profiles.find(item => item.id === selectedId)
                   ?? [...group.profiles].reverse().find(item => item.review_status === "validated")
                   ?? group.profiles[group.profiles.length - 1];
@@ -717,14 +717,14 @@ export default function LearningScreen() {
                 const count = group.profiles.reduce((sum, version) => sum + examples.filter(example => example.profile_id === version.id).length, 0);
                 return (
                   <View key={group.key} style={[styles.profileCard, active && styles.profileSelected]}>
-                    <Pressable onPress={() => { setSelectedId(current => group.profiles.some(item => item.id === current) ? "" : profile.id); setShowNewPrice(false); setShowSavedExamples(false); }} style={styles.profileTop}>
+                    <Pressable onPress={() => { setSelectedId(profile.id); setShowNewPrice(false); setShowSavedExamples(false); }} style={styles.profileTop}>
                       <View style={styles.productIcon}><Ionicons name="pricetag-outline" size={19} color={colors.green} /></View>
                       <View style={styles.profileNameWrap}>
                         <Text style={styles.productName}>{group.name}</Text>
                         <Text style={styles.productCode}>PLU {group.item_code} · {group.profiles.length} price version{group.profiles.length === 1 ? "" : "s"}</Text>
                       </View>
                       <View style={styles.openProfileAction}>
-                        <Text style={styles.openProfileActionText}>{active ? "Close" : "Open"}</Text>
+                        <Text style={styles.openProfileActionText}>{active ? "Viewing" : "Open"}</Text>
                         <Ionicons name={active ? "chevron-up" : "chevron-forward"} size={16} color={colors.green} />
                       </View>
                     </Pressable>
