@@ -185,6 +185,7 @@ export default function ProductionScreen() {
           .order("product_name"),
         supabase.from("meat_production_recipes")
           .select("id,name,issue_profile_id,output_profile_ids")
+          .eq("owner_id", session.user.id)
           .order("updated_at", { ascending: false })
       ]);
       if (profileResult.error) throw profileResult.error;
