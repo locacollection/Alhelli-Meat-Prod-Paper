@@ -133,8 +133,8 @@ export default function ProductionHistoryScreen() {
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas }, content: { padding: spacing.lg, paddingTop: 24, paddingBottom: 40 },
   back: { flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 24 }, backText: { color: colors.ink, fontSize: 13, fontWeight: "600" },
-  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.3, marginBottom: 12 },
-  title: { color: colors.ink, fontSize: 27, fontWeight: "700", letterSpacing: -0.5 }, subtitle: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 8, marginBottom: 22 },
+  eyebrow: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1.2, marginBottom: 7 },
+  title: { color: colors.ink, fontSize: 26, fontWeight: "800", letterSpacing: -0.5 }, subtitle: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 8, marginBottom: 22 },
   loading: { alignItems: "center", gap: 10, padding: 35 }, muted: { color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: "center" },
   empty: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 25, alignItems: "center", gap: 10 },
   emptyTitle: { color: colors.ink, fontSize: 15, fontWeight: "700" }, error: { padding: 15, backgroundColor: colors.surface, borderRadius: radius.md, gap: 8 }, errorText: { color: colors.danger }, retry: { color: colors.green, fontWeight: "700" },
