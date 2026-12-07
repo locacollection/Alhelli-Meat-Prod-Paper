@@ -1,0 +1,23 @@
+import { StyleSheet, Text, View } from "react-native";
+type Props = { size?: "small" | "large"; inverted?: boolean };
+export function AlhelliSeal({ size = "small", inverted = false }: Props) {
+  return <View style={[styles.seal,size==="large"&&styles.large,inverted&&styles.inverted]}>
+    <View style={[styles.inner,inverted&&styles.innerInverted]}>
+      <Text style={[styles.initials,size==="large"&&styles.largeInitials,inverted&&styles.invertedText]}>AH</Text>
+      <View style={[styles.rule,inverted&&styles.ruleInverted]}/>
+      <Text style={[styles.caption,size==="large"&&styles.largeCaption,inverted&&styles.invertedText]}>MEAT</Text>
+    </View>
+  </View>;
+}
+const styles=StyleSheet.create({
+ seal:{width:42,height:42,borderWidth:1,borderColor:"#974C38",padding:3,backgroundColor:"transparent"},
+ large:{width:58,height:58,padding:4},inverted:{borderColor:"#F0EBDD"},
+ inner:{flex:1,alignItems:"center",justifyContent:"center",borderWidth:1,borderColor:"#974C38"},
+ innerInverted:{borderColor:"#F0EBDD"},
+ initials:{color:"#974C38",fontFamily:"Georgia",fontSize:15,fontWeight:"700",lineHeight:17},
+ largeInitials:{fontSize:21,lineHeight:24},
+ caption:{color:"#974C38",fontSize:5,fontWeight:"900",letterSpacing:1.1,marginTop:1},
+ largeCaption:{fontSize:6,letterSpacing:1.4},
+ rule:{width:"58%",height:1,backgroundColor:"#974C38",marginTop:1},
+ ruleInverted:{backgroundColor:"#F0EBDD"},invertedText:{color:"#F0EBDD"}
+});
