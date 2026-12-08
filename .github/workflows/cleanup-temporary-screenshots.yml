@@ -38,7 +38,7 @@ jobs:
                 walk(full);
                 continue;
               }
-              const match = entry.name.match(/^(\d{13})_[a-f0-9-]+(?:_\d+\.[a-z0-9]+|\.json)$/i);
+              const match = entry.name.match(/^(\d{13})_[a-f0-9-]+(?:_\d+\.[a-z0-9]+|_video_\d+\.[a-z0-9]+|\.json)$/i);
               if (match && Number(match[1]) <= now) {
                 fs.rmSync(full, { force: true });
                 removed++;
