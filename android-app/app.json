@@ -3,10 +3,13 @@
     "name": "Alhelli Meat Production",
     "slug": "faizan-2",
     "scheme": "alhellimeat",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
     "updates": {
       "requestHeaders": {
         "expo-channel-name": "production"
@@ -17,7 +20,7 @@
     },
     "android": {
       "package": "com.alhelli.meatproduction",
-      "versionCode": 3,
+      "versionCode": 4,
       "permissions": [
         "CAMERA"
       ],
