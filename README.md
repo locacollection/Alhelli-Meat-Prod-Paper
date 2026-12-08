@@ -30,9 +30,10 @@ The Supabase integration is OPTIONAL and cloud saving is never automatic.
 
 ## Temporary screenshot reference board
 
-Open `screenshot-board.html` from the website navigation to upload UI screenshots for review. The board uses the existing staff Supabase sign-in, stores images in a private Storage bucket, and restricts each user to their own uploads with Row Level Security. Each image expires after 7 days; expired objects and records are cleaned up the next time that user opens the board. Use **Copy link for ChatGPT** to create a private signed image URL that is valid for 24 hours, then paste that link into the ChatGPT conversation. Do not upload passwords, customer details, or other sensitive information.
+Open `screenshot-board.html` from the website navigation to upload reference images and videos. The board uses a repository-scoped GitHub fine-grained token held only in the browser tab. Photos are stored in the `screenshots/` folder (up to 10 per entry, 15 MB each). Videos are stored as assets in the `temporary-media-board` GitHub Release (up to 3 per entry, 120 MB each; MP4, MOV, WEBM). Entries expire after 7 days. The scheduled cleanup workflow removes expired photo files, metadata and GitHub Release video assets. Use **Copy links for ChatGPT** to copy public media URLs.
 
-The screenshot board database and private Storage policies are defined in `supabase/reference-screenshots.sql` and have already been applied to the linked Supabase project.
+**Privacy:** media uploaded to this board is publicly accessible while present. Deleting an image from the current branch does not remove copies from Git history, forks, caches or downloads. Do not upload confidential, customer, employee or personal media.
+
 
 ## GitHub Pages
 In the repository, go to **Settings > Pages > Build and deployment**, choose **Deploy from a branch**, select \`main\` and \`/(root)\`, and save.
