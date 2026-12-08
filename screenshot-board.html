@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#183c32"><meta name="description" content="Temporary screenshot reference board stored in the GitHub repository.">
 <title>Screenshot Reference Board | Meat Production</title>
-<link rel="stylesheet" href="scanner.css?v=screenshot-board-4"><link rel="stylesheet" href="screenshot-board.css?v=screenshot-board-4">
+<link rel="stylesheet" href="scanner.css?v=screenshot-board-5"><link rel="stylesheet" href="screenshot-board.css?v=screenshot-board-5">
 </head><body>
 <header class="site-head noprint"><div class="container header-row">
 <div class="brand"><div class="brandmark">MP</div><div><strong>Meat Production</strong><small>Screenshot Reference Board</small></div></div>
@@ -12,7 +12,7 @@
 <main class="container screenshot-page">
 <section class="panel screenshot-intro"><div class="screenshot-kicker">TEMPORARY WORKSPACE</div><h1>Screenshot Reference Board</h1>
 <p>Upload screenshots directly into the website's GitHub repository. Images, videos and notes appear here so they can be opened from the repository when you ask ChatGPT to inspect them.</p>
-<div class="screenshot-rules"><span>Stored in repository: screenshots/</span><span>Auto-cleanup after 7 days</span><span>Up to 10 photos (15 MB each) and 3 videos (25 MB each) per entry</span></div>
+<div class="screenshot-rules"><span>Stored in repository: screenshots/</span><span>Auto-cleanup after 7 days</span><span>Up to 10 photos (15 MB each) and 3 videos (120 MB each) per entry</span></div>
 <p class="screenshot-warning"><strong>Public repository notice:</strong> uploaded images and videos are publicly accessible while present. Deleting them from the latest version does not erase copies from Git history, forks, caches or prior downloads. Do not upload confidential or personal images.</p></section>
 <section class="panel screenshot-upload-panel"><div class="section-top"><div><h2>Repository access</h2><p class="fineprint">Create a GitHub fine-grained personal access token for this repository only, with Contents: Read and write. The token is used only in this browser tab and is never saved or sent to another service.</p></div></div>
 <label class="screenshot-token-label">GitHub fine-grained token<input id="githubToken" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" aria-describedby="tokenHelp"></label><p id="tokenHelp" class="fineprint">GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens. Select only locacollection/Alhelli-Meat-Prod-Paper and grant Contents read/write.</p>
@@ -23,13 +23,13 @@
 <label>What should I look at?<textarea id="screenshotNotes" maxlength="2000" rows="3" placeholder="Describe the issue, point to the area, or explain what you expected to happen."></textarea></label>
 <label class="screenshot-file-label" for="screenshotFile"><span class="screenshot-file-icon" aria-hidden="true">＋</span><span><strong id="screenshotFileName">Choose photos</strong><small>Up to 10 PNG, JPG, WEBP or GIF images · 15 MB each</small></span><input id="screenshotFile" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden></label>
 <div id="screenshotSelectedFiles" class="screenshot-selected-files" aria-live="polite"></div>
-<label class="screenshot-file-label" for="screenshotVideoFile"><span class="screenshot-file-icon" aria-hidden="true">▶</span><span><strong id="screenshotVideoFileName">Choose videos</strong><small>Up to 3 MP4, MOV or WEBM clips · 25 MB each</small></span><input id="screenshotVideoFile" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" multiple hidden></label>
+<label class="screenshot-file-label" for="screenshotVideoFile"><span class="screenshot-file-icon" aria-hidden="true">▶</span><span><strong id="screenshotVideoFileName">Choose videos</strong><small>Up to 3 MP4, MOV or WEBM clips · 120 MB each</small></span><input id="screenshotVideoFile" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" multiple hidden></label>
 <div id="screenshotSelectedVideos" class="screenshot-selected-files" aria-live="polite"></div>
 <div class="screenshot-upload-actions"><button id="screenshotUploadButton" class="btn" type="submit" disabled>Upload to GitHub</button><span id="screenshotUploadStatus" class="screenshot-status" role="status" aria-live="polite"></span></div>
 </form></section>
-<section id="screenshotGalleryPanel" class="panel screenshot-gallery-panel"><div class="section-top screenshot-gallery-head"><div><h2>Repository screenshots</h2><p id="screenshotGalleryInfo" class="fineprint">Connect with a GitHub token to upload or delete entries. Existing public entries are listed below.</p></div><button id="refreshScreenshots" class="mini" type="button">Refresh</button></div>
+<section id="screenshotGalleryPanel" class="panel screenshot-gallery-panel"><div class="section-top screenshot-gallery-head"><div><h2>Repository media</h2><p id="screenshotGalleryInfo" class="fineprint">Connect with a GitHub token to upload or delete entries. Existing public entries are listed below.</p></div><button id="refreshScreenshots" class="mini" type="button">Refresh</button></div>
 <div id="screenshotGallery" class="screenshot-gallery"></div><p id="screenshotGalleryStatus" class="screenshot-status" role="status" aria-live="polite"></p></section>
 </main>
 <dialog id="screenshotPreviewDialog" class="screenshot-preview-dialog" aria-labelledby="screenshotPreviewTitle"><div class="screenshot-preview-head"><div><h2 id="screenshotPreviewTitle">Screenshot</h2><p id="screenshotPreviewNotes"></p></div><button id="screenshotPreviewClose" class="mini" type="button">Close</button></div><img id="screenshotPreviewImage" alt="Uploaded screenshot reference"><video id="screenshotPreviewVideo" controls playsinline preload="metadata" hidden></video></dialog>
-<script src="screenshot-board.js?v=screenshot-board-4"></script>
+<script src="screenshot-board.js?v=screenshot-board-5"></script>
 </body></html>
