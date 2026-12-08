@@ -21,7 +21,10 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - name: Remove expired screenshot files
+      - name: Remove expired screenshot and video references
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
           node <<'NODE'
@@ -29,25 +32,54 @@ jobs:
           const path = require('path');
           const root = path.join(process.cwd(), 'screenshots');
           const now = Date.now();
+          const repository = process.env.GITHUB_REPOSITORY;
+          const token = process.env.GITHUB_TOKEN;
           let removed = 0;
-          function walk(dir) {
+          async function deleteReleaseAsset(assetId) {
+            const response = await fetch(`https://api.github.com/repos/${repository}/releases/assets/${assetId}`, {
+              method: 'DELETE',
+              headers: {
+                'Accept': 'application/vnd.github+json',
+                'Authorization': `Bearer ${token}`,
+                'X-GitHub-Api-Version': '2022-11-28'
+              }
+            });
+            if (response.status !== 204 && response.status !== 404) {
+              throw new Error(`Could not delete expired release asset ${assetId}: HTTP ${response.status} ${await response.text()}`);
+            }
+            console.log('Removed expired GitHub Release video asset:', assetId);
+          }
+          async function walk(dir) {
             if (!fs.existsSync(dir)) return;
             for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
               const full = path.join(dir, entry.name);
               if (entry.isDirectory()) {
-                walk(full);
+                await walk(full);
                 continue;
               }
-              const match = entry.name.match(/^(\d{13})_[a-f0-9-]+(?:_\d+\.[a-z0-9]+|_video_\d+\.[a-z0-9]+|\.json)$/i);
-              if (match && Number(match[1]) <= now) {
-                fs.rmSync(full, { force: true });
-                removed++;
-                console.log('Removed expired screenshot file:', path.relative(process.cwd(), full));
+              if (!entry.name.endsWith('.json')) continue;
+              let record;
+              try { record = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { continue; }
+              if (!record.expires_at || Date.parse(record.expires_at) > now) continue;
+              for (const video of (record.videos || [])) {
+                if (video && typeof video === 'object' && video.asset_id) {
+                  await deleteReleaseAsset(video.asset_id);
+                }
+              }
+              const prefix = entry.name.slice(0, -5);
+              for (const candidate of fs.readdirSync(dir)) {
+                if (candidate === entry.name || candidate.startsWith(prefix + '_')) {
+                  fs.rmSync(path.join(dir, candidate), { recursive: true, force: true });
+                  removed++;
+                  console.log('Removed expired media reference:', path.relative(process.cwd(), path.join(dir, candidate)));
+                }
               }
             }
           }
-          walk(root);
-          console.log('Expired screenshot files removed:', removed);
+          (async () => {
+            await walk(root);
+            console.log('Expired screenshot/video files and metadata removed:', removed);
+          })().catch(error => { console.error(error); process.exitCode = 1; });
           NODE
       - name: Commit cleanup
         run: |
