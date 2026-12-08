@@ -55,15 +55,17 @@ jobs:
             if (releaseResponse.status === 404) return;
             if (!releaseResponse.ok) throw new Error(`Could not list temporary media release: HTTP ${releaseResponse.status}`);
             const release = await releaseResponse.json();
+            const allAssets = [];
             for (let page = 1; page <= 10; page++) {
               const response = await fetch(`https://api.github.com/repos/${repository}/releases/${release.id}/assets?per_page=100&page=${page}`, { headers: apiHeaders });
               if (!response.ok) throw new Error(`Could not list release assets: HTTP ${response.status}`);
               const assets = await response.json();
-              for (const asset of assets) {
-                const match = asset.name.match(/^(\d{13})_[a-f0-9-]+_video_\d+\./i);
-                if (match && Number(match[1]) <= now) await deleteReleaseAsset(asset.id);
-              }
+              allAssets.push(...assets);
               if (assets.length < 100) break;
+            }
+            for (const asset of allAssets) {
+              const match = asset.name.match(/^(\d{13})_[a-f0-9-]+_video_\d+\./i);
+              if (match && Number(match[1]) <= now) await deleteReleaseAsset(asset.id);
             }
           }
           async function removeExpiredMetadata(dir) {
