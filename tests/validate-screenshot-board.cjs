@@ -19,13 +19,16 @@ for (const marker of [
   'api.github.com',
   'raw.githubusercontent.com',
   'MAX_IMAGE_BYTES=15*1024*1024',
-  'MAX_VIDEO_BYTES=25*1024*1024',
+  'MAX_VIDEO_BYTES=120*1024*1024',
   'MAX_IMAGES=10',
   'MAX_VIDEOS=3',
   'RETENTION_DAYS=7',
   'Copy links for ChatGPT',
   'screenshotVideoFile',
   'record.videos',
+  'MEDIA_RELEASE_TAG',
+  'uploadReleaseVideo',
+  'deleteReleaseVideo',
 ]) {
   assert.ok(js.includes(marker), "Missing GitHub screenshot behavior: " + marker);
 }
@@ -41,7 +44,8 @@ for (const marker of [
   'workflow_dispatch:',
   'permissions:',
   'contents: write',
-  'Expired screenshot files removed'
+  'Expired screenshot/video files and metadata removed',
+  '/releases/assets/'
 ]) assert.ok(cleanup.includes(marker), "Missing expiry cleanup workflow: " + marker);
 
 console.log("GitHub screenshot board checks passed.");
