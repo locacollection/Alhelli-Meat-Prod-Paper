@@ -29,3 +29,8 @@ The ML Kit still-image barcode scanner uses native Android code. Expo Go is not 
 - A successful TypeScript workflow check does not replace an Android native build or physical-device test. Those remain required before operational use.
 
 The Android release workflow runs a standalone release APK build on pushes to the android-native-app branch.
+
+
+## Temporary Media in the Android app
+
+Open **Settings → Temporary Media** to upload screenshots and videos for sharing with ChatGPT. This is a separate workspace and does not attach files to production papers or production records. It reuses the existing temporary GitHub media store on the website repository's `main` branch; it does not change Supabase tables or storage. Uploads are publicly accessible while stored, so do not upload confidential workplace media. Photos are limited to 15 MB each and videos to 120 MB each (up to 10 photos and 3 videos per entry). Media is scheduled for seven-day cleanup. A fine-grained GitHub token with Contents read/write access is required and is held in app memory only.
