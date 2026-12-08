@@ -18,10 +18,14 @@ for (const marker of [
 for (const marker of [
   'api.github.com',
   'raw.githubusercontent.com',
-  'MAX_BYTES=15*1024*1024',
-  'MAX_FILES=10',
+  'MAX_IMAGE_BYTES=15*1024*1024',
+  'MAX_VIDEO_BYTES=25*1024*1024',
+  'MAX_IMAGES=10',
+  'MAX_VIDEOS=3',
   'RETENTION_DAYS=7',
   'Copy links for ChatGPT',
+  'screenshotVideoFile',
+  'record.videos',
 ]) {
   assert.ok(js.includes(marker), "Missing GitHub screenshot behavior: " + marker);
 }
