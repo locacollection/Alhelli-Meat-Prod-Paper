@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useState} from "react";
+import {router} from "expo-router";
 import {ActivityIndicator,Alert,Image,Linking,Pressable,ScrollView,Share,StyleSheet,Text,TextInput,View} from "react-native";
 import {Ionicons} from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -41,7 +42,7 @@ export default function TemporaryMediaScreen(){
  function url(path:string){return "https://raw.githubusercontent.com/"+REPO+"/"+BRANCH+"/"+path.split("/").map(encodeURIComponent).join("/");}
  async function share(entry:Entry){const links=[...(entry.files||[]).map((p,i)=>"Photo "+(i+1)+": "+url(p)),...(entry.videos||[]).map((v,i)=>"Video "+(i+1)+": "+(typeof v==="string"?url(v):v.url))];await Share.share({message:"Temporary media: "+entry.title+(entry.notes?"\n"+entry.notes:"")+"\n"+links.join("\n")});}
  return <ScrollView style={s.page} contentContainerStyle={s.content}>
-  <View style={s.top}><Pressable onPress={()=>Linking.openURL("alhellimeat://")}><Ionicons name="arrow-back" size={20} color={colors.ink}/></Pressable><View style={{flex:1}}><Text style={s.kicker}>ALHELLI  /  PRIVATE WORKSPACE</Text><Text style={s.title}>Temporary Media</Text></View><Ionicons name="images-outline" size={24} color={colors.brand}/></View>
+  <View style={s.top}><Pressable onPress={()=>router.back()}><Ionicons name="arrow-back" size={20} color={colors.ink}/></Pressable><View style={{flex:1}}><Text style={s.kicker}>ALHELLI  /  PRIVATE WORKSPACE</Text><Text style={s.title}>Temporary Media</Text></View><Ionicons name="images-outline" size={24} color={colors.brand}/></View>
   <Text style={s.intro}>A separate place to share screenshots and videos with ChatGPT. Nothing here is attached to production papers or saved production records.</Text>
   <View style={s.warning}><Ionicons name="information-circle-outline" size={18} color={colors.amber}/><Text style={s.warningText}>Uploaded media is publicly accessible on GitHub while stored. Do not upload confidential workplace footage. Items are scheduled to expire after 7 days.</Text></View>
   <Text style={s.section}>01  /  REPOSITORY ACCESS</Text>
