@@ -1,4 +1,5 @@
 import {useState} from "react";
+import {router} from "expo-router";
 import {Alert,Pressable,ScrollView,StyleSheet,Text,View} from "react-native";
 import {Ionicons} from "@expo/vector-icons";
 import {useAuth} from "../../providers/auth-provider";
@@ -15,6 +16,8 @@ return <ScrollView style={styles.page} contentContainerStyle={styles.content} sh
 <View style={styles.themeCopy}><Text style={styles.themeName}>Butcher's Ledger</Text><Text style={styles.themeMeta}>CURRENT DESIGN  /  PAPER & INK</Text></View><Text style={styles.active}>IN USE</Text></View>
 <Text style={styles.themeDescription}>A practical shop-floor interface inspired by printed stock books, old labels and handwritten records.</Text>
 <View style={styles.savedRow}><Ionicons name="bookmark-outline" size={15} color={colors.brand}/><Text style={styles.savedText}>Classic Light palette preserved separately</Text></View></View>
+<View style={styles.sectionHead}><Text style={styles.sectionTitle}>Temporary workspace</Text><Text style={styles.sectionNo}>02</Text></View>
+<View style={styles.infoSheet}><View style={styles.connectionHead}><Ionicons name="images-outline" size={20} color={colors.brand}/><View style={styles.themeCopy}><Text style={styles.themeName}>Temporary Media</Text><Text style={styles.themeMeta}>PHOTOS & VIDEOS FOR CHATGPT</Text></View></View><Text style={styles.themeDescription}>A separate temporary space for screenshots and videos. Media is not attached to production papers or saved production records.</Text><Pressable style={styles.signOut} onPress={()=>router.push("/temporary-media")}><Ionicons name="cloud-upload-outline" size={17} color={colors.brand}/><Text style={[styles.signOutText,{color:colors.brand}]}>Open Temporary Media</Text></Pressable></View>
 <View style={styles.sectionHead}><Text style={styles.sectionTitle}>Connection</Text><Text style={styles.sectionNo}>02</Text></View>
 <View style={styles.infoSheet}><View style={styles.connectionHead}><Ionicons name="cloud-outline" size={20} color={colors.green}/><View style={styles.themeCopy}><Text style={styles.themeName}>Cloud workspace</Text><Text style={styles.themeMeta}>SUPABASE CONNECTION</Text></View><View style={[styles.connectionState,!configured&&styles.connectionOff]}><View style={[styles.dot,!configured&&styles.dotOff]}/><Text style={[styles.connectionText,!configured&&styles.connectionTextOff]}>{configured?"Connected":"Not configured"}</Text></View></View>
 <Text style={styles.themeDescription}>{configured?"This device is connected to the existing secure workspace.":"The Supabase URL and publishable key are not configured in this app build."}</Text></View>
