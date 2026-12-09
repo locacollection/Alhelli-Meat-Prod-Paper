@@ -9,6 +9,8 @@ for (const marker of [
   'id="screenshotFile"',
   'multiple hidden',
   'id="screenshotSelectedFiles"',
+  'id="screenshotDocumentFile"',
+  'id="screenshotSelectedDocuments"',
   'id="screenshotGallery"',
   'id="githubToken"',
   'id="connectGithub"',
@@ -22,13 +24,17 @@ for (const marker of [
   'MAX_VIDEO_BYTES=120*1024*1024',
   'MAX_IMAGES=10',
   'MAX_VIDEOS=3',
+  'MAX_DOCUMENTS=5',
+  'MAX_DOCUMENT_BYTES=120*1024*1024',
   'RETENTION_DAYS=7',
   'Copy links for ChatGPT',
   'screenshotVideoFile',
   'record.videos',
   'MEDIA_RELEASE_TAG',
-  'uploadReleaseVideo',
-  'deleteReleaseVideo',
+  'uploadReleaseAsset',
+  'deleteReleaseAsset',
+  'record.attachments',
+  'video.preload="none"',
 ]) {
   assert.ok(js.includes(marker), "Missing GitHub screenshot behavior: " + marker);
 }
@@ -45,6 +51,7 @@ for (const marker of [
   'permissions:',
   'contents: write',
   'Expired screenshot/video files and metadata removed',
+  '(?:video|file)',
   '/releases/assets/'
 ]) assert.ok(cleanup.includes(marker), "Missing expiry cleanup workflow: " + marker);
 
