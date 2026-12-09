@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#183c32"><meta name="description" content="Temporary screenshot reference board stored in the GitHub repository.">
+<meta name="theme-color" content="#183c32"><meta name="description" content="Temporary files for sharing reference material with ChatGPT.">
 <title>Temporary Media | Meat Production</title>
 <link rel="stylesheet" href="scanner.css?v=screenshot-board-5"><link rel="stylesheet" href="screenshot-board.css?v=screenshot-board-5">
 </head><body>
 <header class="site-head noprint"><div class="container header-row">
-<div class="brand"><div class="brandmark">MP</div><div><strong>Meat Production</strong><small>Temporary Media for ChatGPT</small></div></div>
+<div class="brand"><div class="brandmark">MP</div><div><strong>Meat Production</strong><small>Temporary Files for ChatGPT</small></div></div>
 <nav class="app-nav" aria-label="Main navigation">
   <a class="nav-main-link" href="./index.html">Production Paper</a>
   <a class="nav-main-link" href="./barcode-learning.html">Barcode Learning</a>
@@ -17,12 +17,12 @@
 <main class="container screenshot-page">
 <section class="panel screenshot-intro"><div class="screenshot-kicker">TEMPORARY WORKSPACE · CHATGPT REFERENCES</div><h1>Temporary Media</h1>
 <p>Upload screenshots and videos here when you want to show them to ChatGPT. This is a separate temporary workspace. Media is not attached to production papers or saved production records.</p>
-<div class="screenshot-rules"><span>Temporary media only · separate from production papers</span><span>Auto-cleanup after 7 days</span><span>Up to 10 photos (15 MB each) and 3 videos (120 MB each) per entry</span></div>
-<p class="screenshot-warning"><strong>Public repository notice:</strong> uploaded images and videos are publicly accessible while present. Deleting photos from the latest version does not erase copies from Git history, forks, caches or prior downloads. Deleted release videos may remain in caches or prior downloads. Do not upload confidential or personal images.</p></section>
+<div class="screenshot-rules"><span>Temporary media only · separate from production papers</span><span>Auto-cleanup after 7 days</span><span>Up to 10 photos (15 MB each), 3 videos and 5 other files (120 MB each) per entry</span></div>
+<p class="screenshot-warning"><strong>Public repository notice:</strong> uploaded files are publicly accessible while present. Deleting photos from the latest version does not erase copies from Git history, forks, caches or prior downloads. Deleted release videos may remain in caches or prior downloads. Do not upload confidential, personal or workplace-restricted files.</p></section>
 <section class="panel screenshot-upload-panel"><div class="section-top"><div><h2>Repository access</h2><p class="fineprint">Create a GitHub fine-grained personal access token for this repository only, with Contents: Read and write (this also permits creating and managing the temporary media release). The token is used only in this browser tab and is never saved or sent to another service.</p></div></div>
 <label class="screenshot-token-label">GitHub fine-grained token<input id="githubToken" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" aria-describedby="tokenHelp"></label><p id="tokenHelp" class="fineprint">GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens. Select only locacollection/Alhelli-Meat-Prod-Paper and grant Contents read/write.</p>
 <div class="screenshot-upload-actions"><button id="connectGithub" class="btn" type="button">Connect to repository</button><span id="githubStatus" class="screenshot-status" role="status" aria-live="polite"></span></div></section>
-<section id="screenshotUploadPanel" class="panel screenshot-upload-panel" hidden><div class="section-top"><div><h2>Add photos and videos</h2><p class="fineprint">Select images and/or video clips for one entry. They will share the same title and notes.</p></div></div>
+<section id="screenshotUploadPanel" class="panel screenshot-upload-panel" hidden><div class="section-top"><div><h2>Add photos, videos and files</h2><p class="fineprint">Add images, video clips and documents to one temporary entry. All attachments share the same title and notes.</p></div></div>
 <form id="screenshotUploadForm" class="screenshot-form">
 <label>Short title<input id="screenshotTitle" type="text" maxlength="120" placeholder="e.g. Barcode Learning page on mobile"></label>
 <label>What should I look at?<textarea id="screenshotNotes" maxlength="2000" rows="3" placeholder="Describe the issue, point to the area, or explain what you expected to happen."></textarea></label>
@@ -30,9 +30,11 @@
 <div id="screenshotSelectedFiles" class="screenshot-selected-files" aria-live="polite"></div>
 <label class="screenshot-file-label" for="screenshotVideoFile"><span class="screenshot-file-icon" aria-hidden="true">▶</span><span><strong id="screenshotVideoFileName">Choose videos</strong><small>Up to 3 MP4, MOV or WEBM clips · 120 MB each</small></span><input id="screenshotVideoFile" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" multiple hidden></label>
 <div id="screenshotSelectedVideos" class="screenshot-selected-files" aria-live="polite"></div>
+<label class="screenshot-file-label" for="screenshotDocumentFile"><span class="screenshot-file-icon" aria-hidden="true">▤</span><span><strong id="screenshotDocumentFileName">Choose files</strong><small>PDF, ZIP, documents and other file types · Up to 5 files · 120 MB each</small></span><input id="screenshotDocumentFile" type="file" multiple hidden></label>
+<div id="screenshotSelectedDocuments" class="screenshot-selected-files" aria-live="polite"></div>
 <div class="screenshot-upload-actions"><button id="screenshotUploadButton" class="btn" type="submit" disabled>Upload to GitHub</button><span id="screenshotUploadStatus" class="screenshot-status" role="status" aria-live="polite"></span></div>
 </form></section>
-<section id="screenshotGalleryPanel" class="panel screenshot-gallery-panel"><div class="section-top screenshot-gallery-head"><div><h2>Repository media</h2><p id="screenshotGalleryInfo" class="fineprint">Connect with a GitHub token to upload or delete entries. Existing public entries are listed below.</p></div><button id="refreshScreenshots" class="mini" type="button">Refresh</button></div>
+<section id="screenshotGalleryPanel" class="panel screenshot-gallery-panel"><div class="section-top screenshot-gallery-head"><div><h2>Temporary files</h2><p id="screenshotGalleryInfo" class="fineprint">Connect with a GitHub token to upload or delete entries. Existing public entries are listed below.</p></div><button id="refreshScreenshots" class="mini" type="button">Refresh</button></div>
 <div id="screenshotGallery" class="screenshot-gallery"></div><p id="screenshotGalleryStatus" class="screenshot-status" role="status" aria-live="polite"></p></section>
 </main>
 <dialog id="screenshotPreviewDialog" class="screenshot-preview-dialog" aria-labelledby="screenshotPreviewTitle"><div class="screenshot-preview-head"><div><h2 id="screenshotPreviewTitle">Screenshot</h2><p id="screenshotPreviewNotes"></p></div><button id="screenshotPreviewClose" class="mini" type="button">Close</button></div><img id="screenshotPreviewImage" alt="Uploaded screenshot reference"><video id="screenshotPreviewVideo" controls playsinline preload="metadata" hidden></video></dialog>
