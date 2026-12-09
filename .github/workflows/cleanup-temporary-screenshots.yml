@@ -47,7 +47,7 @@ jobs:
             if (response.status !== 204 && response.status !== 404) {
               throw new Error(`Could not delete expired release asset ${assetId}: HTTP ${response.status} ${await response.text()}`);
             }
-            console.log('Removed expired GitHub Release video asset:', assetId);
+            console.log('Removed expired GitHub Release asset:', assetId);
           }
           async function cleanReleaseVideos() {
             const tagUrl = `https://api.github.com/repos/${repository}/releases/tags/temporary-media-board`;
@@ -64,7 +64,7 @@ jobs:
               if (assets.length < 100) break;
             }
             for (const asset of allAssets) {
-              const match = asset.name.match(/^(\d{13})_[a-f0-9-]+_video_\d+\./i);
+              const match = asset.name.match(/^(\d{13})_[a-f0-9-]+_(?:video|file)_\d+\./i);
               if (match && Number(match[1]) <= now) await deleteReleaseAsset(asset.id);
             }
           }
