@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   cleanRecipeProductName, isProductionProfile, preferredRecipeProfiles,
-  resolveRecipeProfiles, recipePriceVersions
+  resolveRecipeProfiles, recipePriceVersions, activePriceSeriesPeer
 } from "../lib/recipe-profiles.ts";
 import { readAllLearningPages } from "../lib/learning-history.ts";
 
@@ -18,16 +18,20 @@ const profile = (id, code, extra = {}) => ({
   review_status: "validated",
   archived_at: null,
   price_version: 1,
+  price_series_id: "series-" + code,
   created_at: "2026-11-01",
   ...extra
 });
 const oldInput = profile("input-old", "6777", { archived_at: "2026-12-01" });
 const newInput = profile("input-new", "6777", { unit_price_fils: 3500, price_version: 2, review_status: "collecting" });
+const activeInput = { ...newInput, review_status: "validated" };
 const output = profile("output", "6780", { unit_price_fils: 4500 });
 const oldOutput = profile("output-old", "6780", { archived_at: "2026-11-30", price_version: 0, product_name: "Beef Minced (4.000 BD)", unit_price_fils: 4000 });
 
-test("a collecting new price does not replace an archived verified price", () => {
-  assert.deepEqual(preferredRecipeProfiles([newInput, oldInput]).map(p => p.id), ["input-old"]);
+test("archived prices are excluded even when the active price is still training", () => {
+  assert.deepEqual(preferredRecipeProfiles([newInput, oldInput]), []);
+  assert.deepEqual(recipePriceVersions([newInput, oldInput], "6777"), []);
+  assert.equal(isProductionProfile(oldInput), false);
 });
 test("once the new price is validated it becomes the preferred product", () => {
   const verified = { ...newInput, review_status: "validated" };
@@ -46,15 +50,27 @@ test("only verified, supported, usable four-digit PLU profiles are selectable", 
   assert.equal(isProductionProfile({ ...output, barcode_prefix: null }), true);
   assert.equal(isProductionProfile({ ...output, pattern_mode: "price6" }), true);
 });
-test("saved recipe referring to a training profile resolves its last verified rate", () => {
-  const result = resolveRecipeProfiles({ issue_profile_id: newInput.id, output_profile_ids: [output.id] }, [newInput, oldInput, output]);
+test("saved recipe referring to historical price resolves the active verified rate by PLU", () => {
+  const result = resolveRecipeProfiles({ issue_profile_id: oldInput.id, output_profile_ids: [output.id] }, [activeInput, oldInput, output]);
   assert.deepEqual(result.errors, []);
-  assert.equal(result.issue.id, oldInput.id);
+  assert.equal(result.issue.id, activeInput.id);
   assert.deepEqual(result.outputs.map(p => p.id), ["output"]);
+});
+test("archiving the last verified price keeps the recipe reference but blocks scanning", () => {
+  const refs = { issue_profile_id: oldInput.id, output_profile_ids: [output.id] };
+  const result = resolveRecipeProfiles(refs, [oldInput, newInput, output]);
+  assert.equal(result.issue, undefined);
+  assert.match(result.errors[0], /no active verified price/);
+  assert.equal(refs.issue_profile_id, oldInput.id);
+  const restored = { ...oldInput, archived_at: null };
+  const resumed = resolveRecipeProfiles(refs, [restored, { ...newInput, archived_at: "2026-12-28" }, output]);
+  assert.deepEqual(resumed.errors, []);
+  assert.equal(resumed.issue.id, oldInput.id);
+  assert.equal(recipePriceVersions([restored, { ...newInput, archived_at: "2026-12-28" }], "6777")[0].unitPriceFils, 3190);
 });
 test("missing or unverified output cannot be silently removed from a recipe", () => {
   const untrained = profile("untrained", "6781", { review_status: "collecting" });
-  const result = resolveRecipeProfiles({ issue_profile_id: oldInput.id, output_profile_ids: [output.id, "gone", untrained.id] }, [oldInput, output, untrained]);
+  const result = resolveRecipeProfiles({ issue_profile_id: oldInput.id, output_profile_ids: [output.id, "gone", untrained.id] }, [oldInput, activeInput, output, untrained]);
   assert.equal(result.errors.length, 2);
   assert.match(result.errors[0], /missing/);
   assert.match(result.errors[1], /6781/);
@@ -65,16 +81,16 @@ test("missing input and empty outputs are reported", () => {
   assert.equal(result.errors.length, 2);
 });
 test("same PLU cannot become both input and output through a different price ID", () => {
-  const result = resolveRecipeProfiles({ issue_profile_id: oldInput.id, output_profile_ids: [newInput.id] }, [oldInput, newInput]);
+  const result = resolveRecipeProfiles({ issue_profile_id: oldInput.id, output_profile_ids: [newInput.id] }, [oldInput, activeInput]);
   assert.match(result.errors[0], /same PLU/);
   assert.equal(result.outputs.length, 0);
 });
-test("historical outputs collapse to one product but all verified price histories remain", () => {
-  const result = resolveRecipeProfiles({ issue_profile_id: oldInput.id, output_profile_ids: [oldOutput.id, output.id] }, [oldInput, oldOutput, output]);
+test("historical outputs collapse to the active product and archived scanner candidates are removed", () => {
+  const result = resolveRecipeProfiles({ issue_profile_id: oldInput.id, output_profile_ids: [oldOutput.id, output.id] }, [oldInput, activeInput, oldOutput, output]);
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.outputs.map(p => p.id), [output.id]);
   const versions = recipePriceVersions([oldInput, newInput, { ...newInput, id: "verified-new", review_status: "validated" }, output], "6777");
-  assert.deepEqual(versions.map(p => [p.id, p.unitPriceFils]), [["input-old", 3190], ["verified-new", 3500]]);
+  assert.deepEqual(versions.map(p => [p.id, p.unitPriceFils]), [["verified-new", 3500]]);
   assert.equal(versions[0].barcodePrefix, "966777");
 });
 
@@ -107,6 +123,44 @@ test("page failure rejects instead of silently using partial training data", asy
 });
 
 import { analyzeLearning, learningPriceVerifier, roundedLearningPrice } from "../lib/barcode-learning-core.ts";
+import { registerHooks } from "node:module";
+
+// The app uses Expo's extensionless TypeScript imports. Resolve the single
+// relative import in the production core in this standalone Node test.
+const loader = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    return nextResolve(specifier === "./barcode-learning-core" && context.parentURL?.endsWith("/production-core.ts")
+      ? "./barcode-learning-core.ts" : specifier, context);
+  }
+});
+const { inferOutputValues, inferOcrValues, inferManualValues, verifyProductionLabel } = await import("../lib/production-core.ts");
+loader.deregister();
+
+test("restore identifies another active price in the same series", () => {
+  assert.equal(activePriceSeriesPeer(oldInput, [oldInput, newInput, output]).id, newInput.id);
+  assert.equal(activePriceSeriesPeer(oldInput, [oldInput, { ...newInput, archived_at: "2026-12-28" }, output]), undefined);
+  assert.equal(activePriceSeriesPeer(oldInput, [oldInput, { ...newInput, price_series_id: "other-series" }]), undefined);
+});
+
+test("production decoding uses only the active price even with hundreds of archived prices", () => {
+  const historical = Array.from({ length: 300 }, (_, i) => ({ ...oldInput, id: "old-" + i, unit_price_fils: 3190 + i }));
+  const versions = recipePriceVersions([...historical, activeInput], "6777");
+  assert.equal(versions.length, 1);
+  const recipe = { id: "recipe", name: "Beef", issue: { code: "6777", name: "Beef With Bone" },
+    outputs: [{ code: "6780", name: "Beef Minced" }],
+    priceVersions: { "6777": versions, "6780": recipePriceVersions([output, oldOutput], "6780") } };
+  const fils = 3500;
+  const payload = "966777" + learningPriceVerifier(fils) + String(fils).padStart(5, "0");
+  const sum = [...payload].reduce((total, digit, i) => total + Number(digit) * (i % 2 ? 3 : 1), 0);
+  const barcode = payload + (10 - sum % 10) % 10;
+  assert.deepEqual(inferOutputValues(barcode, recipe), { weight: "1.000", unit: "3.500", printed: "3.500", profileId: "input-new" });
+  assert.equal(inferOcrValues(barcode, recipe, "").profileId, "input-new");
+  assert.equal(inferManualValues(barcode, recipe, "1.097", "3.190").matched, false);
+  assert.equal(verifyProductionLabel({ barcode, weight: "1.097", unit: "3.190", printed: "3.500", confirmed: true, manualEvidence: true }, recipe).ok, false);
+  const noActive = { ...recipe, priceVersions: { ...recipe.priceVersions, "6777": [] } };
+  assert.equal(inferOutputValues(barcode, noActive).profileId, "");
+  assert.equal(inferOcrValues(barcode, noActive, "").matched, false);
+});
 
 test("older verified samples still participate in barcode learning after hundreds of newer rows", async () => {
   const samples = [1000, 1500, 2000, 2500].map(grams => {
