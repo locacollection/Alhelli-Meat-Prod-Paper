@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
@@ -10,7 +11,7 @@ import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import { colors, radius, spacing, type } from "../../theme";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
-import { analyzeLearning, checkLearningSample, decodeLearningBarcodePrice, inferLearningWeightGrams, type LearningSample } from "../../lib/barcode-learning-core";
+import { analyzeLearning, checkLearningSample, decodeLearningBarcodePrice, inferLearningWeightGrams, learningBarcodePrefix, prepareSingleLearningScan, type LearningSample } from "../../lib/barcode-learning-core";
 import { readAllLearningPages } from "../../lib/learning-history";
 import { activePriceSeriesPeer, isProductionProfile } from "../../lib/recipe-profiles";
 
@@ -69,6 +70,7 @@ const statusLabel = (status: string) => statusNames[status] ?? status;
 
 export default function LearningScreen() {
   const { session } = useAuth();
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [examples, setExamples] = useState<Example[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -99,6 +101,13 @@ export default function LearningScreen() {
   const [sampleMessage, setSampleMessage] = useState("");
   const [showSavedExamples, setShowSavedExamples] = useState(false);
   const [showManualEdit, setShowManualEdit] = useState(false);
+  const [singleCameraOpen, setSingleCameraOpen] = useState(false);
+  const [singleCameraStatus, setSingleCameraStatus] = useState("");
+  const singleCameraOpening = useRef(false);
+  const singleReadLocked = useRef(true);
+  const singleScanProfileId = useRef("");
+  const latestSelectedId = useRef("");
+  latestSelectedId.current = selectedId;
   const [editingTrainingIndex, setEditingTrainingIndex] = useState<number | null>(null);
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [trainingPhotos, setTrainingPhotos] = useState<string[]>([]);
@@ -152,6 +161,14 @@ export default function LearningScreen() {
   useEffect(() => { void loadProfiles(); }, [loadProfiles]);
 
   const selected = profiles.find(profile => profile.id === selectedId) ?? null;
+  useEffect(() => {
+    singleReadLocked.current = true;
+    setSingleCameraOpen(false);
+    setShowManualEdit(false);
+    setSampleBarcode("");
+    setSampleWeight("");
+    setSampleTotal("");
+  }, [selectedId]);
   const selectedExamples = useMemo(
     () => examples.filter(example => example.profile_id === selectedId),
     [examples, selectedId]
@@ -377,9 +394,7 @@ export default function LearningScreen() {
   function validateAgainstSavedPriceVersions(sample: LearningSample) {
     if (!selected) return { ok: false as const, reason: "Select a price profile first." };
     const versions = profiles.filter(profile => String(profile.item_code) === String(selected.item_code));
-    const expectedPrefix = /^\d{4}$/.test(String(selected.item_code))
-      ? "96" + String(selected.item_code)
-      : String(selected.barcode_prefix || "").slice(0, 6);
+    const expectedPrefix = learningBarcodePrefix(selected);
     const matches: Array<{
       profile: Profile;
       checked: Extract<ReturnType<typeof checkLearningSample>, { ok: true }>;
@@ -405,9 +420,7 @@ export default function LearningScreen() {
   async function processTrainingAssets(assets: ImagePicker.ImagePickerAsset[]) {
     if (!selected || !assets.length) { setTrainingScanBusy(false); return; }
     try {
-      const pluPrefix = /^\d{4}$/.test(String(selected.item_code)) ? "96" + String(selected.item_code) : "";
-      const savedPrefix = String(selected.barcode_prefix || "").replace(/\D/g, "");
-      const expectedPrefix = pluPrefix || savedPrefix.slice(0, 6);
+      const expectedPrefix = learningBarcodePrefix(selected);
       if (!expectedPrefix) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
       setTrainingPhotos(assets.map(asset => asset.uri));
       const detectedLabels: Array<{ barcode: string; photoUri: string }> = [];
@@ -467,14 +480,63 @@ export default function LearningScreen() {
     } finally { setTrainingScanBusy(false); }
   }
 
+  async function openSingleBarcodeCamera() {
+    if (!selected || trainingScanBusy || savingSample || changingArchiveId || addingPrice || singleCameraOpening.current || singleCameraOpen) return;
+    if (!learningBarcodePrefix(selected)) {
+      setSampleMessage("This profile has no barcode prefix. Add one confirmed label manually first.");
+      return;
+    }
+    const profileId = selected.id;
+    singleCameraOpening.current = true;
+    try {
+      if (!cameraPermission?.granted) {
+        const permission = await requestCameraPermission();
+        if (!permission.granted) {
+          Alert.alert("Camera permission needed", "Allow camera access to scan a single barcode label.");
+          return;
+        }
+      }
+      if (latestSelectedId.current !== profileId) return;
+      singleScanProfileId.current = profileId;
+      singleReadLocked.current = false;
+      setSingleCameraStatus("Aim at the EAN-13 barcode for PLU " + selected.item_code + ".");
+      setSingleCameraOpen(true);
+    } catch (e) {
+      setSampleMessage(e instanceof Error ? e.message : "Could not open the barcode camera.");
+    } finally {
+      singleCameraOpening.current = false;
+    }
+  }
+
+  function closeSingleBarcodeCamera() {
+    singleReadLocked.current = true;
+    setSingleCameraOpen(false);
+  }
+
+  function handleSingleBarcodeRead(result: { data: string }) {
+    if (singleReadLocked.current || !selected || selected.id !== singleScanProfileId.current || selected.id !== latestSelectedId.current) return;
+    const review = prepareSingleLearningScan(result.data, selected, profiles);
+    if (!review.ok) {
+      setSingleCameraStatus(review.reason);
+      return;
+    }
+    // Lock synchronously: Expo can emit multiple camera callbacks before React
+    // commits the modal close. One camera session can create only one draft.
+    singleReadLocked.current = true;
+    setSampleBarcode(review.barcode);
+    setSampleWeight(review.weightGrams === null ? "" : (review.weightGrams / 1000).toFixed(3));
+    setSampleTotal(review.totalPriceFils === null ? "" : (review.totalPriceFils / 1000).toFixed(3));
+    setSampleMessage("Barcode scanned. " + review.reason);
+    setShowManualEdit(true);
+    setSingleCameraOpen(false);
+  }
+
   async function scanTrainingPhotos() {
     if (trainingScanBusy || !selected) return;
     setTrainingScanBusy(true);
     setSampleMessage("Choose the label sheets to prepare…");
     try {
-      const pluPrefix = /^\d{4}$/.test(String(selected.item_code)) ? "96" + String(selected.item_code) : "";
-      const savedPrefix = String(selected.barcode_prefix || "").replace(/\D/g, "");
-      if (!(pluPrefix || savedPrefix.slice(0, 6))) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
+      if (!learningBarcodePrefix(selected)) throw new Error("This profile has no barcode prefix yet. Add one confirmed label manually first, then batch scanning can filter this PLU safely.");
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"], quality: 1, exif: true,
         allowsEditing: false, allowsMultipleSelection: true, selectionLimit: 20
@@ -855,8 +917,34 @@ export default function LearningScreen() {
                           </View>
                         )}
                         <Text style={styles.examplesTitle}>Train this price version</Text>
-                        <Text style={styles.panelText}>Select multiple sheets. Barcodes identify the PLU and encoded total first. The barcode total is decoded directly and the entered weight is checked against every saved unit-price version for this PLU. If saved prices produce different possible weights, enter the printed weight manually. Confirmation is blocked unless the barcode total and entered weight match a saved price version. No OCR is used for weight validation.</Text>
+                        <Text style={styles.panelText}>Scan one label live, select multiple sheets, or enter a label manually. Barcodes identify the PLU and encoded total first. The barcode total is decoded directly and the entered weight is checked against every saved unit-price version for this PLU. If saved prices produce different possible weights, enter the printed weight manually. Confirmation is blocked unless the barcode total and entered weight match a saved price version. No OCR is used for weight validation.</Text>
                         <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & review matching labels</Text>}</Pressable>
+                        <Pressable accessibilityRole="button" onPress={() => void openSingleBarcodeCamera()}
+                          disabled={trainingScanBusy || savingSample || addingPrice || changingArchiveId !== null}
+                          style={[styles.addPriceButton, (trainingScanBusy || savingSample || addingPrice || changingArchiveId !== null) && styles.disabled]}>
+                          <Ionicons name="scan-outline" size={20} color={colors.green} />
+                          <Text style={styles.addPriceButtonText}>Scan single label</Text>
+                        </Pressable>
+                        <Pressable onPress={() => { setSampleBarcode(""); setSampleWeight(""); setSampleTotal(""); setSampleMessage(""); setShowManualEdit(true); }} style={[styles.addPriceButton, { marginTop: 10 }]}>
+                          <Ionicons name="add-circle-outline" size={18} color={colors.green} />
+                          <Text style={styles.addPriceButtonText}>Enter label manually</Text>
+                        </Pressable>
+                        {showManualEdit && (
+                          <View style={styles.panel}>
+                            <Text style={styles.panelTitle}>Review label information</Text>
+                            <Text style={styles.panelText}>Compare the weight and total with the physical sticker before saving. Enter any missing value.</Text>
+                            <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
+                            <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Printed weight (kg)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+                            <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Encoded total (BD)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+                            <Pressable onPress={() => void saveTrainingExample()} disabled={savingSample} style={[styles.primaryButton, savingSample && styles.disabled]}>
+                              {savingSample ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Confirm & save label</Text>}
+                            </Pressable>
+                            <Pressable onPress={() => setShowManualEdit(false)} style={styles.addPriceButton}>
+                              <Text style={styles.addPriceButtonText}>Cancel editing</Text>
+                            </Pressable>
+                          </View>
+                        )}
+                        {!!sampleMessage && (showManualEdit || !trainingCodes.length || sampleMessage.startsWith("Label saved") || sampleMessage.startsWith("Barcode scanned")) && <Text style={sampleMessage.startsWith("Label saved") || sampleMessage.startsWith("New price created") || sampleMessage.startsWith("Barcode scanned") ? styles.success : styles.error}>{sampleMessage}</Text>}
                         {!!trainingPhotos.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 8 }}>{trainingPhotos.map((uri,index)=><Image key={uri+index} source={{uri}} style={{width:100,height:125,borderRadius:10,marginRight:8}} resizeMode="cover" />)}</ScrollView>}
                         {!!trainingCodes.length && (
                           <View style={styles.panel}>
@@ -893,25 +981,7 @@ export default function LearningScreen() {
                             ))}
                           </View>
                         )}
-                        <Pressable onPress={() => { setSampleBarcode(""); setSampleWeight(""); setSampleTotal(""); setShowManualEdit(true); }} style={[styles.addPriceButton, { marginTop: 10 }]}>
-                          <Ionicons name="add-circle-outline" size={18} color={colors.green} />
-                          <Text style={styles.addPriceButtonText}>Enter label manually</Text>
-                        </Pressable>
-                        {showManualEdit && (
-                          <View style={styles.panel}>
-                            <Text style={styles.panelTitle}>Edit label information</Text>
-                            <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
-                            <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Calculated weight (kg)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
-                            <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Encoded total (BD)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
-                            <Pressable onPress={() => void saveTrainingExample()} disabled={savingSample} style={[styles.primaryButton, savingSample && styles.disabled]}>
-                              {savingSample ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Confirm & save edited label</Text>}
-                            </Pressable>
-                            <Pressable onPress={() => setShowManualEdit(false)} style={styles.addPriceButton}>
-                              <Text style={styles.addPriceButtonText}>Cancel editing</Text>
-                            </Pressable>
-                          </View>
-                        )}
-                        {!!sampleMessage && <Text style={sampleMessage.startsWith("Label saved") || sampleMessage.startsWith("New price version created") ? styles.success : styles.error}>{sampleMessage}</Text>}
+                        {!!sampleMessage && !!trainingCodes.length && !showManualEdit && !sampleMessage.startsWith("Label saved") && !sampleMessage.startsWith("Barcode scanned") && <Text style={sampleMessage.startsWith("Label ") && sampleMessage.includes("confirmed and saved") ? styles.success : styles.error}>{sampleMessage}</Text>}
                         <Pressable onPress={() => setShowSavedExamples(value => !value)} style={[styles.addPriceButton, { marginTop: 16 }]}>
                           <Ionicons name={showSavedExamples ? "chevron-up" : "eye-outline"} size={18} color={colors.green} />
                           <Text style={styles.addPriceButtonText}>{showSavedExamples ? "Hide Saved Examples" : "View Saved Examples (" + selectedExamples.length + ")"}</Text>
@@ -946,6 +1016,32 @@ export default function LearningScreen() {
           )}
         </>
       )}
+      <Modal visible={singleCameraOpen} animationType="fade" onRequestClose={closeSingleBarcodeCamera}>
+        <View style={styles.singleCameraScreen}>
+          <View style={styles.singleCameraHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.singleCameraTitle}>Scan single label</Text>
+              <Text style={styles.singleCameraSubtitle}>PLU {selected?.item_code ?? ""} · {selected ? cleanProductName(selected.product_name) : ""}</Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close single barcode scanner" onPress={closeSingleBarcodeCamera} hitSlop={12}>
+              <Ionicons name="close" size={27} color="#fff" />
+            </Pressable>
+          </View>
+          <View style={styles.singleCameraViewport}>
+            {singleCameraOpen && <CameraView style={StyleSheet.absoluteFillObject} facing="back"
+              barcodeScannerSettings={{ barcodeTypes: ["ean13"] }} onBarcodeScanned={handleSingleBarcodeRead}
+              onMountError={event => setSingleCameraStatus(event.message || "Camera could not open. Close and try again.")} />}
+            <View pointerEvents="none" style={styles.singleCameraTarget}>
+              <View style={styles.singleCameraLine} />
+            </View>
+          </View>
+          <Text style={styles.singleCameraStatus}>{singleCameraStatus}</Text>
+          <Text style={styles.singleCameraSubtitle}>Hold one barcode inside the frame. You will review the values before the sample is saved.</Text>
+          <Pressable accessibilityRole="button" onPress={closeSingleBarcodeCamera} style={styles.singleCameraCancel}>
+            <Text style={styles.singleCameraStatus}>Cancel</Text>
+          </Pressable>
+        </View>
+      </Modal>
       <Modal visible={photoEditorVisible} animationType="slide" onRequestClose={cancelPhotoEditing}>
         <View style={styles.photoEditorScreen}>
           <View style={styles.photoEditorHeader}>
@@ -1050,6 +1146,15 @@ const styles = StyleSheet.create({
   sectionTitle: { color: colors.ink, fontFamily: type.display, fontSize: 18, fontWeight: "700" },
   sectionSub: { color: colors.muted, fontSize: 12, marginTop: 5, marginBottom: 13 },
   profileCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 0, padding: 13, marginBottom: 9, borderLeftWidth: 3, borderLeftColor: colors.green },
+  singleCameraScreen: { flex: 1, backgroundColor: "#101713", paddingTop: 38, paddingHorizontal: 18, paddingBottom: 28 },
+  singleCameraHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 18 },
+  singleCameraTitle: { color: "#fff", fontSize: 22, fontWeight: "800" },
+  singleCameraSubtitle: { color: "#b9c9c0", fontSize: 13, lineHeight: 20, marginTop: 5 },
+  singleCameraViewport: { flex: 1, borderRadius: 12, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: "#080d0a" },
+  singleCameraTarget: { width: "84%", height: 148, borderWidth: 2, borderColor: "#65d69a", borderRadius: 10, justifyContent: "center" },
+  singleCameraLine: { height: 2, backgroundColor: "#65d69a", opacity: 0.85 },
+  singleCameraStatus: { color: "#fff", fontSize: 14, fontWeight: "700", textAlign: "center", marginTop: 12 },
+  singleCameraCancel: { alignItems: "center", paddingVertical: 10 },
   archivePanel: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, padding: 12, marginTop: 12, borderRadius: radius.md },
   priceVersionList: { marginTop: 12, gap: 6 },
   priceVersionOption: { flexDirection: "row", alignItems: "center", paddingHorizontal: 11, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
