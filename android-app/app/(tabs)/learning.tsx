@@ -89,8 +89,10 @@ export default function LearningScreen() {
   const [password, setPassword] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
-  const [showTrainingProfiles, setShowTrainingProfiles] = useState(true);
-  const [showValidatedProfiles, setShowValidatedProfiles] = useState(true);
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<"All" | "Verified" | "Training" | "GRN">("All");
+  const [priceOpen, setPriceOpen] = useState(false);
+  const [presetsOpen, setPresetsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newGrn, setNewGrn] = useState(false);
   const [savingGrn, setSavingGrn] = useState(false);
@@ -179,7 +181,7 @@ export default function LearningScreen() {
       return;
     }
     registerScroll.current?.scrollTo({y:0,animated:false});
-    setShowTrainingProfiles(true); setShowValidatedProfiles(true);
+    setSearch(""); setFilter("All");
     setSelectedId(""); setNewGrn(false); setShowCreate(fromGrn === "1");
   }, [requestKey, fromGrn, profiles, loading, refreshing, error, session, trainingCodes, trainingPhotos, sampleBarcode, showCreate, newCode, newName, newRate]);
 
@@ -213,14 +215,23 @@ export default function LearningScreen() {
       profiles: [...group.profiles].sort((a, b) => Number(a.price_version || 1) - Number(b.price_version || 1) || a.created_at.localeCompare(b.created_at))
     })).sort((a, b) => a.name.localeCompare(b.name));
   }, [profiles]);
-  const validatedGroups = useMemo(
-    () => productGroups.filter(group => group.profiles.some(profile => profile.review_status === "validated")),
-    [productGroups]
-  );
-  const trainingGroups = useMemo(
-    () => productGroups.filter(group => !group.profiles.some(profile => profile.review_status === "validated")),
-    [productGroups]
-  );
+  const visibleGroups = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return productGroups.filter(group => {
+      if (selectedId) return group.profiles.some(p => p.id === selectedId);
+      if (showCreate || !(group.name + " " + group.item_code).toLowerCase().includes(query)) return false;
+      if (filter === "GRN") return group.profiles.some(p => p.grn_only);
+      const verified = group.profiles.some(isProductionProfile);
+      return filter === "All" || (filter === "Verified" ? verified : !verified);
+    });
+  }, [search, filter, productGroups, selectedId, showCreate]);
+
+  function leaveProfile() {
+    setSelectedId(""); setShowNewPrice(false); setShowSavedExamples(false);
+    setTrainingCodes([]); setTrainingPhotos([]); setSampleMessage(""); setPriceOpen(false);
+    registerScroll.current?.scrollTo({y:0,animated:false});
+  }
+
   async function saveGrnFlag(versions: Profile[], checked: boolean) {
     if (!supabase || !session?.user || savingGrn || addingPrice || changingArchiveId || refreshing) return;
     const ids = versions.map(version => version.id);
@@ -240,16 +251,13 @@ export default function LearningScreen() {
   }
 
   function grnOption(checked: boolean, change: (value: boolean) => void, disabled: boolean, existing = false) {
-    return <View style={{backgroundColor:colors.greenSoft, padding:12, borderRadius:10, marginVertical:10}}>
-      <Text style={styles.formLabel}>Production settings</Text>
+    return <View style={{backgroundColor:checked ? colors.greenSoft : colors.canvas, paddingHorizontal:12, borderRadius:9}}>
       <Pressable accessibilityRole="checkbox" accessibilityState={{checked, disabled}} disabled={disabled}
         style={{flexDirection:"row", alignItems:"center", gap:10, minHeight:46}} onPress={() => change(!checked)}>
         <Ionicons name={checked ? "checkbox" : "square-outline"} size={24} color={colors.green}/>
-        <Text style={[styles.productName,{flex:1}]}>GRN only product</Text>
+        <Text style={[styles.productName,{flex:1}]}>GRN only</Text>
         {existing && savingGrn && <ActivityIndicator color={colors.green}/>}
       </Pressable>
-      <Text style={styles.panelText}>Show in GRN products only after price verification. No input or wastage required.</Text>
-      {existing && <Text style={styles.productCode}>Changes save automatically for all price versions.</Text>}
     </View>;
   }
 
@@ -339,7 +347,7 @@ export default function LearningScreen() {
       setTrainingCodes([]);
       await loadProfiles(true);
       setSelectedId(data);
-      setSampleMessage("New price created. Previous prices are archived and their examples are kept. Train this price before using the product in Production.");
+      setSampleMessage("New price created · Training required");
     } catch (e) {
       setSampleMessage(e instanceof Error ? e.message : "Could not create the new price version.");
     } finally {
@@ -533,8 +541,8 @@ export default function LearningScreen() {
       setSampleBarcode(""); setSampleWeight(""); setSampleTotal("");
       setShowManualEdit(false); setEditingTrainingIndex(null);
       setSampleMessage(reviewed.length
-        ? "Found " + reviewed.length + " PLU " + selected.item_code + " barcode label(s). " + skippedOtherPrice + " need manual review or did not match a saved price; " + skippedUnverified + " have an unverified barcode total. Confirm only after the calculated weight and barcode total match a saved price version."
-        : "No barcode labels for PLU " + selected.item_code + " were found. Other PLUs were skipped.");
+        ? reviewed.length + " labels · " + skippedOtherPrice + " to review · " + skippedUnverified + " unverified"
+        : "No labels for PLU " + selected.item_code);
     } catch(e) {
       setSampleMessage(e instanceof Error ? e.message : "Photo scan failed.");
     } finally { setTrainingScanBusy(false); }
@@ -586,7 +594,7 @@ export default function LearningScreen() {
     setSampleBarcode(review.barcode);
     setSampleWeight(review.weightGrams === null ? "" : (review.weightGrams / 1000).toFixed(3));
     setSampleTotal(review.totalPriceFils === null ? "" : (review.totalPriceFils / 1000).toFixed(3));
-    setSampleMessage("Barcode scanned. " + review.reason);
+    setSampleMessage(review.weightGrams === null ? review.reason : "Barcode scanned");
     setShowManualEdit(true);
     setSingleCameraOpen(false);
   }
@@ -795,8 +803,7 @@ export default function LearningScreen() {
       <>
         <View style={styles.createHeader}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.sectionTitle}>Create New Profile</Text>
-            <Text style={styles.sectionSub}>Start training a new product profile.</Text>
+            <Text style={styles.sectionTitle}>{showCreate ? "New product" : productGroups.length + " products"}</Text>
           </View>
           <Pressable onPress={() => { setShowCreate(value => !value); setError(""); }} style={styles.addButton}>
             <Ionicons name={showCreate ? "close" : "add"} size={18} color="#FFFFFF" />
@@ -805,19 +812,22 @@ export default function LearningScreen() {
         </View>
         {showCreate && (
           <View style={styles.panel}>
-            <Text style={styles.panelTitle}>Create New Learning Profile</Text>
-            <Text style={styles.panelText}>Set the PLU, product name, weight increment and unit price. Training labels can be added after creation.</Text>
+            <Text style={styles.panelTitle}>Product details</Text>
             {grnOption(newGrn, setNewGrn, creating)}
             {!chickenItems.some(item => item.code === newCode) && <>
-            <Text style={styles.formLabel}>Optional chicken label presets</Text>
+            <Pressable style={styles.trainingSectionToggle} onPress={() => setPresetsOpen(open => !open)}>
+              <Text style={[styles.productName,{flex:1}]}>Chicken presets</Text>
+              <Ionicons name={presetsOpen ? "chevron-up" : "chevron-down"} size={17} color={colors.green}/>
+            </Pressable>
+            {presetsOpen && <>
             {chickenItems.map(item => {
               const exists = profiles.some(profile => String(profile.item_code) === item.code);
-              return <Pressable key={item.code} style={styles.choice} disabled={exists} onPress={() => {
+              return <Pressable key={item.code} style={[styles.choice,{flex:0,marginBottom:4}]} disabled={exists} onPress={() => {
                 setNewCode(item.code); setNewName(item.name); setNewRate("3.750");
                 setNewStep(5); setNewRounding(5); setError("");
-              }}><Text style={styles.choiceText}>{item.code} · {item.name}{exists ? " · See register" : ""}</Text></Pressable>;
+              }}><Text style={styles.choiceText}>{item.code} · {item.name}{exists ? " · Saved" : ""}</Text></Pressable>;
             })}
-            <Text style={styles.panelText}>Check the current rate and scale settings before training. For registered products use the price register.</Text></>}
+            </>}</>}
             <TextInput value={newCode} onChangeText={setNewCode} placeholder="Item code / PLU" placeholderTextColor={colors.muted} style={styles.input} maxLength={32} />
             <TextInput value={newName} onChangeText={setNewName} placeholder="Product name" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
             <TextInput value={newRate} onChangeText={setNewRate} placeholder="Unit price (BD/kg), e.g. 4.500" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
@@ -830,7 +840,7 @@ export default function LearningScreen() {
               {[1, 5].map(rounding => <Pressable key={rounding} onPress={() => setNewRounding(rounding)} style={[styles.choice, newRounding === rounding && styles.choiceActive]}><Text style={[styles.choiceText, newRounding === rounding && styles.choiceTextActive]}>{rounding} fils</Text></Pressable>)}
             </View>
             <Pressable onPress={() => void createProfile()} disabled={creating} style={[styles.primaryButton, creating && styles.disabled]}>
-              {creating ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create learning profile</Text>}
+              {creating ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Save product</Text>}
             </Pressable>
             {!!error && <Text style={styles.error}>{error}</Text>}
           </View>
@@ -840,25 +850,22 @@ export default function LearningScreen() {
   }
 
   return (
-    <ScrollView ref={registerScroll} style={[styles.page, { marginTop: insets.top }]} contentContainerStyle={styles.content}>
+    <ScrollView ref={registerScroll} keyboardShouldPersistTaps="handled" style={[styles.page, { marginTop: insets.top }]} contentContainerStyle={styles.content}>
       <View style={styles.masthead}>
         <AlhelliSeal />
         <View style={styles.headingCopy}>
-          <Text style={styles.eyebrow}>ALHELLI  /  PRODUCT REGISTER</Text>
-          <Text style={styles.title}>Barcode book</Text>
+          <Text style={styles.eyebrow}>ALHELLI</Text>
+          <Text style={styles.title}>{selectedId ? "Product" : "Products"}</Text>
         </View>
-        <Pressable onPress={() => void loadProfiles(true)} disabled={loading || refreshing} style={styles.refresh}>
+        <Pressable onPress={() => void loadProfiles(true)} disabled={loading || refreshing} style={styles.refresh} accessibilityLabel="Refresh products">
           {refreshing ? <ActivityIndicator size="small" color={colors.brand} /> : <Ionicons name="refresh" size={17} color={colors.brand} />}
-          <Text style={styles.refreshText}>Reload</Text>
         </Pressable>
       </View>
       <View style={styles.mastheadRule} />
-      <Text style={styles.description}>Saved products, unit prices and the label samples that verify each barcode pattern.</Text>
 
       {!session?.user ? (
         <View style={styles.panel}>
           <Text style={styles.panelTitle}>Sign in to view your profiles</Text>
-          <Text style={styles.panelText}>Use the same Alhelli account that you use on the website. Your saved profiles will load from Supabase.</Text>
           <TextInput value={email} onChangeText={setEmail} placeholder="Email address" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" style={styles.input} />
           <TextInput value={password} onChangeText={setPassword} placeholder="Password" placeholderTextColor={colors.muted} secureTextEntry style={styles.input} />
           <Pressable onPress={handleSignIn} disabled={signingIn || !email.trim() || !password} style={[styles.primaryButton, (signingIn || !email.trim() || !password) && styles.disabled]}>
@@ -869,77 +876,66 @@ export default function LearningScreen() {
       ) : (
         <>
           {loading ? (
-            <View style={styles.loading}><ActivityIndicator color={colors.green} /><Text style={styles.panelText}>Loading your saved profiles…</Text></View>
+            <View style={styles.loading}><ActivityIndicator color={colors.green} /><Text style={styles.panelText}>Loading…</Text></View>
           ) : error ? (
             <View style={styles.panel}><Text style={styles.error}>{error}</Text><Pressable onPress={() => void loadProfiles(true)}><Text style={styles.link}>Try again</Text></Pressable></View>
           ) : profiles.length === 0 ? (
             <>
               {renderCreateProfileSection()}
-              <View style={styles.panel}>
-                <Text style={styles.panelTitle}>No profiles found</Text>
-                <Text style={styles.panelText}>Create your first barcode learning profile to start training.</Text>
-              </View>
+              {!showCreate && <Text style={styles.panelText}>No products</Text>}
             </>
           ) : (
             <>
               {!selectedId && renderCreateProfileSection()}
-              {selectedId ? <Pressable onPress={() => { setSelectedId(""); setShowNewPrice(false); setShowSavedExamples(false); setTrainingCodes([]); setTrainingPhotos([]); }} style={styles.backToProfiles}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.backToProfilesText}>Back to product register</Text></Pressable> : <Text style={styles.sectionSub}>Choose a product to open its price register and training history.</Text>}
-              {[
-                { title: "Verified Barcode Samples", groups: validatedGroups },
-                { title: "Profiles in Training", groups: trainingGroups }
-              ].map(section => section.groups.length ? (
-                <View key={section.title} style={styles.profileSection}>
-                  {section.title === "Verified Barcode Samples" ? (
-                    <Pressable onPress={() => setShowValidatedProfiles(value => !value)} style={styles.trainingSectionToggle}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.sectionTitle}>Verified Barcode Samples ({section.groups.length})</Text>
-                        <Text style={styles.sectionSub}>Validated barcode profiles and their saved samples.</Text>
-                      </View>
-                      <View style={styles.openProfileAction}>
-                        <Text style={styles.openProfileActionText}>{showValidatedProfiles ? "Close" : "Open"}</Text>
-                        <Ionicons name={showValidatedProfiles ? "chevron-up" : "chevron-forward"} size={16} color={colors.green} />
-                      </View>
+              {selectedId ? (
+                <Pressable onPress={leaveProfile} style={styles.backToProfiles}>
+                  <Ionicons name="arrow-back" size={18} color={colors.brand}/><Text style={styles.backToProfilesText}>Products</Text>
+                </Pressable>
+              ) : !showCreate && <>
+                <View style={styles.searchBar}>
+                  <Ionicons name="search" size={18} color={colors.muted}/>
+                  <TextInput accessibilityLabel="Find product" value={search} onChangeText={setSearch} placeholder="Name or PLU" placeholderTextColor={colors.muted} autoCorrect={false} style={styles.searchText}/>
+                  {!!search && <Pressable hitSlop={10} accessibilityLabel="Clear search" onPress={() => setSearch("")}><Ionicons name="close-circle" size={19} color={colors.green}/></Pressable>}
+                </View>
+                <View style={styles.filters}>
+                  {(["All","Verified","Training","GRN"] as const).map(key => (
+                    <Pressable key={key} accessibilityRole="button" accessibilityState={{selected:key === filter}}
+                      style={[styles.filter, key === filter && styles.filterOn]} onPress={() => setFilter(key)}>
+                      <Text style={[styles.filterLabel,key === filter && {color:"#fff"}]}>{key}</Text>
                     </Pressable>
-                  ) : (
-                    <Pressable onPress={() => setShowTrainingProfiles(value => !value)} style={styles.trainingSectionToggle}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.sectionTitle}>Profiles in Training ({section.groups.length})</Text>
-                        <Text style={styles.sectionSub}>Saved profiles that still need confirmed label samples.</Text>
-                      </View>
-                      <Ionicons name={showTrainingProfiles ? "chevron-up" : "chevron-down"} size={20} color={colors.green} />
-                    </Pressable>
-                  )}
-                  {(section.title === "Verified Barcode Samples" ? showValidatedProfiles : showTrainingProfiles) && section.groups.filter(group => !selectedId || group.profiles.some(item => item.id === selectedId)).map(group => {
+                  ))}
+                </View>
+                {!visibleGroups.length && <Text style={styles.panelText}>No matching products</Text>}
+              </>}
+              {visibleGroups.map(group => {
                 const profile = group.profiles.find(item => item.id === selectedId)
                   ?? [...group.profiles].reverse().find(item => item.archived_at === null)
                   ?? [...group.profiles].reverse().find(item => item.review_status === "validated")
                   ?? group.profiles[group.profiles.length - 1];
                 const active = group.profiles.some(item => item.id === selectedId);
-                const count = group.profiles.reduce((sum, version) => sum + examples.filter(example => example.profile_id === version.id).length, 0);
                 return (
                   <View key={group.key} style={[styles.profileCard, active && styles.profileSelected]}>
-                    <Pressable onPress={() => { setSelectedId(profile.id); setShowNewPrice(false); setShowSavedExamples(false); setArchiveMessage(""); }} style={styles.profileTop}>
+                    <Pressable accessibilityRole="button" disabled={active} onPress={() => { registerScroll.current?.scrollTo({y:0,animated:false}); setPriceOpen(false); setSampleMessage(""); setSelectedId(profile.id); setShowNewPrice(false); setShowSavedExamples(false); setArchiveMessage(""); }} style={styles.profileTop}>
                       <View style={styles.productIcon}><Ionicons name="pricetag-outline" size={19} color={colors.green} /></View>
                       <View style={styles.profileNameWrap}>
-                        <Text style={styles.productName}>{group.name}{group.profiles.some(p => p.grn_only) ? " · GRN only" : ""}</Text>
-                        <Text style={styles.productCode}>PLU {group.item_code} · {group.profiles.length} price version{group.profiles.length === 1 ? "" : "s"}</Text>
+                        <Text style={styles.productName}>{group.name}</Text>
+                        <Text style={styles.productCode}>PLU {group.item_code}{group.profiles.some(p=>p.grn_only) ? " · GRN" : ""} · {money(profile.unit_price_fils)}/kg</Text>
                       </View>
-                      <View style={styles.openProfileAction}>
-                        <Text style={styles.openProfileActionText}>{active ? "Viewing" : "Open"}</Text>
-                        <Ionicons name={active ? "chevron-up" : "chevron-forward"} size={16} color={colors.green} />
-                      </View>
+                      {!active && <Ionicons name={isProductionProfile(profile) ? "checkmark-circle" : profile.archived_at ? "archive-outline" : "time-outline"}
+                        accessibilityLabel={isProductionProfile(profile) ? "Verified" : profile.archived_at ? "Archived" : "Training"}
+                        size={19} color={isProductionProfile(profile) ? colors.green : colors.brand}/>}
                     </Pressable>
                     {active && <View style={styles.priceVersionList}>
                       {grnOption(group.profiles.some(p => p.grn_only), value => void saveGrnFlag(group.profiles, value),
                         savingGrn || addingPrice || !!changingArchiveId || refreshing || !/^\d{4}$/.test(group.item_code), true)}
-                      {group.profiles.map((version, index) => {
+                      {group.profiles.length > 1 && group.profiles.map(version => {
                         const selectedVersion = selectedId === version.id;
                         const versionCount = examples.filter(example => example.profile_id === version.id).length;
                         return (
-                          <Pressable key={version.id} onPress={() => { setSelectedId(version.id); setShowNewPrice(false); setShowSavedExamples(false); setArchiveMessage(""); }} style={[styles.priceVersionOption, selectedVersion && styles.priceVersionOptionSelected]}>
+                          <Pressable key={version.id} onPress={() => { setSelectedId(version.id); setSampleMessage(""); setPriceOpen(false); setShowNewPrice(false); setShowSavedExamples(false); setArchiveMessage(""); }} accessibilityRole="radio" accessibilityState={{checked:selectedVersion}} style={[styles.priceVersionOption, selectedVersion && styles.priceVersionOptionSelected]}>
                             <View style={{ flex: 1 }}>
-                              <Text style={[styles.priceVersionName, selectedVersion && styles.priceVersionNameSelected]}>Price {index + 1} · {money(version.unit_price_fils)}/kg</Text>
-                              <Text style={[styles.priceVersionMeta, selectedVersion && styles.priceVersionNameSelected]}>{versionCount} training sample{versionCount === 1 ? "" : "s"} · {statusLabel(version.review_status)}{version.archived_at ? " · Archived · Excluded from Production" : isProductionProfile(version) ? " · Active · Production ready" : " · Active · Needs training"}</Text>
+                              <Text style={[styles.priceVersionName, selectedVersion && styles.priceVersionNameSelected]}>{money(version.unit_price_fils)}/kg</Text>
+                              <Text style={[styles.priceVersionMeta, selectedVersion && styles.priceVersionNameSelected]}>{versionCount} samples · {version.archived_at ? "Archived" : isProductionProfile(version) ? "Verified" : statusLabel(version.review_status)}</Text>
                             </View>
                             {selectedVersion && <Ionicons name="checkmark-circle" size={19} color={colors.green} />}
                           </Pressable>
@@ -948,71 +944,31 @@ export default function LearningScreen() {
                     </View>}
                     {active && (
                       <View style={styles.expanded}>
-                        <Pressable onPress={() => { setSelectedId(""); setShowNewPrice(false); setShowSavedExamples(false); }} style={styles.backToProfiles}>
-                          <Ionicons name="chevron-back" size={16} color={colors.green} />
-                          <Text style={styles.backToProfilesText}>Back to profiles</Text>
-                        </Pressable>
-                        <View style={styles.detailGrid}>
-                          <View style={styles.detailCell}><Text style={styles.detailLabel}>WEIGHT STEP</Text><Text style={styles.detailValue}>{profile.weight_step_grams} g</Text></View>
-                          <View style={styles.detailCell}><Text style={styles.detailLabel}>ROUNDING</Text><Text style={styles.detailValue}>{profile.rounding_fils} fils</Text></View>
-                          <View style={styles.detailCell}><Text style={styles.detailLabel}>BARCODE PREFIX</Text><Text style={styles.detailValue}>{profile.barcode_prefix || "Not set"}</Text></View>
-                          <View style={styles.detailCell}><Text style={styles.detailLabel}>PATTERN</Text><Text style={styles.detailValue}>{profile.pattern_mode.replace(/_/g, " ")}</Text></View>
+                        <View style={{flexDirection:"row", alignItems:"center", gap:8}}>
+                          <Text style={[styles.productName,{flex:1}]}>{profile.archived_at ? "Archived" : isProductionProfile(profile) ? "Verified" : "Training"}</Text>
+                          <Text style={styles.productCode}>{selectedExamples.length} samples</Text>
                         </View>
-                        <View style={styles.archivePanel}>
-                          <Text style={styles.panelTitle}>{profile.archived_at ? "Archived price" : "Active price"}</Text>
-                          <Text style={styles.panelText}>{profile.archived_at
-                            ? "Excluded from Production scanning. Training examples and price history are retained."
-                            : isProductionProfile(profile)
-                              ? "Production scans use this verified price. Archive it to exclude it from scanning."
-                              : "This active price needs verified barcode training before Production can use it."}</Text>
-                          <Pressable accessibilityRole="button" onPress={() => changeArchiveState(profile)}
-                            disabled={changingArchiveId !== null || savingSample || addingPrice || trainingScanBusy}
-                            style={[styles.addPriceButton, (changingArchiveId !== null || savingSample || addingPrice || trainingScanBusy) && styles.disabled]}>
-                            {changingArchiveId === profile.id ? <ActivityIndicator color={colors.green} /> : <>
-                              <Ionicons name={profile.archived_at ? "refresh-outline" : "archive-outline"} size={18} color={colors.green} />
-                              <Text style={styles.addPriceButtonText}>{profile.archived_at ? "Restore price" : "Archive price"}</Text>
-                            </>}
-                          </Pressable>
-                          {!!archiveMessage && <Text style={archiveMessage.startsWith("Price archived") || archiveMessage.startsWith("Price restored") ? styles.success : styles.error}>{archiveMessage}</Text>}
-                        </View>
-                        <Pressable onPress={() => { setShowNewPrice(value => !value); setNewVersionRate(""); setSampleMessage(""); }} style={styles.addPriceButton}>
-                          <Ionicons name={showNewPrice ? "close" : "add-circle-outline"} size={18} color={colors.green} />
-                          <Text style={styles.addPriceButtonText}>{showNewPrice ? "Cancel" : "Add New Price"}</Text>
-                        </Pressable>
-                        {showNewPrice && (
-                          <View style={styles.newPricePanel}>
-                            <Text style={styles.panelTitle}>Add price version for {group.name}</Text>
-                            <Text style={styles.panelText}>PLU {group.item_code}. Existing prices are archived automatically. Their training is kept. The new price must be verified before Production uses it.</Text>
-                            <TextInput value={newVersionRate} onChangeText={setNewVersionRate} placeholder="New unit price (BD/kg), e.g. 2.800" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
-                            <Pressable onPress={() => void addPriceVersion(group)} disabled={addingPrice || savingGrn} style={[styles.primaryButton, addingPrice && styles.disabled]}>
-                              {addingPrice ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create price version</Text>}
-                            </Pressable>
-                          </View>
-                        )}
-                        <Text style={styles.examplesTitle}>Train this price version</Text>
                         {chickenSample && <Pressable style={styles.addPriceButton} disabled={savingSample || trainingScanBusy} onPress={() => {
                           setSampleBarcode(chickenSample.barcode);
                           setSampleWeight((chickenSample.weight_grams / 1000).toFixed(3));
                           setSampleTotal((chickenSample.total_price_fils / 1000).toFixed(3));
-                          setSampleMessage("Check against the 16/12/26 sticker before saving. Training needs at least four distinct barcodes for this price.");
+                          setSampleMessage("");
                           setShowManualEdit(true);
-                        }}><Text style={styles.addPriceButtonText}>Review sample from 16/12/26 · {(chickenSample.weight_grams / 1000).toFixed(3)} kg</Text></Pressable>}
-                        <Text style={styles.panelText}>Scan one label live, select multiple sheets, or enter a label manually. Barcodes identify the PLU and encoded total first. The barcode total is decoded directly and the entered weight is checked against every saved unit-price version for this PLU. If saved prices produce different possible weights, enter the printed weight manually. Confirmation is blocked unless the barcode total and entered weight match a saved price version. No OCR is used for weight validation.</Text>
-                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & review matching labels</Text>}</Pressable>
+                        }}><Text style={styles.addPriceButtonText}>Sample 16/12/26 · {(chickenSample.weight_grams / 1000).toFixed(3)} kg</Text></Pressable>}
+                        <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Scan sheets</Text>}</Pressable>
                         <Pressable accessibilityRole="button" onPress={() => void openSingleBarcodeCamera()}
                           disabled={trainingScanBusy || savingSample || addingPrice || changingArchiveId !== null}
                           style={[styles.addPriceButton, (trainingScanBusy || savingSample || addingPrice || changingArchiveId !== null) && styles.disabled]}>
                           <Ionicons name="scan-outline" size={20} color={colors.green} />
-                          <Text style={styles.addPriceButtonText}>Scan single label</Text>
+                          <Text style={styles.addPriceButtonText}>Scan label</Text>
                         </Pressable>
                         <Pressable onPress={() => { setSampleBarcode(""); setSampleWeight(""); setSampleTotal(""); setSampleMessage(""); setShowManualEdit(true); }} style={[styles.addPriceButton, { marginTop: 10 }]}>
                           <Ionicons name="add-circle-outline" size={18} color={colors.green} />
-                          <Text style={styles.addPriceButtonText}>Enter label manually</Text>
+                          <Text style={styles.addPriceButtonText}>Manual entry</Text>
                         </Pressable>
                         {showManualEdit && (
                           <View style={styles.panel}>
-                            <Text style={styles.panelTitle}>Review label information</Text>
-                            <Text style={styles.panelText}>Compare the weight and total with the physical sticker before saving. Enter any missing value.</Text>
+                            <Text style={styles.panelTitle}>Label details</Text>
                             <TextInput value={sampleBarcode} onChangeText={value => { setSampleBarcode(value.replace(/\D/g, "").slice(0, 13)); setSampleMessage(""); }} placeholder="13-digit EAN-13 barcode" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={13} style={styles.input} />
                             <TextInput value={sampleWeight} onChangeText={value => { setSampleWeight(value); setSampleMessage(""); }} placeholder="Printed weight (kg)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
                             <TextInput value={sampleTotal} onChangeText={value => { setSampleTotal(value); setSampleMessage(""); }} placeholder="Encoded total (BD)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
@@ -1049,7 +1005,7 @@ export default function LearningScreen() {
                                   </View>
                                 )}
                                 <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-                                  <Pressable onPress={() => editingTrainingIndex === index ? void confirmDetectedLabel(index) : void confirmDetectedLabel(index)} disabled={savingSample || item.status === "Already saved" || item.status === "Confirmed and saved"} style={[styles.primaryButton, { flex: 1, marginTop: 0 }, (savingSample || item.weight_grams === null || item.total_price_fils === null || item.status === "Already saved" || item.status === "Confirmed and saved") && styles.disabled]}>
+                                  <Pressable onPress={() => void confirmDetectedLabel(index)} disabled={savingSample || item.status === "Already saved" || item.status === "Confirmed and saved"} style={[styles.primaryButton, { flex: 1, marginTop: 0 }, (savingSample || item.weight_grams === null || item.total_price_fils === null || item.status === "Already saved" || item.status === "Confirmed and saved") && styles.disabled]}>
                                     <Text style={styles.primaryButtonText}>{item.status === "Confirmed and saved" || item.status === "Already saved" ? "Confirmed" : "Confirm & save"}</Text>
                                   </Pressable>
                                   <Pressable onPress={() => setEditingTrainingIndex(editingTrainingIndex === index ? null : index)} style={[styles.addPriceButton, { flex: 1, marginTop: 0 }]}>
@@ -1064,12 +1020,12 @@ export default function LearningScreen() {
                         {!!sampleMessage && !!trainingCodes.length && !showManualEdit && !sampleMessage.startsWith("Label saved") && !sampleMessage.startsWith("Barcode scanned") && <Text style={sampleMessage.startsWith("Label ") && sampleMessage.includes("confirmed and saved") ? styles.success : styles.error}>{sampleMessage}</Text>}
                         <Pressable onPress={() => setShowSavedExamples(value => !value)} style={[styles.addPriceButton, { marginTop: 16 }]}>
                           <Ionicons name={showSavedExamples ? "chevron-up" : "eye-outline"} size={18} color={colors.green} />
-                          <Text style={styles.addPriceButtonText}>{showSavedExamples ? "Hide Saved Examples" : "View Saved Examples (" + selectedExamples.length + ")"}</Text>
+                          <Text style={styles.addPriceButtonText}>{showSavedExamples ? "Hide samples" : "Samples (" + selectedExamples.length + ")"}</Text>
                         </Pressable>
                         {showSavedExamples && (
                           <View>
                             {selectedExamples.length === 0 ? (
-                              <Text style={[styles.panelText, { marginTop: 10 }]}>No saved examples for this price version yet.</Text>
+                              <Text style={[styles.panelText, { marginTop: 10 }]}>No samples</Text>
                             ) : selectedExamples.map(example => (
                               <View key={example.id} style={styles.exampleRow}>
                                 <View style={styles.exampleIcon}><Ionicons name="barcode" size={17} color={colors.green} /></View>
@@ -1081,16 +1037,53 @@ export default function LearningScreen() {
                             ))}
                           </View>
                         )}
+                        <Pressable style={styles.priceToggle} onPress={() => setPriceOpen(open => !open)} accessibilityState={{expanded:priceOpen}}>
+                          <Ionicons name="options-outline" size={19} color={colors.green}/>
+                          <Text style={[styles.productName,{flex:1}]}>Price settings</Text>
+                          <Ionicons name={priceOpen ? "chevron-up" : "chevron-down"} size={18} color={colors.green}/>
+                        </Pressable>
+                        {priceOpen && <>
+                        <View style={styles.detailGrid}>
+                          <View style={styles.detailCell}><Text style={styles.detailLabel}>WEIGHT STEP</Text><Text style={styles.detailValue}>{profile.weight_step_grams} g</Text></View>
+                          <View style={styles.detailCell}><Text style={styles.detailLabel}>ROUNDING</Text><Text style={styles.detailValue}>{profile.rounding_fils} fils</Text></View>
+                          <View style={styles.detailCell}><Text style={styles.detailLabel}>BARCODE PREFIX</Text><Text style={styles.detailValue}>{profile.barcode_prefix || "Not set"}</Text></View>
+                          <View style={styles.detailCell}><Text style={styles.detailLabel}>PATTERN</Text><Text style={styles.detailValue}>{profile.pattern_mode.replace(/_/g, " ")}</Text></View>
+                        </View>
+                        <View style={styles.archivePanel}>
+                          <Text style={styles.panelTitle}>{profile.archived_at ? "Archived price" : "Active price"}</Text>
+                          <Pressable accessibilityRole="button" onPress={() => changeArchiveState(profile)}
+                            disabled={changingArchiveId !== null || savingSample || addingPrice || trainingScanBusy}
+                            style={[styles.addPriceButton, (changingArchiveId !== null || savingSample || addingPrice || trainingScanBusy) && styles.disabled]}>
+                            {changingArchiveId === profile.id ? <ActivityIndicator color={colors.green} /> : <>
+                              <Ionicons name={profile.archived_at ? "refresh-outline" : "archive-outline"} size={18} color={colors.green} />
+                              <Text style={styles.addPriceButtonText}>{profile.archived_at ? "Restore price" : "Archive price"}</Text>
+                            </>}
+                          </Pressable>
+                          {!!archiveMessage && <Text style={archiveMessage.startsWith("Price archived") || archiveMessage.startsWith("Price restored") ? styles.success : styles.error}>{archiveMessage}</Text>}
+                        </View>
+                        <Pressable onPress={() => { setShowNewPrice(value => !value); setNewVersionRate(""); setSampleMessage(""); }} style={styles.addPriceButton}>
+                          <Ionicons name={showNewPrice ? "close" : "add-circle-outline"} size={18} color={colors.green} />
+                          <Text style={styles.addPriceButtonText}>{showNewPrice ? "Cancel" : "Add New Price"}</Text>
+                        </Pressable>
+                        {showNewPrice && (
+                          <View style={styles.newPricePanel}>
+                            <Text style={styles.panelTitle}>Add price version for {group.name}</Text>
+                            <Text style={styles.panelText}>Archives the current price. New price requires verification.</Text>
+                            <TextInput value={newVersionRate} onChangeText={setNewVersionRate} placeholder="New unit price (BD/kg), e.g. 2.800" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
+                            <Pressable onPress={() => void addPriceVersion(group)} disabled={addingPrice || savingGrn} style={[styles.primaryButton, addingPrice && styles.disabled]}>
+                              {addingPrice ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create price version</Text>}
+                            </Pressable>
+                          </View>
+                        )}
                         <Pressable onPress={() => deleteProfile(profile)} style={styles.deleteProfileButton}>
                           <Ionicons name="trash-outline" size={16} color={colors.danger} /><Text style={styles.deleteProfileText}>Delete price version</Text>
                         </Pressable>
+                        </>}
                       </View>
                     )}
                   </View>
                 );
               })}
-                </View>
-              ) : null)}
 
             </>
           )}
@@ -1100,7 +1093,7 @@ export default function LearningScreen() {
         <View style={styles.singleCameraScreen}>
           <View style={styles.singleCameraHeader}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.singleCameraTitle}>Scan single label</Text>
+              <Text style={styles.singleCameraTitle}>Scan label</Text>
               <Text style={styles.singleCameraSubtitle}>PLU {selected?.item_code ?? ""} · {selected ? cleanProductName(selected.product_name) : ""}</Text>
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Close single barcode scanner" onPress={closeSingleBarcodeCamera} hitSlop={12}>
@@ -1116,7 +1109,6 @@ export default function LearningScreen() {
             </View>
           </View>
           <Text style={styles.singleCameraStatus}>{singleCameraStatus}</Text>
-          <Text style={styles.singleCameraSubtitle}>Hold one barcode inside the frame. You will review the values before the sample is saved.</Text>
           <Pressable accessibilityRole="button" onPress={closeSingleBarcodeCamera} style={styles.singleCameraCancel}>
             <Text style={styles.singleCameraStatus}>Cancel</Text>
           </Pressable>
@@ -1185,7 +1177,6 @@ export default function LearningScreen() {
           <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "700", marginTop: 14 }}>Tap anywhere to close</Text>
         </Pressable>
       </Modal>
-      <Text style={styles.footer}>Manage saved barcode profiles and their confirmed training examples.</Text>
     </ScrollView>
   );
 }
@@ -1197,19 +1188,20 @@ const styles = StyleSheet.create({
   mastheadRule: { height: 2, backgroundColor: colors.ink, marginBottom: 18 },
   content: { paddingHorizontal: 18, paddingTop: 20, paddingBottom: 36 },
   eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.2, marginBottom: 4 },
-  headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  icon: { width: 54, height: 54, borderRadius: 17, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 18 },
   refresh: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, marginBottom: 18 },
-  refreshText: { color: colors.green, fontSize: 12, fontWeight: "700" },
-  createHeader: { flexDirection: "row", alignItems: "center", marginBottom: 12, padding: 15, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg },
-  profileSection: { marginTop: 18, marginBottom: 4 },
+  searchBar: { flexDirection:"row",alignItems:"center",paddingHorizontal:12,gap:9,borderRadius:10,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line },
+  searchText: {flex:1,minHeight:46,fontSize:15,color:colors.ink},
+  filters: {flexDirection:"row",gap:6,flexWrap:"wrap",marginVertical:12},
+  filter: {flexGrow:1,paddingHorizontal:8,minHeight:40,borderRadius:9,alignItems:"center",justifyContent:"center",backgroundColor:colors.surface,borderColor:colors.line,borderWidth:1},
+  filterOn: {backgroundColor:colors.green,borderColor:colors.green},
+  filterLabel: {fontSize:12,fontWeight:"700",color:colors.ink},
+  priceToggle: {flexDirection:"row",gap:10,alignItems:"center",minHeight:48,marginTop:14,borderTopWidth:1,borderColor:colors.line},
+  createHeader: { flexDirection:"row", alignItems:"center", marginBottom:10 },
   trainingSectionToggle: { flexDirection: "row", alignItems: "center", paddingVertical: 9 },
-  backToProfiles: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 5, marginBottom: 14, paddingVertical: 5, paddingRight: 10 },
+  backToProfiles: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 5, marginBottom: 8, minHeight: 42, paddingRight: 10 },
   backToProfilesText: { color: colors.green, fontSize: 12, fontWeight: "800" },
   addButton: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: colors.brand, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10 },
   addButtonText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
-  openProfileAction: { flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 8 },
-  openProfileActionText: { color: colors.green, fontSize: 12, fontWeight: "800" },
   formLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 14, marginBottom: 7 },
   choiceRow: { flexDirection: "row", gap: 8 },
   choice: { flex: 1, alignItems: "center", paddingVertical: 10, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, backgroundColor: colors.canvas },
@@ -1217,15 +1209,8 @@ const styles = StyleSheet.create({
   choiceText: { color: colors.muted, fontSize: 12, fontWeight: "700" },
   choiceTextActive: { color: colors.green },
   title: { color: colors.ink, fontFamily: type.display, fontSize: 25, lineHeight: 30, fontWeight: "700" },
-  description: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 0, marginBottom: 20 },
-  summary: { flexDirection: "row", alignItems: "center", padding: 17, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: radius.lg, marginBottom: 25 },
-  summaryCell: { flex: 1, alignItems: "center" },
-  summaryNumber: { color: colors.ink, fontSize: 25, fontWeight: "800" },
-  summaryLabel: { color: colors.muted, fontSize: 9, fontWeight: "800", letterSpacing: 0.8, marginTop: 4 },
-  summaryDivider: { width: 1, height: 38, backgroundColor: colors.line },
   sectionTitle: { color: colors.ink, fontFamily: type.display, fontSize: 18, fontWeight: "700" },
-  sectionSub: { color: colors.muted, fontSize: 12, marginTop: 5, marginBottom: 13 },
-  profileCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 0, padding: 13, marginBottom: 9, borderLeftWidth: 3, borderLeftColor: colors.green },
+  profileCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 11, padding: 13, marginBottom: 9, borderLeftWidth: 1, borderLeftColor: colors.green },
   singleCameraScreen: { flex: 1, backgroundColor: "#101713", paddingTop: 38, paddingHorizontal: 18, paddingBottom: 28 },
   singleCameraHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 18 },
   singleCameraTitle: { color: "#fff", fontSize: 22, fontWeight: "800" },
@@ -1246,21 +1231,11 @@ const styles = StyleSheet.create({
   addPriceButtonText: { color: colors.green, fontSize: 12, fontWeight: "800" },
   newPricePanel: { padding: 12, borderRadius: radius.md, backgroundColor: colors.canvas, marginTop: 10 },
   profileSelected: { borderColor: colors.green, borderWidth: 1.5 },
-  archivedCard: { opacity: 0.7 },
   profileTop: { flexDirection: "row", alignItems: "center", gap: 11 },
   productIcon: { width: 39, height: 39, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
   profileNameWrap: { flex: 1 },
   productName: { color: colors.ink, fontSize: 14, fontWeight: "700" },
   productCode: { color: colors.muted, fontSize: 11, marginTop: 4 },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12, flexWrap: "wrap" },
-  statusPill: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: radius.pill },
-  statusGood: { backgroundColor: colors.greenSoft },
-  statusOther: { backgroundColor: colors.canvas },
-  statusText: { fontSize: 10, fontWeight: "700" },
-  statusGoodText: { color: colors.green },
-  statusOtherText: { color: colors.muted },
-  sampleCount: { color: colors.muted, fontSize: 10 },
-  archivedText: { color: colors.danger, fontSize: 10, fontWeight: "700" },
   expanded: { borderTopWidth: 1, borderTopColor: colors.line, marginTop: 14, paddingTop: 14 },
   deleteProfileButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1, borderColor: colors.danger, borderRadius: radius.md, minHeight: 44, marginTop: 18 },
   deleteProfileText: { color: colors.danger, fontSize: 12, fontWeight: "800" },
@@ -1268,7 +1243,6 @@ const styles = StyleSheet.create({
   detailCell: { width: "50%" },
   detailLabel: { color: colors.muted, fontSize: 9, fontWeight: "800", letterSpacing: 0.7 },
   detailValue: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 4, textTransform: "capitalize" },
-  examplesTitle: { color: colors.ink, fontSize: 13, fontWeight: "700", marginTop: 18, marginBottom: 8 },
   exampleRow: { flexDirection: "row", alignItems: "center", paddingVertical: 9, borderTopWidth: 1, borderTopColor: colors.line, gap: 10 },
   exampleIcon: { width: 31, height: 31, borderRadius: 10, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
   exampleMain: { flex: 1 },
@@ -1278,7 +1252,7 @@ const styles = StyleSheet.create({
   panelTitle: { color: colors.ink, fontFamily: type.display, fontSize: 17, fontWeight: "700", marginBottom: 8 },
   panelText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
   input: { backgroundColor: "#FFFDF7", borderWidth: 1, borderColor: colors.line, borderRadius: 0, color: colors.ink, fontSize: 14, paddingHorizontal: 12, paddingVertical: 12, marginTop: 12 },
-  primaryButton: { backgroundColor: colors.brand, borderRadius: 0, alignItems: "center", justifyContent: "center", paddingVertical: 13, marginTop: 14, minHeight: 46 },
+  primaryButton: { backgroundColor: colors.brand, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingVertical: 13, marginTop: 14, minHeight: 46 },
   primaryButtonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
   disabled: { opacity: 0.5 },
   error: { color: colors.danger, fontSize: 12, lineHeight: 18, marginTop: 10 },
@@ -1302,5 +1276,4 @@ const styles = StyleSheet.create({
   photoEditorCancelText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   photoEditorApply: { flex: 1.7, minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
   photoEditorApplyText: { color: "#fff", fontSize: 13, fontWeight: "800" },
-  footer: { color: colors.muted, fontSize: 9, fontWeight: "700", letterSpacing: 0.6, textAlign: "center", marginTop: 24 }
 });

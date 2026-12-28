@@ -67,6 +67,7 @@ export default function ProductionScreen() {
   const recipeLoadRequest = useRef(0);
   const [recipes, setRecipes] = useState<ProductionRecipe[]>([]);
   const [reviewNotes, setReviewNotes] = useState<string[]>([]);
+  const [ratesOpen, setRatesOpen] = useState(false);
   const [grnOpen, setGrnOpen] = useState(false);
   const [grnSearch, setGrnSearch] = useState("");
   const [grnCodes, setGrnCodes] = useState<string[]>([]);
@@ -101,7 +102,6 @@ export default function ProductionScreen() {
   const [weight, setWeight] = useState("");
   const [unit, setUnit] = useState("");
   const [printed, setPrinted] = useState("");
-  const [entryKind, setEntryKind] = useState<"normal" | "input">("normal");
   const [batchId, setBatchId] = useState("Input batch 1");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [excluded, setExcluded] = useState<string[]>([]);
@@ -458,17 +458,13 @@ export default function ProductionScreen() {
           : "No EAN-13 barcodes were detected in the selected photos. Try rotating or cropping the images, then scan again.");
         return;
       }
-      setSelectedId(additions[0].recipeId ?? selectedId);
+      setSelectedId((additions.find(item => !item.confirmed) ?? additions[0]).recipeId ?? selectedId);
       setEntries(current => [...current, ...additions]);
-      setLabelView("review");
+      setLabelView(additions.some(item => !item.confirmed) ? "review" : "confirmed");
       setNextId(id);
       setSavedPaperId(null);
       const needsEditing = additions.filter(item => !item.confirmed).length;
-      const inputCount = additions.filter(item => item.kind === "input").length;
-      setMessage(additions.length + " recipe label(s) detected across " + assets.length + " photo(s), scanned column-by-column from top to bottom." +
-        (inputCount ? " " + inputCount + " input label(s) detected. Each input needs a matching output below it in the same column." : "") +
-        (rejected.length ? " " + rejected.length + " barcode(s) need an exclusion check." : "") +
-        (needsEditing ? " " + needsEditing + " label(s) moved to Under Review because label values did not verify against the barcode." : " All detected labels were verified and confirmed."));
+      setMessage(additions.length + " labels · " + needsEditing + " to review · " + rejected.length + " excluded");
     } catch (error) {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
     } finally {
@@ -602,8 +598,8 @@ export default function ProductionScreen() {
 
   function startProduction() {
     setEntries([]); setNextId(1); setExcluded([]); setSavedPaperId(null);
-    setMessage(""); resetLabelFields(); setEntryKind("normal"); setWorkStage("details");
-    setGrnOpen(loaded && recipes.length === 0); setGrnSearch(""); setGrnCodes([]);
+    setMessage(""); resetLabelFields(); setWorkStage("details");
+    setRatesOpen(false); setGrnOpen(loaded && recipes.length === 0); setGrnSearch(""); setGrnCodes([]);
     setSelectedId(""); setSelectedIds([]);
     setProductionStep("recipe");
     void loadRecipes();
@@ -639,9 +635,7 @@ export default function ProductionScreen() {
     setSavedPaperId(null);
     setEntries(current => [...current, entry]);
     setNextId(n => n + 1);
-    setMessage(matched
-      ? "Barcode verified. Weight, unit price and total were calculated, and the label was automatically confirmed."
-      : "Barcode scanned. More than one saved price/weight combination is possible, so the label remains Under Review.");
+    setMessage(matched ? "Label confirmed" : "Weight or price needs review");
     resetLabelFields();
   }
 
@@ -651,7 +645,6 @@ export default function ProductionScreen() {
     setWeight(entry.weight);
     setUnit(entry.unit);
     setPrinted(entry.printed);
-    setEntryKind(entry.kind);
     setBatchId(entry.sheetId || "Input batch 1");
     setEditingId(entry.id);
     setMessage("");
@@ -677,7 +670,7 @@ export default function ProductionScreen() {
       return;
     }
     if (unitFils === null) {
-      setMessage("Enter the unit price printed on the label in BD per kg.");
+      setMessage("Enter unit price (BD/kg).");
       return;
     }
     const inferred = inferManualValues(existing.barcode, selectedRecipe, weight, unit, existing.ocrText || "");
@@ -695,7 +688,7 @@ export default function ProductionScreen() {
     setEntries(current => current.map(item => item.id === editingId ? updated : item));
     setSavedPaperId(null);
     setMessage(inferred.matched
-      ? "Weight and unit price matched exactly one saved profile and the barcode total. Confirm the label to accept it."
+      ? "Matched · Confirm label"
       : inferred.reason);
     setEditModalVisible(false);
     setEditingId(null);
@@ -712,7 +705,7 @@ export default function ProductionScreen() {
       ? { ...item, weight: formatKg(validation.grams), unit: formatMoney(validation.unit), printed: formatMoney(validation.printed), matchedProfileId: validation.profileId, kind: validation.code === selectedRecipe.issue?.code ? "input" : "normal", confirmed: true, autoConfirmed: false, reviewReason: undefined }
       : item));
     setSavedPaperId(null);
-    setMessage("Weight, unit price and total were written automatically from the barcode's encoded total price. Label confirmed.");
+    setMessage("Label confirmed");
   }
 
   function clearPaper() {
@@ -741,7 +734,7 @@ export default function ProductionScreen() {
   async function saveProductionPaper() {
     if (!canFinalize || !session?.user || !supabase || savingPaper || savedPaperId) return;
     setSavingPaper(true);
-    setMessage("Saving production paper to your staff account…");
+    setMessage("Saving…");
     try {
       const { data, error } = await supabase.from("meat_production_papers")
         .insert(payloads(session.user.id)).select("id");
@@ -776,9 +769,7 @@ export default function ProductionScreen() {
   }
 
   const editingEntry = entries.find(item => item.id === editingId) ?? null;
-  const finishedText = selectedRecipe
-    ? selectedRecipe.outputs.map(p => p.name + ": " + formatKg(totals?.outputGrams[p.code] ?? 0) + " kg").join("\n")
-    : "";
+
 
   return (
     <View style={[styles.page, {paddingTop: insets.top}]}>
@@ -786,8 +777,8 @@ export default function ProductionScreen() {
         <View style={styles.masthead}>
           <AlhelliSeal />
           <View style={styles.headingCopy}>
-            <Text style={styles.eyebrow}>ALHELLI  /  PRODUCTION OFFICE</Text>
-            <Text style={styles.title}>{productionStep === "recipe" ? "Select products" : productionStep === "work" ? "Production batch" : "Production book"}</Text>
+            <Text style={styles.eyebrow}>ALHELLI</Text>
+            <Text style={styles.title}>{productionStep === "recipe" ? "Select products" : productionStep === "work" ? "Production batch" : "Production"}</Text>
           </View>
           {session && <Pressable accessibilityLabel="Refresh recipes" disabled={loading || sheetScanning || savingPaper} onPress={() => void loadRecipes()} style={styles.reloadButton}>
             {loading ? <ActivityIndicator color={colors.green}/> : <Ionicons name="refresh" size={20} color={colors.green}/>}
@@ -803,7 +794,6 @@ export default function ProductionScreen() {
         ) : !session ? (
           <View style={styles.panel}>
             <Text style={styles.sectionTitle}>Staff sign-in</Text>
-            <Text style={styles.body}>Sign in with your existing Meat Production account to load saved recipes.</Text>
             <TextInput style={styles.input} placeholder="Email address" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" value={email} onChangeText={setEmail} />
             <TextInput style={styles.input} placeholder="Password" placeholderTextColor={colors.muted} secureTextEntry value={password} onChangeText={setPassword} />
             <Pressable style={styles.primaryButton} onPress={handleSignIn} disabled={signingIn}>
@@ -820,7 +810,6 @@ export default function ProductionScreen() {
                   <Ionicons name="scan-outline" size={27} color="#fff"/>
                   <View style={styles.headingCopy}>
                     <Text style={styles.launchTitle}>Create production paper</Text>
-                    <Text style={styles.launchNote}>Choose recipes or GRN products and scan your sheet</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={19} color="#fff"/>
                 </Pressable>
@@ -852,31 +841,37 @@ export default function ProductionScreen() {
                     {!!grnCodes.length && <Text style={styles.historyButtonText}>{grnCodes.length}</Text>}
                     <Ionicons name={grnOpen ? "chevron-up" : "chevron-down"} size={18} color={colors.green}/>
                   </Pressable>
-                  <Text style={[styles.recipeMeta,{marginBottom:8}]}>{grn ? grn.outputs.map(p => p.name).join(", ") : "Select marked products for one paper without input or wastage."}</Text>
+                  {grn && !grnOpen && <Text style={[styles.recipeMeta,{marginBottom:8}]} numberOfLines={2}>{grn.outputs.map(p => p.name).join(", ")}</Text>}
                   {grnOpen && <>
-                    <TextInput value={grnSearch} onChangeText={setGrnSearch} style={styles.input} placeholder="Search by product name or PLU" placeholderTextColor={colors.muted}/>
-                    <View style={styles.navRow}>
-                      <Text style={styles.historyButtonText}>{grnCodes.length} selected</Text>
-                      <Pressable hitSlop={8} onPress={() => { setGrnCodes([]); setGrnSearch(""); }}><Text style={styles.historyButtonText}>Clear GRN</Text></Pressable>
-                    </View>
+                    {grnProducts.length > 0 && <>
+                      <TextInput value={grnSearch} onChangeText={setGrnSearch} style={styles.input} placeholder="Name or PLU" placeholderTextColor={colors.muted}/>
+                      <View style={styles.navRow}>
+                        <Pressable disabled={!matches.length} hitSlop={6} onPress={() => setGrnCodes(current => [...new Set([...current,...matches.map(p => String(p.item_code))])])}>
+                          <Text style={styles.historyButtonText}>{query ? "Select matches" : "Select all"}</Text>
+                        </Pressable>
+                        <Pressable hitSlop={6} onPress={() => { setGrnCodes([]); setGrnSearch(""); }}><Text style={styles.historyButtonText}>Clear</Text></Pressable>
+                      </View>
+                    </>}
                     {matches.map(product => {
                       const code = String(product.item_code);
                       const checked = grnCodes.includes(code);
-                      return <Pressable key={code} style={[styles.productLink,{gap:10,paddingVertical:8}]} accessibilityRole="checkbox" accessibilityState={{checked}}
+                      return <Pressable key={code} style={[styles.productLink,{gap:10,padding:8},checked && styles.picked]} accessibilityRole="checkbox" accessibilityState={{checked}}
                         onPress={() => setGrnCodes(current => current.includes(code) ? current.filter(c => c !== code) : [...current, code])}>
                         <Ionicons name={checked ? "checkbox" : "square-outline"} size={22} color={checked ? colors.green : colors.muted}/>
                         <Text style={[styles.recipeName, styles.headingCopy]}>{cleanRecipeProductName(product.product_name)}</Text>
                         <Text style={styles.historyButtonText}>{code}</Text>
                       </Pressable>;
                     })}
-                    {!matches.length && <Text style={styles.body}>{query ? "No matching GRN products." : "Open a product in Products and tick GRN only product. It appears here once its price is verified."}</Text>}
-                    <Pressable style={styles.historyButton} onPress={() => router.push({pathname:"/(tabs)/learning",params:{requestKey:String(Date.now()),fromGrn:"manage"}} as any)}>
-                      <Ionicons name="pricetag-outline" size={19} color={colors.green}/><Text style={styles.historyButtonText}>Mark existing products</Text>
+                    {!matches.length && <Text style={styles.body}>{query ? "No matching GRN products." : "No verified GRN products"}</Text>}
+                    <View style={{flexDirection:"row",gap:8}}>
+                    <Pressable style={[styles.historyButton,styles.headingCopy]} onPress={() => router.push({pathname:"/(tabs)/learning",params:{requestKey:String(Date.now()),fromGrn:"manage"}} as any)}>
+                      <Ionicons name="pricetag-outline" size={19} color={colors.green}/><Text style={styles.historyButtonText}>Products</Text>
                     </Pressable>
-                    <Pressable style={styles.historyButton} onPress={() => router.push({pathname:"/(tabs)/learning",params:{requestKey:String(Date.now()),fromGrn:"1"}} as any)}>
-                      <Ionicons name="add-circle-outline" size={19} color={colors.green}/><Text style={styles.historyButtonText}>Create a product</Text>
+                    <Pressable style={[styles.historyButton,styles.headingCopy]} onPress={() => router.push({pathname:"/(tabs)/learning",params:{requestKey:String(Date.now()),fromGrn:"1"}} as any)}>
+                      <Ionicons name="add-circle-outline" size={19} color={colors.green}/><Text style={styles.historyButtonText}>New product</Text>
                     </Pressable>
-                    <Pressable style={styles.navRow} onPress={() => {setGrnSearch(""); setGrnOpen(false);}}><Text style={styles.historyButtonText}>Done</Text><Ionicons name="checkmark" size={20} color={colors.green}/></Pressable>
+                    </View>
+                    {!!grnProducts.length && <Pressable style={styles.navRow} onPress={() => {setGrnSearch(""); setGrnOpen(false);}}><Text style={styles.historyButtonText}>Done</Text><Ionicons name="checkmark" size={20} color={colors.green}/></Pressable>}
                   </>}
                 </View>}
                 {!!staleCodes.length && loaded && <Pressable onPress={() => setGrnCodes(codes => codes.filter(c => !staleCodes.includes(c)))}>
@@ -884,27 +879,26 @@ export default function ProductionScreen() {
                 </Pressable>}
                 {!!conflicts.length && <Text style={styles.errorText}>PLU {conflicts.join(", ")} is selected twice. Keep each PLU on one paper.</Text>}
                 {loaded && selectedRecipes.length !== selectedIds.length && <Pressable onPress={() => setSelectedIds(selectedRecipes.map(r => r.id))}><Text style={styles.errorText}>Remove unavailable recipe selections</Text></Pressable>}
-                {loaded && recipes.length > 0 && <Text style={[styles.groupLabel,{marginBottom:10}]}>RECIPES WITH INPUT</Text>}
+                {loaded && recipes.length > 0 && <Text style={[styles.groupLabel,{marginBottom:10}]}>RECIPES</Text>}
                 {loading ? <ActivityIndicator color={colors.green} /> : recipes.length ? (
                   <View style={styles.recipeList}>
                     {recipes.map(recipe => {
                       const checked = selectedIds.includes(recipe.id);
-                      const products = recipe.outputs.map(product => product.code + " " + product.name);
+                      const products = recipe.outputs.map(product => product.code);
                       return <Pressable key={recipe.id} accessibilityRole="checkbox" accessibilityState={{checked}}
                         onPress={() => setSelectedIds(ids => ids.includes(recipe.id) ? ids.filter(id => id !== recipe.id) : [...ids, recipe.id])}
                         style={[styles.menuRow, checked && styles.picked]}>
                         <Ionicons name={checked ? "checkbox" : "square-outline"} size={24} color={checked ? colors.green : colors.muted}/>
                         <View style={styles.headingCopy}>
                           <Text style={styles.recipeName}>{recipe.name}</Text>
-                          <Text style={styles.recipeMeta}>{recipe.issue ? "Input " + recipe.issue.code + " · " + recipe.issue.name : "No input or wastage"}</Text>
-                          <Text style={styles.recipeMeta}>{products.map(name => "Output " + name).join("\n")}</Text>
+                          <Text style={styles.recipeMeta}>IN {recipe.issue?.code}   /   OUT {products.join(" · ")}</Text>
                         </View>
                       </Pressable>;
                     })}
                   </View>
                 ) : (
                   <View style={styles.emptyRecipe}>
-                    <Text style={styles.body}>{loaded ? "No input recipes available. You can use GRN products only." : "Could not load recipes. Tap refresh above."}</Text>
+                    <Text style={styles.body}>{loaded ? "No input recipes" : "Could not load recipes. Tap refresh above."}</Text>
                     <Pressable style={styles.primaryButton} onPress={() => router.push("/recipe-manager" as any)}>
                       <Ionicons name="add" size={18} color="#fff" /><Text style={styles.primaryText}>Create a recipe</Text>
                     </Pressable>
@@ -927,7 +921,7 @@ export default function ProductionScreen() {
             {productionStep === "work" && !loading && !selectedRecipe && (
               <View style={styles.panel}>
                 <Text style={styles.sectionTitle}>Active recipe prices unavailable</Text>
-                <Text style={styles.body}>Restore or train an active verified price for each product in Barcode Learning, then refresh. Your current draft labels are kept.</Text>
+                <Text style={styles.body}>Draft kept. Check prices in Products.</Text>
                 <Pressable onPress={() => void loadRecipes()} style={styles.primaryButton}><Ionicons name="refresh" size={18} color="#fff" /><Text style={styles.primaryText}>Refresh active prices</Text></Pressable>
                 <Pressable onPress={() => setProductionStep("recipe")} style={styles.historyButton}><Text style={styles.historyButtonText}>Choose another recipe</Text></Pressable>
               </View>
@@ -936,13 +930,13 @@ export default function ProductionScreen() {
               <>
                 <View style={styles.panel}>
                   <View style={styles.panelHeader}>
-                    <Text style={styles.sectionTitle}>Selected recipe</Text>
+                    <Text style={styles.sectionTitle}>Batch</Text>
                     <Pressable onPress={() => { setProductionStep("recipe"); }} accessibilityRole="button" accessibilityLabel="Change selected recipe">
-                      <Text style={styles.historyButtonText}>Change recipe</Text>
+                      <Text style={styles.historyButtonText}>Change</Text>
                     </Pressable>
                   </View>
                   {groups.length > 1 && groups.map(group => (
-                    <Pressable key={group.recipe.id} style={styles.recipeOption} onPress={() => { setSelectedId(group.recipe.id); setLabelView("review"); }}>
+                    <Pressable key={group.recipe.id} accessibilityRole="radio" accessibilityState={{checked:group.recipe.id === selectedId}} style={[styles.recipeOption, group.recipe.id === selectedId && styles.picked]} onPress={() => { setSelectedId(group.recipe.id); setLabelView(group.entries.some(e => !e.confirmed) ? "review" : "confirmed"); }}>
                       <Ionicons name={group.recipe.id === selectedId ? "radio-button-on" : "radio-button-off"} size={18} color={colors.green}/>
                       <View style={{flex:1}}>
                         <Text style={styles.recipeName}>{group.recipe.name}</Text>
@@ -953,16 +947,18 @@ export default function ProductionScreen() {
                   {!!excluded.length && <View>
                     <Text style={styles.errorText}>Unmatched labels excluded from totals</Text>
                     {excluded.map((value,i) => <Text style={styles.body} key={i}>{value}</Text>)}
-                    <Pressable style={styles.historyButton} onPress={() => setExcluded([])}><Text style={styles.historyButtonText}>I checked these labels. Exclude them.</Text></Pressable>
+                    <Pressable style={styles.historyButton} onPress={() => setExcluded([])}><Text style={styles.historyButtonText}>Confirm exclusions</Text></Pressable>
                   </View>}
-                  <Text style={styles.recipeName}>{selectedRecipe.name}</Text>
-                  {!selectedRecipe.issue && <Text style={styles.body}>One GRN paper · totals by PLU · no input or wastage</Text>}
+                  <Pressable style={styles.navRow} onPress={() => setRatesOpen(open => !open)} accessibilityState={{expanded:ratesOpen}}>
+                    <Text style={[styles.recipeName,styles.headingCopy]}>{groups.length > 1 ? "Prices" : selectedRecipe.name}</Text>
+                    <Ionicons name={ratesOpen ? "chevron-up" : "chevron-down"} size={18} color={colors.green}/>
+                  </Pressable>
+                  {ratesOpen && <>
                   {selectedRecipe.issue && <Text style={styles.recipeMeta}>Input: {selectedRecipe.issue.name} · PLU {selectedRecipe.issue.code} · {(selectedRecipe.priceVersions[selectedRecipe.issue.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>}
                   {selectedRecipe.outputs.map(output => (
                     <Text key={output.code} style={styles.recipeMeta}>Output: {output.name} · PLU {output.code} · {(selectedRecipe.priceVersions[output.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>
                   ))}
-                  <Text style={styles.body}>Only active verified prices are used. Check that the printed label uses an active price.</Text>
-                  <Pressable accessibilityRole="button" onPress={() => void loadRecipes()} style={styles.historyButton}><Ionicons name="refresh" size={17} color={colors.green} /><Text style={styles.historyButtonText}>Refresh active prices</Text></Pressable>
+                  </>}
                 </View>
                 <View style={styles.workflowRail}>
                   {([
@@ -980,32 +976,30 @@ export default function ProductionScreen() {
 
                 {workStage === "details" && (
                 <View style={styles.panel}>
-                  <Text style={styles.sectionTitle}>Production paper details</Text>
+                  <Text style={styles.sectionTitle}>Details</Text>
                   <TextInput style={styles.input} value={paperDate} onChangeText={value => { setPaperDate(value); setSavedPaperId(null); }} placeholder="Production date (YYYY-MM-DD)" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperPlant} onChangeText={value => { setPaperPlant(value); setSavedPaperId(null); }} placeholder="Plant / Section" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperStaff} onChangeText={value => { setPaperStaff(value); setSavedPaperId(null); }} placeholder="Staff name" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperReference} onChangeText={value => { setPaperReference(value); setSavedPaperId(null); }} placeholder="Document reference (optional)" placeholderTextColor={colors.muted} />
-                  <Pressable style={styles.stageContinue} onPress={() => setWorkStage("scan")}><Text style={styles.stageContinueText}>Continue to label intake</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
+                  <Pressable style={styles.stageContinue} onPress={() => setWorkStage("scan")}><Text style={styles.stageContinueText}>Next</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
                 </View>
                 )}
 
                 {workStage === "scan" && (
                 <View style={styles.panel}>
-                  <Text style={styles.sectionTitle}>Scan sheets or add barcodes</Text>
-                  {!selectedRecipe.issue ? <Text style={styles.body}>Photograph the stickers together or scan them individually. Each sticker counts once. Check the number per PLU before saving.</Text> :
-                  <Text style={styles.body}>Scan a full sheet to detect and crop every recipe label, including the input product. Labels are read column-by-column from top to bottom. An input pairs only with the first recipe output label below it in the same column; empty gaps are allowed. Other output labels remain standalone.</Text>}
-                  <Text style={styles.manualEntryTitle}>Add a barcode manually</Text>
-                  {selectedRecipe.issue && <View style={styles.sourceRow}>
-                    <Pressable onPress={() => setEntryKind("normal")} style={[styles.sourceButton, entryKind === "normal" && styles.sourceActive]}>
-                      <Text style={[styles.sourceText, entryKind === "normal" && styles.sourceTextActive]}>Normal output</Text>
+                  <Text style={styles.sectionTitle}>Scan sheets</Text>
+                  <View style={styles.photoRow}>
+                    <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("camera")} disabled={sheetScanning}>
+                      {sheetScanning ? <ActivityIndicator color={colors.green} size="small" /> : <Ionicons name="camera-outline" size={18} color={colors.green} />}
+                      <Text style={styles.photoButtonText}>{sheetScanning ? "Scanning photo…" : "Camera"}</Text>
                     </Pressable>
-                    <Pressable onPress={() => setEntryKind("input")} style={[styles.sourceButton, entryKind === "input" && styles.sourceActive]}>
-                      <Text style={[styles.sourceText, entryKind === "input" && styles.sourceTextActive]}>Input batch</Text>
+                    <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("library")} disabled={sheetScanning}>
+                      <Ionicons name="images-outline" size={18} color={colors.green} />
+                      <Text style={styles.photoButtonText}>Gallery</Text>
                     </Pressable>
-                  </View>}
-                  {selectedRecipe.issue && entryKind === "input" && (
-                    <TextInput style={styles.input} value={batchId} onChangeText={setBatchId} placeholder="Input batch reference" placeholderTextColor={colors.muted} />
-                  )}
+                  </View>
+                  <Text style={styles.manualEntryTitle}>Single label</Text>
+                  {selectedRecipe.issue && <TextInput style={styles.input} value={batchId} onChangeText={setBatchId} placeholder="Batch reference" placeholderTextColor={colors.muted}/>}
                   <View style={styles.barcodeRow}>
                     <TextInput style={[styles.input, styles.barcodeInput]} value={barcode} onChangeText={setBarcode} keyboardType="number-pad" maxLength={13} placeholder="13-digit barcode" placeholderTextColor={colors.muted} />
                     <Pressable style={styles.cameraButton} onPress={() => void openCamera()}>
@@ -1013,22 +1007,11 @@ export default function ProductionScreen() {
                       <Text style={styles.cameraText}>Scan</Text>
                     </Pressable>
                   </View>
-                  <View style={styles.photoRow}>
-                    <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("camera")} disabled={sheetScanning}>
-                      {sheetScanning ? <ActivityIndicator color={colors.green} size="small" /> : <Ionicons name="camera-outline" size={18} color={colors.green} />}
-                      <Text style={styles.photoButtonText}>{sheetScanning ? "Scanning photo…" : "Take sheet photo"}</Text>
-                    </Pressable>
-                    <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("library")} disabled={sheetScanning}>
-                      <Ionicons name="images-outline" size={18} color={colors.green} />
-                      <Text style={styles.photoButtonText}>Choose photos</Text>
-                    </Pressable>
-                  </View>
                   <Pressable style={styles.primaryButton} onPress={addLabel}>
                     <Ionicons name="add" size={18} color="#fff" />
-                    <Text style={styles.primaryText}>Add label for review</Text>
+                    <Text style={styles.primaryText}>Add label</Text>
                   </Pressable>
-                  <Text style={styles.helper}>For both input and output labels, Production Paper calculates weight, unit price and total from the EAN-13 barcode and all saved price versions for that PLU. This is especially important when an input PLU has multiple saved prices. A label can be confirmed only when exactly one price version and weight match. You can edit a detected value to correct it, but confirmation is blocked unless it matches the barcode-derived result exactly.</Text>
-                  <View style={styles.intakeFooter}><Text style={styles.intakeCount}>{allEntries.length} labels · {papers.length} papers</Text><Pressable style={styles.stageContinue} onPress={() => setWorkStage("review")}><Text style={styles.stageContinueText}>Review collected labels</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable></View>
+                  <View style={styles.intakeFooter}><Text style={styles.intakeCount}>{allEntries.length} labels · {papers.length} papers</Text><Pressable style={styles.stageContinue} onPress={() => setWorkStage("review")}><Text style={styles.stageContinueText}>Review</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable></View>
                 </View>
                 )}
 
@@ -1040,9 +1023,8 @@ export default function ProductionScreen() {
                   </View>
                   {papers.map(({recipe: selectedRecipe, totals, counts}) => <View key={selectedRecipe.id}>
                   <Text style={styles.recipeName}>{selectedRecipe.name}</Text>
-                  {!selectedRecipe.issue && <Text style={styles.body}>One GRN paper · totals by PLU · no input or wastage</Text>}
                   {selectedRecipe.issue && !totals.batches && chosen.filter(r => r.issue).length > 1 && <Text style={styles.errorText}>Add the matching input and output pair.</Text>}
-                  {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Paired recipe input / source weight</Text><Text style={styles.totalValue}>{formatKg(totals?.issueGrams ?? 0)} kg</Text></View>}
+                  {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Input</Text><Text style={styles.totalValue}>{formatKg(totals?.issueGrams ?? 0)} kg</Text></View>}
                   {selectedRecipe.outputs.filter(output => selectedRecipe.issue || counts[output.code]).map(output => (
                     <View style={styles.totalRow} key={output.code}>
                       <Text style={styles.totalLabel}>{output.name} · PLU {output.code} · {counts[output.code] ?? 0} labels</Text>
@@ -1050,9 +1032,9 @@ export default function ProductionScreen() {
                     </View>
                   ))}
                   {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Wastage</Text><Text style={styles.totalValue}>{formatKg(totals?.wastageGrams ?? 0)} kg</Text></View>}
-                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Output products total</Text><Text style={styles.totalValue}>{formatKg(totals?.finishedGrams ?? 0)} kg</Text></View>
-                  {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Total Production Output (including wastage)</Text><Text style={styles.totalValue}>{formatKg((totals?.finishedGrams ?? 0) + (totals?.wastageGrams ?? 0))} kg</Text></View>}
-                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Finished product value</Text><Text style={styles.totalValue}>{formatMoney(totals?.finishedValueFils ?? 0)} BD</Text></View>
+                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Output</Text><Text style={styles.totalValue}>{formatKg(totals?.finishedGrams ?? 0)} kg</Text></View>
+                  {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Output + waste</Text><Text style={styles.totalValue}>{formatKg((totals?.finishedGrams ?? 0) + (totals?.wastageGrams ?? 0))} kg</Text></View>}
+                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Value</Text><Text style={styles.totalValue}>{formatMoney(totals?.finishedValueFils ?? 0)} BD</Text></View>
                   {totals?.errors.map((error, index) => <Text style={styles.errorText} key={index}>{error}</Text>)}
                   </View>)}
                   <View style={styles.paperActions}>
@@ -1065,32 +1047,31 @@ export default function ProductionScreen() {
                       <Text style={styles.paperActionSecondaryText}>Export PDF</Text>
                     </Pressable>
                   </View>
-                  {!canFinalize && <Text style={styles.helper}>Check excluded barcodes and confirm all labels. Only recipes with inputs need pairs.</Text>}
                   {savedPaperId ? <Pressable style={styles.stageBack} onPress={() => setProductionStep("home")}><Text style={styles.stageBackText}>Start a new batch</Text></Pressable> :
-                  <Pressable style={styles.stageBack} onPress={() => setWorkStage("review")}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.stageBackText}>Return to label check</Text></Pressable>}
+                  <Pressable style={styles.stageBack} onPress={() => setWorkStage("review")}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.stageBackText}>Labels</Text></Pressable>}
                 </Animated.View>
                 )}
 
                 {workStage === "review" && (
                 <View style={styles.panel}>
                   <View style={styles.panelHeader}>
-                    <Text style={styles.sectionTitle}>Label verification</Text>
+                    <Text style={styles.sectionTitle}>Labels</Text>
                     <Pressable onPress={clearPaper}><Text style={styles.clearText}>Clear batch</Text></Pressable>
                   </View>
                   <View style={styles.labelQueueTabs}>
                     {([
-                      { key: "review" as const, title: "Review needed", count: labelGroups.review.length },
-                      { key: "unconfirmed" as const, title: "Unconfirmed", count: labelGroups.unconfirmed.length },
+                      { key: "review" as const, title: "Review", count: labelGroups.review.length },
+                      { key: "unconfirmed" as const, title: "Pending", count: labelGroups.unconfirmed.length },
                       { key: "confirmed" as const, title: "Confirmed", count: labelGroups.confirmed.length }
                     ]).map(tab => (
-                      <Pressable key={tab.key} onPress={() => setLabelView(tab.key)}
+                      <Pressable key={tab.key} accessibilityRole="tab" accessibilityState={{selected:labelView === tab.key}} onPress={() => setLabelView(tab.key)}
                         style={[styles.labelQueueTab, labelView === tab.key && styles.labelQueueTabActive]}>
                         <Text style={[styles.labelQueueTabText, labelView === tab.key && styles.labelQueueTabTextActive]}>{tab.title} ({tab.count})</Text>
                       </Pressable>
                     ))}
                   </View>
-                  {entries.length === 0 ? <Text style={styles.emptyText}>No labels added yet. Scan or enter a barcode to begin.</Text> :
-                    visibleLabels.length === 0 ? <Text style={styles.emptyText}>No {labelView === "review" ? "review-needed" : labelView} labels. Confirming a label moves it to Confirmed and advances the queue.</Text> :
+                  {entries.length === 0 ? <Text style={styles.emptyText}>No labels</Text> :
+                    visibleLabels.length === 0 ? <Text style={styles.emptyText}>No labels here</Text> :
                     visibleLabels.map((entry, index) => {
                       const check = verifyProductionLabel(entry, selectedRecipe);
                       const code = decodeBarcode(entry.barcode, selectedRecipe);
@@ -1104,34 +1085,25 @@ export default function ProductionScreen() {
                             <Text style={styles.labelProduct}>{product?.name ?? "Unrecognized label"}</Text>
                             <Text style={styles.labelMeta}>{entry.barcode} · {entry.kind === "input" ? "Input product" : "Output product"}{entry.sheetColumn ? " · Column " + entry.sheetColumn + ", row " + (entry.sheetRow ?? "—") : ""}</Text>
                             <View style={styles.labelWeightPill}>
-                              <Text style={styles.labelWeightCaption}>BARCODE-CALCULATED VALUES</Text>
-                              <Text style={styles.labelWeightValue}>Weight: {entry.weight || "Not uniquely determined"} kg</Text>
-                              <Text style={styles.labelWeightValue}>Unit price: {entry.unit || "Not matched"} BD/kg</Text>
-                              <Text style={styles.labelWeightValue}>Total: {entry.printed || "Not matched"} BD</Text>
-                              {entry.matchedProfileId ? <Text style={styles.labelMeta}>Matched price profile: {entry.matchedProfileId}</Text> : null}
+                              <Text style={styles.labelWeightValue}>Weight: {entry.weight ? entry.weight + " kg" : "Check weight"}</Text>
+                              <Text style={styles.labelWeightValue}>Unit price: {entry.unit ? entry.unit + " BD/kg" : "Check price"}</Text>
+                              <Text style={styles.labelWeightValue}>Total: {entry.printed ? entry.printed + " BD" : "Check total"}</Text>
                             </View>
                             <Text style={[styles.labelStatus, entry.confirmed ? styles.labelConfirmed : styles.labelPending]}>
                               {entry.confirmed
                                 ? entry.autoConfirmed
-                                  ? "Auto-confirmed · Single saved price profile"
-                                  : "Confirmed for production"
+                                  ? "Auto-confirmed"
+                                  : "Confirmed"
                                 : !check.ok
-                                  ? "Under Review · Verification failed"
+                                  ? "Verification failed"
                                   : entry.reviewReason
-                                    ? "Calculated · Visual confirmation needed"
+                                    ? "Check sticker"
                                     : (entry.weight || entry.unit || entry.printed)
-                                      ? "Predicted values · Review required"
-                                      : "Unconfirmed · Values not detected"}
+                                      ? "Review"
+                                      : "Pending"}
                             </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
-                            {entry.autoConfirmed && Boolean(entry.reviewReason) && <Text style={styles.helper}>
-                              One saved price profile and the encoded barcode total produced a unique calculated result, so this label was confirmed automatically. OCR could not fully verify the print; please check the sticker visually.
-                            </Text>}
-                            {!entry.confirmed && <Text style={styles.helper}>
-                              {check.ok && entry.reviewReason
-                                ? "The barcode and saved recipe produced one valid result. Check the printed label once, then confirm."
-                                : "Weight, unit price and total are checked against the encoded barcode price and saved recipe. Any unresolved mismatch stays Under Review."}
-                            </Text>}
+                            {entry.autoConfirmed && entry.reviewReason && <Text style={styles.helper}>Check printed weight</Text>}
                             {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
                             <View style={styles.labelActions}>
                               {!entry.confirmed && (
@@ -1158,7 +1130,7 @@ export default function ProductionScreen() {
                         </View>
                       );
                     })}
-                  <Pressable style={styles.stageContinue} onPress={() => setWorkStage("summary")}><Text style={styles.stageContinueText}>View production totals</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
+                  <Pressable style={styles.stageContinue} onPress={() => setWorkStage("summary")}><Text style={styles.stageContinueText}>Totals</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
                 </View>
                 )}
               </>
@@ -1326,7 +1298,6 @@ export default function ProductionScreen() {
                   ? (scanStage.activeBarcode ? `Reading label ${scanStage.current}: ${scanStage.activeBarcode}` : `${scanStage.total} barcode(s) detected. Preparing individual labels…`)
                   : "Looking for barcodes across the sheet…"}
               </Text>
-              <Text style={styles.sheetScanHint}>Each detected barcode is highlighted in green while its individual sticker is prepared.</Text>
               <View style={styles.sheetScanProgressTrack}>
                 <View style={[styles.sheetScanProgressFill, { width: scanStage.total ? `${Math.round((scanStage.current / scanStage.total) * 100)}%` : "8%" }]} />
               </View>
@@ -1341,23 +1312,19 @@ export default function ProductionScreen() {
             <Pressable onPress={cancelLabelEdit} hitSlop={10}><Ionicons name="arrow-back" size={24} color={colors.ink} /></Pressable>
             <View style={{ flex: 1 }}>
               <Text style={styles.editTitle}>Edit production label</Text>
-              <Text style={styles.editSubtitle}>Review or correct the information using the physical sticker as reference.</Text>
             </View>
           </View>
           <ScrollView contentContainerStyle={styles.editContent} keyboardShouldPersistTaps="handled">
             {editingEntry?.photoUri ? <Image source={{ uri: editingEntry.photoUri }} style={styles.editStickerPreview} resizeMode="contain" /> : null}
             <View style={styles.editInstructions}>
               <Ionicons name="information-circle-outline" size={20} color={colors.green} />
-              <Text style={styles.editInstructionsText}>Barcode: {editingEntry?.barcode || "—"}. Values already calculated from the barcode and saved recipe are filled in. Enter only a blank value if the barcode still matches more than one saved price/weight combination.</Text>
+              <Text style={styles.editInstructionsText}>{editingEntry?.barcode}</Text>
             </View>
             {editingEntry && <>
               <Text style={styles.editFieldLabel}>Label weight (kg)</Text>
-              <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Calculated from barcode when possible" placeholderTextColor={colors.muted} />
+              <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Weight" placeholderTextColor={colors.muted} />
               <Text style={styles.editFieldLabel}>Unit price (BD/kg)</Text>
-              <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Enter the unit price printed on the label" placeholderTextColor={colors.muted} />
-              {!!unit.trim() && <Text style={styles.ocrDebugText}>Check or correct this value against the physical label. It will be matched against every saved price profile.</Text>}
-              {!!editingEntry?.ocrText && <Text style={styles.ocrDebugText}>OCR text: {editingEntry.ocrText.trim()}</Text>}
-              {editingEntry && !editingEntry.ocrText && <Text style={styles.ocrDebugText}>OCR did not read this sticker. The app has already calculated every value it can from the barcode and saved recipe. Only blank values need your input.</Text>}
+              <TextInput style={styles.input} value={unit} onChangeText={setUnit} keyboardType="decimal-pad" placeholder="Unit price" placeholderTextColor={colors.muted} />
             </>}
             {!!message && <Text style={styles.editError}>{message}</Text>}
             <View style={styles.editActions}>
@@ -1384,7 +1351,6 @@ export default function ProductionScreen() {
             </View>
           </View>
           <View style={styles.cameraFooter}>
-            <Text style={styles.cameraInstruction}>Hold one EAN-13 product label inside the camera view.</Text>
             <Pressable style={styles.cancelCamera} onPress={() => setCameraOpen(false)}><Text style={styles.cancelText}>Cancel scanning</Text></Pressable>
           </View>
         </View>
@@ -1398,11 +1364,10 @@ const styles = StyleSheet.create({
   reloadButton: { width:44, height:44, alignItems:"center", justifyContent:"center" },
   launch: { flexDirection:"row", alignItems:"center", gap:12, padding:16, borderRadius:12, backgroundColor:colors.brand },
   launchTitle: { color:"#fff", fontSize:16, fontWeight:"800" },
-  launchNote: { color:"#FFF4ED", fontSize:12, lineHeight:17, marginTop:5 },
   menuRow: { flexDirection:"row", alignItems:"center", gap:12, minHeight:58, padding:14, borderRadius:10, borderWidth:1, borderColor:colors.line, backgroundColor:colors.surface },
   picked: { borderColor:colors.green, backgroundColor:colors.greenSoft },
   groupLabel: { color:colors.muted, fontSize:11, fontWeight:"800", letterSpacing:1.3, marginTop:16, marginBottom:2 },
-  setupBox: { marginTop:14, paddingHorizontal:14, paddingVertical:6, borderRadius:10, borderColor:colors.line, borderWidth:1, backgroundColor:colors.surface },
+  setupBox: { marginTop:4, paddingHorizontal:14, paddingVertical:6, borderRadius:10, borderColor:colors.line, borderWidth:1, backgroundColor:colors.surface },
   navRow: { flexDirection:"row", justifyContent:"space-between", alignItems:"center", minHeight:44, gap:8 },
   productLink: { flexDirection:"row", alignItems:"center", minHeight:48, borderTopWidth:1, borderTopColor:colors.line, marginTop:5 },
   actionDock: { paddingHorizontal:16, paddingVertical:10, backgroundColor:colors.surface, borderTopColor:colors.line, borderTopWidth:1 },
@@ -1421,16 +1386,11 @@ const styles = StyleSheet.create({
   intakeFooter: { borderTopWidth: 1, borderTopColor: colors.line, marginTop: 15, paddingTop: 12 },
   intakeCount: { color: colors.muted, fontSize: 10, fontWeight: "800" },
   masthead: { flexDirection: "row", alignItems: "center", gap: 11, marginBottom: 12 },
-  pageMark: { width: 30, height: 30, borderWidth: 1, borderColor: colors.brand, alignItems: "center", justifyContent: "center" },
-  pageMarkText: { color: colors.brand, fontFamily: type.display, fontSize: 13, fontWeight: "700" },
   mastheadRule: { height: 2, backgroundColor: colors.ink, marginBottom: 12 },
   content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 44 },
   eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.2, marginBottom: 3 },
-  headingRow: { flexDirection: "row", alignItems: "center", marginBottom: 22, gap: 14 },
   headingCopy: { flex: 1 },
-  icon: { width: 52, height: 52, borderRadius: 16, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
   title: { color: colors.ink, fontFamily: type.display, fontSize: 25, lineHeight: 30, fontWeight: "700" },
-  description: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
   panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 15 },
   panelHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 13 },
   sectionTitle: { color: colors.ink, fontFamily: type.display, fontSize: 18, fontWeight: "700" },
@@ -1438,26 +1398,17 @@ const styles = StyleSheet.create({
   notice: { backgroundColor: colors.amberSoft, padding: 16, borderRadius: radius.lg },
   noticeTitle: { color: colors.ink, fontWeight: "700", fontSize: 14 },
   input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 12, color: colors.ink, fontSize: 14, marginTop: 9, backgroundColor: "#FFFDF7" },
-  primaryButton: { minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, marginTop: 12 },
+  primaryButton: { minHeight: 48, borderRadius: 9, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, marginTop: 12 },
   primaryText: { flexShrink:1, textAlign:"center", color: "#fff", fontWeight: "700", fontSize: 14 },
   recipeList: { gap: 10 },
-  homeHeroIcon: { width: 58, height: 58, borderRadius: 18, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginBottom: 16 },
   historyButton: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 8, borderRadius: radius.md, backgroundColor: colors.greenSoft },
   historyButtonText: { flexShrink:1, color: colors.green, fontSize: 12, fontWeight: "800" },
   backStep: { minHeight:44, flexDirection: "row", alignItems: "center", gap: 6 },
   emptyRecipe: { paddingTop: 8 },
   manualEntryTitle: { color: colors.ink, fontSize: 12, fontWeight: "800", marginTop: 16, marginBottom: 4 },
   recipeOption: { flexDirection: "row", alignItems: "center", padding: 13, borderRadius: 0, borderWidth: 0, borderBottomWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },
-  recipeSelected: { backgroundColor: colors.brand, borderColor: colors.green },
   recipeName: { color: colors.ink, fontSize: 15, fontWeight: "700" },
   recipeMeta: { color: "#58574F", fontSize: 12, lineHeight: 17, marginTop: 4 },
-  selectedText: { color: "#fff" },
-  selectedMeta: { color: "#DCE8E0" },
-  sourceRow: { flexDirection: "row", gap: 8, marginTop: 6 },
-  sourceButton: { flex: 1, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, padding: 11, alignItems: "center" },
-  sourceActive: { borderColor: colors.green, backgroundColor: colors.greenSoft },
-  sourceText: { color: colors.muted, fontSize: 12, fontWeight: "600" },
-  sourceTextActive: { color: colors.green },
   barcodeRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   barcodeInput: { flex: 1 },
   photoRow: { flexDirection: "row", gap: 8, marginTop: 10 },
@@ -1480,10 +1431,10 @@ const styles = StyleSheet.create({
   errorText: { color: colors.danger, fontSize: 11, lineHeight: 16, marginTop: 5 },
   emptyText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
   clearText: { color: colors.danger, fontSize: 12, fontWeight: "700" },
-  labelQueueTabs: { flexDirection: "row", flexWrap: "nowrap", gap: 6, marginBottom: 10 },
-  labelQueueTab: { borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: colors.surface },
+  labelQueueTabs: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 10 },
+  labelQueueTab: { flexGrow:1, minHeight:42, justifyContent:"center", borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: colors.surface },
   labelQueueTabActive: { borderColor: colors.green, backgroundColor: colors.greenSoft },
-  labelQueueTabText: { color: colors.muted, fontSize: 9, fontWeight: "700" },
+  labelQueueTabText: { textAlign:"center", color: colors.muted, fontSize: 11, fontWeight: "700" },
   labelQueueTabTextActive: { color: colors.green },
   labelRow: { flexDirection: "row", gap: 10, alignItems: "flex-start", paddingVertical: 13, borderTopWidth: 1, borderTopColor: colors.line },
   labelNumber: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
@@ -1491,14 +1442,12 @@ const styles = StyleSheet.create({
   labelProduct: { color: colors.ink, fontSize: 13, fontWeight: "800" },
   labelMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
   labelWeightPill: { alignSelf: "stretch", backgroundColor: colors.greenSoft, borderRadius: radius.md, paddingVertical: 9, paddingHorizontal: 11, marginTop: 8, borderWidth: 1, borderColor: colors.line },
-  labelWeightCaption: { color: colors.muted, fontSize: 9, fontWeight: "800", letterSpacing: 0.7, marginBottom: 2 },
   labelWeightValue: { color: colors.green, fontSize: 14, lineHeight: 20, fontWeight: "800", fontVariant: ["tabular-nums"], marginTop: 2 },
   labelStatus: { fontSize: 10, fontWeight: "700", marginTop: 5 },
   labelConfirmed: { color: colors.green },
   labelPending: { color: colors.amber },
   labelActions: { flexDirection: "row", gap: 18, marginTop: 8 },
   labelReferenceImage: { width: 180, height: 110, marginTop: 9, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
-  confirmText: { color: colors.green, fontSize: 11, fontWeight: "800" },
   confirmButton: { minHeight: 44, minWidth: 142, paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.green, backgroundColor: colors.greenSoft, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
   confirmButtonText: { color: colors.green, fontSize: 12, fontWeight: "900" },
   editText: { color: colors.ink, fontSize: 11, fontWeight: "700" },
@@ -1532,19 +1481,16 @@ const styles = StyleSheet.create({
   barcodeMaskText: { color: "#fff", fontSize: 9, fontWeight: "800" },
   sheetScanLaser: { position: "absolute", top: 0, left: 0, right: 0, height: 3, backgroundColor: "#35E68B", shadowColor: "#35E68B", shadowOpacity: 1, shadowRadius: 10, elevation: 5 },
   sheetScanStatus: { color: "#fff", fontSize: 14, fontWeight: "700", textAlign: "center", marginTop: 20 },
-  sheetScanHint: { color: "#B9C9BE", fontSize: 11, lineHeight: 17, textAlign: "center", marginTop: 8, paddingHorizontal: 14 },
   sheetScanProgressTrack: { width: "100%", height: 6, borderRadius: 6, backgroundColor: "#34443A", marginTop: 18, overflow: "hidden" },
   sheetScanProgressFill: { height: 6, borderRadius: 6, backgroundColor: "#35E68B" },
   editScreen: { flex: 1, backgroundColor: colors.canvas, paddingTop: Platform.OS === "android" ? 36 : 54 },
   editHeader: { flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 20, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: colors.line },
   editTitle: { color: colors.ink, fontFamily: type.display, fontSize: 21, fontWeight: "700" },
-  editSubtitle: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 3 },
   editContent: { padding: spacing.lg, paddingBottom: 40 },
   editStickerPreview: { width: "100%", height: 190, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, marginBottom: 14 },
   editInstructions: { flexDirection: "row", gap: 9, padding: 13, borderRadius: radius.md, backgroundColor: colors.greenSoft, marginBottom: 12, alignItems: "flex-start" },
   editInstructionsText: { flex: 1, color: colors.ink, fontSize: 12, lineHeight: 18 },
   editFieldLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 11 },
-  ocrDebugText: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 9 },
   editActions: { flexDirection: "row", gap: 10, marginTop: 20 },
   editCancelButton: { flex: 1, minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
   editCancelText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
@@ -1563,7 +1509,6 @@ const styles = StyleSheet.create({
   scanCornerBottomLeft: { position: "absolute", bottom: -1, left: -1, width: 22, height: 22, borderBottomWidth: 4, borderLeftWidth: 4, borderColor: "#65F2A1", zIndex: 2 },
   scanCornerBottomRight: { position: "absolute", bottom: -1, right: -1, width: 22, height: 22, borderBottomWidth: 4, borderRightWidth: 4, borderColor: "#65F2A1", zIndex: 2 },
   cameraFooter: { padding: 22, alignItems: "center" },
-  cameraInstruction: { color: "#E8EEE9", fontSize: 13, textAlign: "center", lineHeight: 20 },
   cancelCamera: { paddingHorizontal: 20, paddingVertical: 12, borderRadius: 14, backgroundColor: "#263C31", marginTop: 16 },
   cancelText: { color: "#fff", fontWeight: "700" },
 });

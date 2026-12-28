@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, Alert, Animated, Modal, Pressable, ScrollView, Share, StyleSheet,
@@ -67,6 +68,7 @@ function decodeProfile(barcode: string, profile: Profile): { weight: number | nu
 }
 
 export default function BarcodeTesterScreen() {
+  const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const [permission, requestPermission] = useCameraPermissions();
   const scanLineY = useRef(new Animated.Value(0)).current;
@@ -223,14 +225,13 @@ export default function BarcodeTesterScreen() {
   }
 
   return (
-    <View style={styles.page}>
+    <View style={[styles.page, {marginTop:insets.top}]}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.heading}>
           <AlhelliSeal/>
           <View style={{flex:1}}>
             <Text style={styles.eyebrow}>ALHELLI  /  CHECKING DESK</Text>
             <Text style={styles.title}>Barcode check</Text>
-            <Text style={styles.description}>Compare an EAN-13 with the saved product register.</Text>
           </View>
         </View>
         {!session?.user ? (
@@ -249,7 +250,6 @@ export default function BarcodeTesterScreen() {
                 {checking ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Test barcode</Text>}
               </Pressable>
             </View>
-            <Text style={styles.helper}>Read-only test. This screen does not add training samples or change Production Paper.</Text>
           </View>
         )}
         {!!error && <View style={styles.notice}><Text style={styles.error}>{error}</Text></View>}
@@ -300,9 +300,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg, paddingTop: 20, paddingBottom: 42 },
   eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1, marginBottom: 3 },
   heading: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 22 },
-  icon: { width: 48, height: 48, borderRadius: 15, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
   title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700" },
-  description: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 3 },
   panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 13 },
   panelTitle: { color: colors.ink, fontSize: 16, fontWeight: "700" },
   body: { color: colors.muted, fontSize: 12, lineHeight: 18 },

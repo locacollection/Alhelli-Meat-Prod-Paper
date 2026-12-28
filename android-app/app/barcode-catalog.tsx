@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -21,6 +22,7 @@ const cleanProductName = (name: string) => name.replace(/\s+\(\d+\.\d{3} BD\)$/,
 const kg = (grams: number) => (Number(grams) / 1000).toFixed(3) + " kg";
 
 export default function BarcodeCatalogScreen() {
+  const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState("");
@@ -118,13 +120,12 @@ export default function BarcodeCatalogScreen() {
   }
 
   return (
-    <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <ScrollView style={[styles.page, {marginTop:insets.top}]} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.heading}>
         <AlhelliSeal/>
         <View style={{flex:1}}>
           <Text style={styles.eyebrow}>ALHELLI  /  BARCODE LIBRARY</Text>
           <Text style={styles.title}>Barcode catalogue</Text>
-          <Text style={styles.description}>Choose a saved product, enter its exact weight and retrieve a barcode.</Text>
         </View>
         <Pressable onPress={() => void loadProducts()} disabled={loading} hitSlop={10}>
           {loading ? <ActivityIndicator color={colors.brand}/> : <Ionicons name="refresh" size={19} color={colors.brand}/>}
@@ -149,24 +150,22 @@ export default function BarcodeCatalogScreen() {
       ) : catalogView === "weight" ? (
         <View style={styles.panel}>
           <Pressable onPress={() => { setCatalogView("products"); setResult(null); }} style={styles.backRow}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.backText}>Product directory</Text></Pressable>
-          <Text style={styles.directoryCount}>02 / 03  ·  BARCODE LOOKUP</Text>
           <Text style={styles.panelTitle}>{selectedProfile ? cleanProductName(selectedProfile.product_name) : "Select a product"}</Text>
           {selectedProfile && <Text style={styles.helper}>PLU {selectedProfile.item_code}  ·  Price {selectedProfile.price_version}  ·  {money(selectedProfile.unit_price_fils)}/kg</Text>}
           <Text style={styles.label}>Printed weight (kg)</Text>
           <TextInput value={weight} onChangeText={value => { setWeight(value); setResult(null); }} keyboardType="decimal-pad" style={styles.input} placeholder="1.000" placeholderTextColor={colors.muted}/>
-          <Text style={styles.helper}>Allowed increments follow the selected saved profile: {selectedProfile?.weight_step_grams ?? "—"} g.</Text>
-          <Pressable onPress={() => void findBarcode()} disabled={!selectedProfileId || searching} style={[styles.primaryButton,(!selectedProfileId||searching)&&styles.disabled]}>{searching ? <ActivityIndicator color="#fff"/> : <Text style={styles.primaryText}>Find saved barcode</Text>}</Pressable>
+          <Text style={styles.helper}>Step · {selectedProfile?.weight_step_grams ?? "—"} g.</Text>
+          <Pressable onPress={() => void findBarcode()} disabled={!selectedProfileId || searching} style={[styles.primaryButton,(!selectedProfileId||searching)&&styles.disabled]}>{searching ? <ActivityIndicator color="#fff"/> : <Text style={styles.primaryText}>Find barcode</Text>}</Pressable>
         </View>
       ) : result ? (
         <View style={styles.panel}>
           <Pressable onPress={() => setCatalogView("weight")} style={styles.backRow}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.backText}>Back to weight</Text></Pressable>
-          <Text style={styles.directoryCount}>03 / 03  ·  RESULT</Text>
           <View style={styles.resultHead}><Text style={styles.panelTitle}>Barcode result</Text><Text style={[styles.status,result.label_verified?styles.verified:styles.calculated]}>{result.label_verified?"Label verified":"Calculated record"}</Text></View>
           <Text style={styles.resultLabel}>EAN-13</Text><Text selectable style={styles.barcode}>{result.ean13}</Text>
           <View style={styles.resultRow}><Text style={styles.body}>Weight</Text><Text style={styles.resultValue}>{kg(result.weight_grams)}</Text></View>
           <View style={styles.resultRow}><Text style={styles.body}>Total price</Text><Text style={styles.resultValue}>{money(result.total_price_fils)}</Text></View>
           <Pressable onPress={() => void Share.share({message:result.ean13})} style={styles.copyButton}><Ionicons name="share-outline" size={17} color={colors.green}/><Text style={styles.copyText}>Share barcode</Text></Pressable>
-          <Text style={styles.helper}>{result.source==="sample"?"Retrieved from a confirmed label saved in this profile.":"Check the physical label and current item price. A catalogue match does not guarantee checkout acceptance."}</Text>
+          <Text style={styles.helper}>{result.source==="sample"?"Confirmed sample":"Verify sticker and current price."}</Text>
           <Pressable onPress={() => {setResult(null);setCatalogView("products");setProductSearch("");}} style={styles.primaryButton}><Text style={styles.primaryText}>Look up another product</Text></Pressable>
         </View>
       ) : null}
@@ -189,32 +188,14 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg, paddingTop: 20, paddingBottom: 40 },
   eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1, marginBottom: 3 },
   heading: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 22 },
-  icon: { width: 48, height: 48, borderRadius: 15, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
   title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700" },
-  description: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 3 },
   panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 13 },
   panelTitle: { color: colors.ink, fontSize: 16, fontWeight: "700", marginBottom: 12 },
   body: { color: colors.muted, fontSize: 12, lineHeight: 18 },
   label: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 10, marginBottom: 6 },
-  selectorLoading: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 9 },
-  productSelector: { minHeight: 62, flexDirection: "row", alignItems: "center", gap: 11, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 11, paddingVertical: 9, backgroundColor: colors.canvas },
-  selectorIcon: { width: 38, height: 38, borderRadius: 11, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
   selectorTextWrap: { flex: 1 },
   selectorName: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   selectorMeta: { color: colors.muted, fontSize: 10, marginTop: 4 },
-  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.48)", justifyContent: "center", padding: 20 },
-  pickerPanel: { maxHeight: "78%", backgroundColor: colors.surface, borderRadius: radius.lg, padding: 16, borderWidth: 1, borderColor: colors.line },
-  pickerHeader: { flexDirection: "row", alignItems: "center", marginBottom: 12 },
-  pickerTitle: { color: colors.ink, fontSize: 18, fontWeight: "800" },
-  pickerSubtitle: { color: colors.muted, fontSize: 11, marginTop: 3 },
-  closePicker: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.canvas, alignItems: "center", justifyContent: "center" },
-  pickerList: { flexGrow: 0 },
-  pickerOption: { flexDirection: "row", alignItems: "center", gap: 10, padding: 13, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, marginTop: 7, backgroundColor: colors.canvas },
-  pickerOptionActive: { backgroundColor: colors.green, borderColor: colors.green },
-  pickerProductName: { color: colors.ink, fontSize: 13, fontWeight: "700" },
-  pickerProductNameActive: { color: "#fff" },
-  pickerProductMeta: { color: colors.muted, fontSize: 10, marginTop: 4 },
-  pickerProductStatus: { color: colors.muted, fontSize: 9, fontWeight: "700", marginTop: 5 },
   input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 13, color: colors.ink, fontSize: 15, backgroundColor: "#FFFDF7" },
   helper: { color: colors.muted, fontSize: 10, lineHeight: 16, marginTop: 8 },
   primaryButton: { minHeight: 47, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", marginTop: 14 },

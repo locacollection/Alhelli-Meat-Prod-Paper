@@ -1,5 +1,5 @@
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useCallback, useMemo, useState } from "react";
+import { useEffect, useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -19,6 +19,8 @@ export default function RecipeManagerScreen() {
   const { session } = useAuth();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [query,setQuery] = useState("");
+  const matchProduct = (product: Profile) => (product.item_code + " " + product.product_name).toLowerCase().includes(query.trim().toLowerCase());
   const [name, setName] = useState("");
   const [issueId, setIssueId] = useState("");
   const [outputIds, setOutputIds] = useState<string[]>([]);
@@ -29,6 +31,7 @@ export default function RecipeManagerScreen() {
   const [screen, setScreen] = useState<"list" | "editor">("list");
   const [step, setStep] = useState<"details" | "input" | "outputs">("details");
 
+  useEffect(() => { setQuery(""); }, [step,screen]);
   const load = useCallback(async () => {
     if (!supabase || !session?.user) { setProfiles([]); setRecipes([]); setLoading(false); return; }
     setLoading(true); setMessage("");
@@ -122,17 +125,16 @@ export default function RecipeManagerScreen() {
         <View style={{flex:1}}><Text style={styles.eyebrow}>ALHELLI  /  RECIPE REGISTER</Text><Text style={styles.title}>Recipe book</Text></View>
         <Pressable onPress={() => void load()}><Ionicons name="refresh" size={19} color={colors.brand}/></Pressable>
       </View>
-      <Text style={styles.description}>Choose products with active verified barcode prices. Archived prices stay in Barcode Learning and are excluded from production.</Text>
-      {!session?.user ? <View style={styles.panel}><Text style={styles.panelTitle}>Sign in required</Text><Text style={styles.body}>Sign in from the Learning tab with the same account used on the website.</Text></View> : loading ? <ActivityIndicator color={colors.green} /> : (
+      {!session?.user ? <View style={styles.panel}><Text style={styles.panelTitle}>Sign in required</Text><Text style={styles.body}>Sign in under Products.</Text></View> : loading ? <ActivityIndicator color={colors.green} /> : (
         <>
           {screen === "list" ? (
             <View style={styles.panel}>
               <View style={styles.panelHead}>
-                <View><Text style={styles.panelTitle}>Your saved recipes</Text><Text style={styles.body}>Open a recipe to review or edit it.</Text></View>
+                <View><Text style={styles.panelTitle}>Saved recipes</Text></View>
                 <Pressable onPress={() => void load()} hitSlop={10}><Ionicons name="refresh" size={20} color={colors.green} /></Pressable>
               </View>
               {recipes.length === 0 ? (
-                <View style={styles.emptyState}><Ionicons name="book-outline" size={34} color={colors.muted} /><Text style={styles.recipeName}>No recipes yet</Text><Text style={styles.body}>Create your first recipe to use it in Production Paper.</Text></View>
+                <View style={styles.emptyState}><Ionicons name="book-outline" size={34} color={colors.muted} /><Text style={styles.recipeName}>No recipes yet</Text></View>
               ) : recipes.map(recipe => {
                 const ready = resolveRecipeProfiles(recipe, profiles);
                 return <Pressable key={recipe.id} onPress={() => chooseRecipe(recipe)} style={styles.recipeRow}>
@@ -151,28 +153,27 @@ export default function RecipeManagerScreen() {
                 {activeId ? <Pressable onPress={remove}><Text style={styles.deleteText}>Delete</Text></Pressable> : null}
               </View>
               <Text style={styles.panelTitle}>{activeId ? "Edit recipe" : "Create a recipe"}</Text>
-              <Text style={styles.stepIndicator}>{step === "details" ? "STEP 1 OF 3 · RECIPE DETAILS" : step === "input" ? "STEP 2 OF 3 · INPUT PRODUCT" : "STEP 3 OF 3 · OUTPUT PRODUCTS"}</Text>
+              <Text style={styles.stepIndicator}>{step === "details" ? "1 / 3 · NAME" : step === "input" ? "2 / 3 · INPUT" : "3 / 3 · OUTPUTS"}</Text>
+              {step !== "details" && <TextInput value={query} onChangeText={setQuery} placeholder="Name or PLU" placeholderTextColor={colors.muted} style={styles.input}/>}
               {step === "details" ? <>
                 <Text style={styles.fieldLabel}>Recipe name</Text>
                 <TextInput value={name} onChangeText={setName} placeholder="e.g. Arabic Beef Production" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
-                <Text style={styles.body}>Give this production recipe a clear name.</Text>
-                <Pressable onPress={() => name.trim() ? setStep("input") : setMessage("Enter a recipe name first.")} style={styles.save}><Text style={styles.saveText}>Continue to input product</Text></Pressable>
+                <Pressable onPress={() => name.trim() ? setStep("input") : setMessage("Enter a recipe name first.")} style={styles.save}><Text style={styles.saveText}>Next</Text></Pressable>
               </> : null}
               {step === "input" ? <>
-                <Text style={styles.body}>Choose a verified raw product to issue into production.</Text>
-                {trainingOnlyCount > 0 && <Text style={styles.small}>{trainingOnlyCount} product{trainingOnlyCount === 1 ? "" : "s"} need an active verified price. Train or restore one in Barcode Learning.</Text>}
+                {trainingOnlyCount > 0 && <Text style={styles.small}>{trainingOnlyCount} product{trainingOnlyCount === 1 ? "" : "s"} need verification.</Text>}
                 {!productProfiles.length && <Text style={styles.message}>Train or restore an active verified price in Barcode Learning, then return here.</Text>}
                 {!!issueId && !productProfiles.some(profile => String(profile.item_code) === String(issue?.item_code)) && <Text style={styles.message}>The saved input is no longer ready. Select a verified replacement.</Text>}
-                {productProfiles.map(profile => (
+                {!!query && !productProfiles.some(matchProduct) && <Text style={styles.small}>No matches</Text>}
+                {productProfiles.filter(matchProduct).map(profile => (
                   <Pressable key={profile.id} onPress={() => { setIssueId(profile.id); setOutputIds(ids => ids.filter(id => profiles.find(p => p.id === id)?.item_code !== profile.item_code)); }} style={[styles.option, String(issue?.item_code) === String(profile.item_code) && styles.optionSelected]}>
-                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg · Active verified price</Text></View>
-                    {String(issue?.item_code) === String(profile.item_code) && <Ionicons name="checkmark-circle" size={20} color={colors.green} />}
+                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg</Text></View>
+                    <Ionicons name={String(issue?.item_code) === String(profile.item_code) ? "radio-button-on" : "radio-button-off"} size={21} color={colors.green} />
                   </Pressable>
                 ))}
                 <View style={styles.stepActions}><Pressable onPress={() => setStep("details")} style={styles.secondaryStep}><Text style={styles.secondaryText}>Back</Text></Pressable><Pressable onPress={() => productProfiles.some(profile => String(profile.item_code) === String(issue?.item_code)) ? setStep("outputs") : setMessage("Select a verified input product.")} style={styles.nextStep}><Text style={styles.saveText}>Choose outputs</Text></Pressable></View>
               </> : null}
               {step === "outputs" ? <>
-                <Text style={styles.body}>Select the finished products made from {issue ? cleanProductName(issue.product_name) : "the input product"}. Price variants of the input PLU are excluded.</Text>
                 {unavailableOutputs.map(id => (
                   <View key={id} style={styles.option}>
                     <View style={{ flex: 1 }}><Text style={styles.optionName}>{profiles.find(profile => profile.id === id)?.product_name ?? "Missing output profile"}</Text><Text style={styles.small}>Restore or train an active verified price for this output, or remove it from this recipe.</Text></View>
@@ -180,9 +181,11 @@ export default function RecipeManagerScreen() {
                   </View>
                 ))}
                 {!eligibleOutputs.length && <Text style={styles.message}>No verified outputs are available for this recipe.</Text>}
-                {eligibleOutputs.map(profile => {
+                <Text style={styles.small}>{selectedOutputCodes.size} selected</Text>
+                {!!query && !eligibleOutputs.some(matchProduct) && <Text style={styles.small}>No matches</Text>}
+                {eligibleOutputs.filter(matchProduct).map(profile => {
                   const checked = selectedOutputCodes.has(profile.item_code);
-                  return <Pressable key={profile.id} onPress={() => toggleOutput(profile.id)} style={styles.option}><Ionicons name={checked ? "checkbox" : "square-outline"} size={21} color={checked ? colors.green : colors.muted} /><View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg · Active verified price</Text></View></Pressable>;
+                  return <Pressable key={profile.id} onPress={() => toggleOutput(profile.id)} accessibilityRole="checkbox" accessibilityState={{checked}} style={[styles.option, checked && styles.optionSelected]}><Ionicons name={checked ? "checkbox" : "square-outline"} size={21} color={checked ? colors.green : colors.muted} /><View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg</Text></View></Pressable>;
                 })}
                 <View style={styles.stepActions}><Pressable onPress={() => setStep("input")} style={styles.secondaryStep}><Text style={styles.secondaryText}>Back</Text></Pressable><Pressable onPress={() => void save()} disabled={saving} style={[styles.nextStep, saving && { opacity: 0.6 }]}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{activeId ? "Update recipe" : "Save recipe"}</Text>}</Pressable></View>
               </> : null}
@@ -201,7 +204,6 @@ const styles = StyleSheet.create({
   back: { width: 30, height: 30, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
   eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1 },
   title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700", marginTop: 3 },
-  description: { color: colors.muted, fontSize: 12, lineHeight: 19, marginTop: 14, marginBottom: 18 },
   panel: { backgroundColor: colors.surface, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderColor: colors.line, borderRadius: 0, padding: 14, marginBottom: 13 },
   panelHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
   emptyState: { alignItems: "center", paddingVertical: 26 },
@@ -217,7 +219,6 @@ const styles = StyleSheet.create({
   body: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 6, marginBottom: 8 },
   link: { color: colors.green, fontSize: 12, fontWeight: "800" },
   recipeRow: { flexDirection: "row", alignItems: "center", paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.line },
-  selectedRow: { backgroundColor: colors.greenSoft, marginHorizontal: -7, paddingHorizontal: 7, borderRadius: 9 },
   recipeName: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   small: { color: colors.muted, fontSize: 10, marginTop: 3 },
   fieldLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 15, marginBottom: 7 },
@@ -227,7 +228,6 @@ const styles = StyleSheet.create({
   optionName: { color: colors.ink, fontSize: 12, fontWeight: "700" },
   save: { minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", marginTop: 18 },
   saveText: { color: "#fff", fontSize: 13, fontWeight: "800" },
-  delete: { alignItems: "center", padding: 12, marginTop: 6 },
   deleteText: { color: colors.danger, fontSize: 12, fontWeight: "700" },
   message: { color: colors.green, fontSize: 11, lineHeight: 17, marginTop: 10 }
 });

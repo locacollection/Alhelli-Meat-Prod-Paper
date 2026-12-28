@@ -1,23 +1,23 @@
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {ScrollView,StyleSheet,Text,View,Pressable} from "react-native";
 import {useRouter} from "expo-router";
 import {Ionicons} from "@expo/vector-icons";
 import {colors,spacing,type} from "../../theme";
 import {AlhelliSeal} from "../../components/AlhelliSeal";
 const groups=[
-{title:"Production records",items:[{title:"Production history",subtitle:"Saved papers, yield, wastage and label details",icon:"time-outline",route:"/production-history"}]},
-{title:"Barcode utilities",items:[{title:"Barcode tester",subtitle:"Scan or enter an EAN-13 and inspect its values",icon:"scan-outline",route:"/barcode-tester"},{title:"Barcode catalog",subtitle:"Find a barcode for a product and weight",icon:"barcode-outline",route:"/barcode-catalog"}]},
-{title:"Recipe setup",items:[{title:"Recipe manager",subtitle:"Configure input products and finished products",icon:"book-outline",route:"/recipe-manager"}]}
+{title:"Production records",items:[{title:"Production history",icon:"time-outline",route:"/production-history"}]},
+{title:"Barcode utilities",items:[{title:"Barcode tester",icon:"scan-outline",route:"/barcode-tester"},{title:"Barcode catalog",icon:"barcode-outline",route:"/barcode-catalog"}]},
+{title:"Recipe setup",items:[{title:"Recipe manager",icon:"book-outline",route:"/recipe-manager"}]}
 ] as const;
 export default function ToolsScreen(){
-const router=useRouter();let rowNo=1;
-return <ScrollView style={styles.page} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-<View style={styles.masthead}><AlhelliSeal/><View style={styles.mastCopy}><Text style={styles.kicker}>ALHELLI  /  REFERENCE DESK</Text><Text style={styles.title}>Books & tools</Text></View></View>
-<Text style={styles.description}>The records and small utilities used around the production room.</Text>
+  const insets = useSafeAreaInsets();
+const router=useRouter();
+return <ScrollView style={[styles.page, {marginTop:insets.top}]} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+<View style={styles.masthead}><AlhelliSeal/><View style={styles.mastCopy}><Text style={styles.kicker}>ALHELLI</Text><Text style={styles.title}>Records</Text></View></View>
 {groups.map(group=><View key={group.title} style={styles.group}><View style={styles.groupHead}><Text style={styles.groupTitle}>{group.title}</Text><View style={styles.groupRule}/></View>
-{group.items.map(item=>{const number=String(rowNo++).padStart(2,"0");return <Pressable key={item.route} onPress={()=>router.push(item.route as any)} style={({pressed})=>[styles.item,pressed&&styles.pressed]}>
-<Text style={styles.number}>{number}</Text><View style={styles.itemIcon}><Ionicons name={item.icon as any} size={19} color={colors.green}/></View><View style={styles.copy}><Text style={styles.itemTitle}>{item.title}</Text><Text style={styles.itemSub}>{item.subtitle}</Text></View><Ionicons name="arrow-forward" size={17} color={colors.brand}/>
+{group.items.map(item=>{return <Pressable key={item.route} onPress={()=>router.push(item.route as any)} style={({pressed})=>[styles.item,pressed&&styles.pressed]}>
+<View style={styles.itemIcon}><Ionicons name={item.icon as any} size={19} color={colors.green}/></View><View style={styles.copy}><Text style={styles.itemTitle}>{item.title}</Text></View><Ionicons name="arrow-forward" size={17} color={colors.brand}/>
 </Pressable>;})}</View>)}
-<Text style={styles.footer}>ALHELLI MEAT OPERATIONS  ·  REFERENCE EDITION</Text>
 </ScrollView>;
 }
 const styles=StyleSheet.create({page:{flex:1,backgroundColor:colors.canvas},content:{paddingHorizontal:spacing.lg,paddingTop:22,paddingBottom:34},
