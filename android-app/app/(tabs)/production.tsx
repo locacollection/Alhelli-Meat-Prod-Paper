@@ -138,10 +138,11 @@ export default function ProductionScreen() {
     const sweep = Animated.loop(Animated.sequence([
       Animated.timing(sheetLaserY, {
         toValue: Math.max(0, Math.min(430, scanImageLayout.height - 3)),
-        duration: 1700,
+        duration: 1200,
+        isInteraction: false,
         useNativeDriver: true
       }),
-      Animated.timing(sheetLaserY, { toValue: 0, duration: 0, useNativeDriver: true })
+      Animated.timing(sheetLaserY, { toValue: 0, duration: 0, isInteraction: false, useNativeDriver: true })
     ]));
     sweep.start();
     return () => sweep.stop();
@@ -153,8 +154,8 @@ export default function ProductionScreen() {
       return;
     }
     const pulse = Animated.loop(Animated.sequence([
-      Animated.timing(sheetMaskAnim, { toValue: 1, duration: 420, useNativeDriver: true }),
-      Animated.timing(sheetMaskAnim, { toValue: 0.42, duration: 420, useNativeDriver: true })
+      Animated.timing(sheetMaskAnim, { toValue: 1, duration: 300, isInteraction: false, useNativeDriver: true }),
+      Animated.timing(sheetMaskAnim, { toValue: 0.42, duration: 300, isInteraction: false, useNativeDriver: true })
     ]));
     pulse.start();
     return () => pulse.stop();
@@ -317,8 +318,8 @@ export default function ProductionScreen() {
   useEffect(() => {
     if (!cameraOpen) { scanLineY.stopAnimation(); scanLineY.setValue(0); return; }
     const loop = Animated.loop(Animated.sequence([
-      Animated.timing(scanLineY, { toValue: 154, duration: 1450, useNativeDriver: true }),
-      Animated.timing(scanLineY, { toValue: 0, duration: 1450, useNativeDriver: true })
+      Animated.timing(scanLineY, { toValue: 154, duration: 1050, isInteraction: false, useNativeDriver: true }),
+      Animated.timing(scanLineY, { toValue: 0, duration: 1050, isInteraction: false, useNativeDriver: true })
     ]));
     loop.start();
     return () => loop.stop();
