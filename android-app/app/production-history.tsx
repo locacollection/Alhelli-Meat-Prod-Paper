@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -27,6 +28,7 @@ const kg = (grams: number) => (grams / 1000).toFixed(3);
 const money = (fils: number) => (fils / 1000).toFixed(3) + " BD";
 
 export default function ProductionHistoryScreen() {
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();
   const [papers, setPapers] = useState<Paper[]>([]);
@@ -78,7 +80,7 @@ export default function ProductionHistoryScreen() {
   useEffect(() => { void load(); }, [load]);
 
   return (
-    <ScrollView style={styles.page} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.green} />}>
+    <ScrollView style={[styles.page, { marginTop: insets.top }]} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.green} />}>
       <Pressable style={styles.back} onPress={() => router.back()}><Ionicons name="arrow-back" size={17} color={colors.brand}/><Text style={styles.backText}>BACK TO RECORDS</Text></Pressable>
       <View style={styles.masthead}><AlhelliSeal/><View style={{flex:1}}><Text style={styles.eyebrow}>ALHELLI  /  ARCHIVE</Text><Text style={styles.title}>Production history</Text></View></View>
       <Text style={styles.subtitle}>Saved batch papers. Pull down to check for recent records.</Text>

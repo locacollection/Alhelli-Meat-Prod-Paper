@@ -1,3 +1,5 @@
+import { useLocalSearchParams } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { chickenItems, chickenSamples } from "../../lib/recipe-profiles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -70,7 +72,11 @@ const statusNames: Record<string, string> = {
 const statusLabel = (status: string) => statusNames[status] ?? status;
 
 export default function LearningScreen() {
+  const insets = useSafeAreaInsets();
   const { session } = useAuth();
+  const { chickenCode, requestKey } = useLocalSearchParams<{ chickenCode?: string; requestKey?: string }>();
+  const openedRequest = useRef("");
+  const registerScroll = useRef<ScrollView>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [examples, setExamples] = useState<Example[]>([]);
@@ -160,6 +166,26 @@ export default function LearningScreen() {
   }, [session?.user?.id]);
 
   useEffect(() => { void loadProfiles(); }, [loadProfiles]);
+
+  useEffect(() => {
+    if (!requestKey || requestKey === openedRequest.current || loading || refreshing || error || !session?.user) return;
+    const item = chickenItems.find(candidate => candidate.code === chickenCode);
+    if (!item) return;
+    openedRequest.current = requestKey;
+    const matches = profiles.filter(profile => String(profile.item_code) === item.code);
+    const existing = matches.find(profile => !profile.archived_at) ?? matches[0];
+    if ((trainingCodes.length || trainingPhotos.length || sampleBarcode || (showCreate && (newCode || newName))) &&
+        (!existing || existing.id !== selectedId)) {
+      Alert.alert("Training in progress", "Finish the open draft before switching to " + item.name + ".");
+      return;
+    }
+    registerScroll.current?.scrollTo({y:0,animated:false});
+    setShowTrainingProfiles(true); setShowValidatedProfiles(true);
+    setShowCreate(!existing); setSelectedId(existing?.id ?? "");
+    if (!existing) {
+      setNewCode(item.code); setNewName(item.name); setNewRate("3.750"); setNewStep(5); setNewRounding(5);
+    }
+  }, [requestKey, chickenCode, profiles, loading, refreshing, error, session, trainingCodes, trainingPhotos, sampleBarcode, showCreate, newCode, newName, selectedId]);
 
   const selected = profiles.find(profile => profile.id === selectedId) ?? null;
   const chickenSample = selected && !selected.archived_at && selected.unit_price_fils === 3750
@@ -752,6 +778,7 @@ export default function LearningScreen() {
           <View style={styles.panel}>
             <Text style={styles.panelTitle}>Create New Learning Profile</Text>
             <Text style={styles.panelText}>Set the PLU, product name, weight increment and unit price. Training labels can be added after creation.</Text>
+            {!chickenItems.some(item => item.code === newCode) && <>
             <Text style={styles.formLabel}>Chicken GRN · label presets</Text>
             {chickenItems.map(item => {
               const exists = profiles.some(profile => String(profile.item_code) === item.code);
@@ -760,7 +787,7 @@ export default function LearningScreen() {
                 setNewStep(5); setNewRounding(5); setError("");
               }}><Text style={styles.choiceText}>{item.code} · {item.name}{exists ? " · See register" : ""}</Text></Pressable>;
             })}
-            <Text style={styles.panelText}>Check the current rate and scale settings before training. For registered products use the price register.</Text>
+            <Text style={styles.panelText}>Check the current rate and scale settings before training. For registered products use the price register.</Text></>}
             <TextInput value={newCode} onChangeText={setNewCode} placeholder="Item code / PLU" placeholderTextColor={colors.muted} style={styles.input} maxLength={32} />
             <TextInput value={newName} onChangeText={setNewName} placeholder="Product name" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
             <TextInput value={newRate} onChangeText={setNewRate} placeholder="Unit price (BD/kg), e.g. 4.500" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
@@ -783,7 +810,7 @@ export default function LearningScreen() {
   }
 
   return (
-    <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+    <ScrollView ref={registerScroll} style={[styles.page, { marginTop: insets.top }]} contentContainerStyle={styles.content}>
       <View style={styles.masthead}>
         <AlhelliSeal />
         <View style={styles.headingCopy}>

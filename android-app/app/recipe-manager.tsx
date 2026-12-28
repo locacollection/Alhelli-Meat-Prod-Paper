@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -13,6 +14,7 @@ type Recipe = { id: string; name: string; issue_profile_id: string; output_profi
 const price = (fils: number) => (Number(fils || 0) / 1000).toFixed(3) + " BD";
 
 export default function RecipeManagerScreen() {
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const { session } = useAuth();
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -113,7 +115,7 @@ export default function RecipeManagerScreen() {
   }
 
   return (
-    <ScrollView style={styles.page} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <ScrollView style={[styles.page, { marginTop: insets.top }]} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.top}>
         <Pressable onPress={() => router.back()} style={styles.back}><Ionicons name="arrow-back" size={18} color={colors.brand}/></Pressable>
         <AlhelliSeal/>
