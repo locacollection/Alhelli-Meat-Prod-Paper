@@ -1,10 +1,13 @@
 import { ScrollView, StyleSheet, Text, View, Pressable } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import * as Updates from "expo-updates";
 import { colors, spacing, type } from "../../theme";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
 
-const otaCommit = process.env.EXPO_PUBLIC_GIT_COMMIT?.slice(0, 7) ?? "LOCAL BUILD";
+const appCommit = process.env.EXPO_PUBLIC_GIT_COMMIT?.slice(0, 7) ?? "LOCAL BUILD";
+const releaseSource = appCommit === "LOCAL BUILD" ? "LOCAL APP BUILD"
+  : Updates.isEnabled && !Updates.isEmbeddedLaunch ? "PRODUCTION UPDATE LIVE" : "APK BUILD";
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -74,8 +77,9 @@ export default function HomeScreen() {
       <View style={styles.versionLine}>
         <View style={styles.versionDot}/>
         <View style={styles.versionCopy}>
-          <Text style={styles.versionTitle}>{otaCommit === "LOCAL BUILD" ? "LOCAL APP BUILD" : "PRODUCTION UPDATE LIVE"}</Text>
-          <Text style={styles.versionHash}>COMMIT  {otaCommit}</Text>
+          <Text style={styles.versionTitle}>{releaseSource}</Text>
+          <Text style={styles.versionHash}>COMMIT  {appCommit}</Text>
+          <Text style={styles.versionHash}>RUNTIME  {Updates.runtimeVersion ?? "NONE"} · {Updates.channel ?? "NO CHANNEL"}</Text>
         </View>
         <Text style={styles.versionLabel}>ANDROID</Text>
       </View>
