@@ -1,0 +1,127 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  cleanRecipeProductName, isProductionProfile, preferredRecipeProfiles,
+  resolveRecipeProfiles, recipePriceVersions
+} from "../lib/recipe-profiles.ts";
+import { readAllLearningPages } from "../lib/learning-history.ts";
+
+const profile = (id, code, extra = {}) => ({
+  id,
+  item_code: code,
+  product_name: code === "6777" ? "Beef With Bone" : "Beef Minced",
+  unit_price_fils: 3190,
+  weight_step_grams: 1,
+  rounding_fils: 5,
+  barcode_prefix: "96" + code,
+  pattern_mode: "price5_verified",
+  review_status: "validated",
+  archived_at: null,
+  price_version: 1,
+  created_at: "2026-11-01",
+  ...extra
+});
+const oldInput = profile("input-old", "6777", { archived_at: "2026-12-01" });
+const newInput = profile("input-new", "6777", { unit_price_fils: 3500, price_version: 2, review_status: "collecting" });
+const output = profile("output", "6780", { unit_price_fils: 4500 });
+const oldOutput = profile("output-old", "6780", { archived_at: "2026-11-30", price_version: 0, product_name: "Beef Minced (4.000 BD)", unit_price_fils: 4000 });
+
+test("a collecting new price does not replace an archived verified price", () => {
+  assert.deepEqual(preferredRecipeProfiles([newInput, oldInput]).map(p => p.id), ["input-old"]);
+});
+test("once the new price is validated it becomes the preferred product", () => {
+  const verified = { ...newInput, review_status: "validated" };
+  assert.equal(preferredRecipeProfiles([oldInput, verified])[0].id, "input-new");
+});
+test("PLU identity merges renamed historical price variants", () => {
+  assert.deepEqual(preferredRecipeProfiles([output, oldOutput]).map(p => p.id), ["output"]);
+  assert.equal(cleanRecipeProductName(oldOutput.product_name), "Beef Minced");
+});
+test("only verified, supported, usable four-digit PLU profiles are selectable", () => {
+  for (const bad of [
+    { review_status: "proposed" }, { pattern_mode: "unknown" }, { pattern_mode: "weight6" },
+    { barcode_prefix: "966781" }, { unit_price_fils: 0 }, { weight_step_grams: 0 },
+    { rounding_fils: 10 }, { item_code: "ABC" }
+  ]) assert.equal(isProductionProfile({ ...output, ...bad }), false);
+  assert.equal(isProductionProfile({ ...output, barcode_prefix: null }), true);
+  assert.equal(isProductionProfile({ ...output, pattern_mode: "price6" }), true);
+});
+test("saved recipe referring to a training profile resolves its last verified rate", () => {
+  const result = resolveRecipeProfiles({ issue_profile_id: newInput.id, output_profile_ids: [output.id] }, [newInput, oldInput, output]);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.issue.id, oldInput.id);
+  assert.deepEqual(result.outputs.map(p => p.id), ["output"]);
+});
+test("missing or unverified output cannot be silently removed from a recipe", () => {
+  const untrained = profile("untrained", "6781", { review_status: "collecting" });
+  const result = resolveRecipeProfiles({ issue_profile_id: oldInput.id, output_profile_ids: [output.id, "gone", untrained.id] }, [oldInput, output, untrained]);
+  assert.equal(result.errors.length, 2);
+  assert.match(result.errors[0], /missing/);
+  assert.match(result.errors[1], /6781/);
+});
+test("missing input and empty outputs are reported", () => {
+  const result = resolveRecipeProfiles({ issue_profile_id: "gone", output_profile_ids: [] }, []);
+  assert.equal(result.issue, undefined);
+  assert.equal(result.errors.length, 2);
+});
+test("same PLU cannot become both input and output through a different price ID", () => {
+  const result = resolveRecipeProfiles({ issue_profile_id: oldInput.id, output_profile_ids: [newInput.id] }, [oldInput, newInput]);
+  assert.match(result.errors[0], /same PLU/);
+  assert.equal(result.outputs.length, 0);
+});
+test("historical outputs collapse to one product but all verified price histories remain", () => {
+  const result = resolveRecipeProfiles({ issue_profile_id: oldInput.id, output_profile_ids: [oldOutput.id, output.id] }, [oldInput, oldOutput, output]);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.outputs.map(p => p.id), [output.id]);
+  const versions = recipePriceVersions([oldInput, newInput, { ...newInput, id: "verified-new", review_status: "validated" }, output], "6777");
+  assert.deepEqual(versions.map(p => [p.id, p.unitPriceFils]), [["input-old", 3190], ["verified-new", 3500]]);
+  assert.equal(versions[0].barcodePrefix, "966777");
+});
+
+test("learning history reads past the old 200-row cap", async () => {
+  const history = Array.from({ length: 473 }, (_, i) => ({ id: i, profile_id: i === 472 ? "older-profile" : "other" }));
+  const ranges = [];
+  const rows = await readAllLearningPages(async (from, to) => {
+    ranges.push([from, to]);
+    return { data: history.slice(from, to + 1), error: null };
+  });
+  assert.deepEqual(ranges, [[0, 199], [200, 399], [400, 599]]);
+  assert.deepEqual(rows, history);
+  assert.equal(rows.filter(x => x.profile_id === "older-profile").length, 1);
+});
+test("learning history handles empty and exact page boundaries", async () => {
+  let calls = 0;
+  const rows = await readAllLearningPages(async (from, to) => {
+    calls++;
+    return { data: [1, 2, 3, 4].slice(from, to + 1), error: null };
+  }, 2);
+  assert.deepEqual(rows, [1, 2, 3, 4]);
+  assert.equal(calls, 3);
+  assert.deepEqual(await readAllLearningPages(async () => ({ data: [], error: null })), []);
+});
+test("page failure rejects instead of silently using partial training data", async () => {
+  const error = new Error("network error");
+  await assert.rejects(readAllLearningPages(async from => from === 0
+    ? { data: [1, 2], error: null }
+    : { data: null, error }, 2), /network error/);
+});
+
+import { analyzeLearning, learningPriceVerifier, roundedLearningPrice } from "../lib/barcode-learning-core.ts";
+
+test("older verified samples still participate in barcode learning after hundreds of newer rows", async () => {
+  const samples = [1000, 1500, 2000, 2500].map(grams => {
+    const fils = roundedLearningPrice(grams, 4500, 5);
+    const payload = "966780" + learningPriceVerifier(fils) + String(fils).padStart(5, "0");
+    const sum = [...payload].reduce((total, digit, i) => total + Number(digit) * (i % 2 ? 3 : 1), 0);
+    return { profile_id: "selected", barcode: payload + (10 - sum % 10) % 10, weight_grams: grams, total_price_fils: fils };
+  });
+  const manyRows = [...Array.from({ length: 250 }, () => ({ profile_id: "other" })), ...samples];
+  const history = await readAllLearningPages(async (from, to) => ({ data: manyRows.slice(from, to + 1), error: null }));
+  const analysis = analyzeLearning(history.filter(row => row.profile_id === "selected"), {
+    item_code: "6780", product_name: "Beef Minced", weight_step_grams: 5,
+    unit_price_fils: 4500, rounding_fils: 5, barcode_prefix: "966780", pattern_mode: "price5_verified"
+  });
+  assert.equal(analysis.status, "validated");
+  assert.equal(analysis.sample_count, 4);
+  assert.equal(analysis.holdout_count, 1);
+});
