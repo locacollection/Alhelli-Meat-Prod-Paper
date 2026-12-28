@@ -21,8 +21,8 @@ export default function TabLayout() {
         tabBarActiveTintColor: colors.brand,
         tabBarInactiveTintColor: colors.muted,
         tabBarStyle: {
-          height: 68 + insets.bottom,
-          paddingTop: 9,
+          height: 64 + insets.bottom,
+          paddingTop: 6,
           paddingBottom: Math.max(insets.bottom, 8),
           backgroundColor: colors.surface,
           borderTopColor: pulse ? colors.line : colors.ink,
@@ -31,7 +31,7 @@ export default function TabLayout() {
           shadowOpacity: 0
         },
         tabBarHideOnKeyboard: true,
-        tabBarLabelStyle: { fontFamily: type.body, fontSize: 10, fontWeight: "800", marginTop: 3, letterSpacing: 0.2 },
+        tabBarLabelStyle: { fontFamily: type.body, fontSize: 11, fontWeight: "800", marginTop: 3, letterSpacing: 0.2 },
         tabBarIconStyle: { marginTop: 0 }
       }}
     >

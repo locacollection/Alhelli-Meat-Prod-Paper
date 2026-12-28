@@ -7,7 +7,7 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
-import * as ImageManipulator from "expo-image-manipulator";
+import { SheetEditor } from "../../components/SheetEditor";
 import { scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanProgress } from "../../lib/barcode-sheet";
 import { useFocusEffect, useRouter } from "expo-router";
 
@@ -17,7 +17,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import {
-  decodeBarcode, formatKg, formatMoney, inferManualValues, inferOcrValues, inferOutputValues, verifyProductionLabel,
+  decodeBarcode, formatKg, formatMoney, verifiedReading, inferManualValues, inferOcrValues, inferOutputValues, verifyProductionLabel,
   type LabelEntry, type ProductionPriceVersion, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import {useAppearance,screenStyles} from "../../providers/appearance";
@@ -30,7 +30,18 @@ type ProfileRow = RecipeProfile;
 type RecipeRow = {
   id: string; name: string; issue_profile_id: string; output_profile_ids: string[] | null;
 };
+function SheetClock({start}:{start:number}) {
+  const [now,setNow]=useState(start);
+  useEffect(()=>{
+    const timer=setInterval(()=>setNow(Date.now()),500);
+    return ()=>clearInterval(timer);
+  },[start]);
+  return <Text style={{color:"#89efd3",fontVariant:["tabular-nums"],fontWeight:"700",fontSize:16}}>{Math.max(0,Math.floor((now-start)/1000))} s</Text>;
+}
+
 type SheetScanStage = {
+  start:number;
+  tile:number;
   uri: string;
   width: number;
   height: number;
@@ -94,17 +105,13 @@ export default function ProductionScreen() {
   const sheetLaserY = useRef(new Animated.Value(0)).current;
   const totalsPulse = useRef(new Animated.Value(1)).current;
   const [scanned, setScanned] = useState(false);
+  const [lastScan,setLastScan]=useState("");
   const [sheetScanning, setSheetScanning] = useState(false);
+  const stopScan = useRef(false);
+  const [stopping,setStopping]=useState(false);
   const [scanStage, setScanStage] = useState<SheetScanStage | null>(null);
   const [scanImageLayout, setScanImageLayout] = useState({ width: 0, height: 0 });
-  const [photoEditorVisible, setPhotoEditorVisible] = useState(false);
   const [photoEditorAssets, setPhotoEditorAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
-  const [photoEditorIndex, setPhotoEditorIndex] = useState(0);
-  const [photoEditorLayout, setPhotoEditorLayout] = useState({ width: 0, height: 0 });
-  const [photoCropSelection, setPhotoCropSelection] = useState<SheetBarcodeBounds | null>(null);
-  const [photoCropStart, setPhotoCropStart] = useState<{ x: number; y: number } | null>(null);
-  const [photoCropMode, setPhotoCropMode] = useState(false);
-  const [photoEditorBusy, setPhotoEditorBusy] = useState(false);
   const [barcode, setBarcode] = useState("");
   const [weight, setWeight] = useState("");
   const [unit, setUnit] = useState("");
@@ -147,7 +154,6 @@ export default function ProductionScreen() {
     return { confirmed, unconfirmed, review };
   }, [entries]);
   const visibleLabels = labelGroups[labelView];
-  const editorPhoto = photoEditorAssets[photoEditorIndex] ?? null;
 
   useEffect(() => {
     if (!entries.length) return;
@@ -167,7 +173,7 @@ export default function ProductionScreen() {
     sheetLaserY.setValue(0);
     const sweep = Animated.loop(Animated.sequence([
       Animated.timing(sheetLaserY, {
-        toValue: Math.max(0, Math.min(430, scanImageLayout.height - 3)),
+        toValue: Math.max(0, scanImageLayout.height - 3),
         duration: 1200,
         isInteraction: false,
         useNativeDriver: true
@@ -381,6 +387,11 @@ export default function ProductionScreen() {
     setCameraOpen(false);
   }
 
+  function cancelScan(){
+    stopScan.current=true;
+    setStopping(true);
+  }
+
   async function processSheetAssets(assets: ImagePicker.ImagePickerAsset[]) {
     if (!selectedRecipe || !assets.length) {
       setSheetScanning(false);
@@ -391,11 +402,16 @@ export default function ProductionScreen() {
       const additions: LabelEntry[] = [];
       let imageBarcodeCount = 0;
       const rejected: string[] = [];
+      stopScan.current=false;
+      setStopping(false);
+      const durations:string[]=[];
       const scanSessionId = String(Date.now());
       for (let index = 0; index < assets.length; index++) {
         const asset = assets[index];
         setScanImageLayout({ width: 0, height: 0 });
+        const start=Date.now();
         setScanStage({
+          start,tile:0,
           uri: asset.uri, width: asset.width, height: asset.height,
           photoNumber: index + 1, photoTotal: assets.length,
           detections: [], activeBounds: null, activeBarcode: "", current: 0, total: 0
@@ -418,8 +434,19 @@ export default function ProductionScreen() {
             });
           },
           undefined,
-          Number(asset.exif?.Orientation ?? 1)
+          Number(asset.exif?.Orientation ?? 1),
+          {
+            cancelled:()=>stopScan.current,
+            tile:tile=>setScanStage(current=>current ? {...current,tile} : null),
+            include:barcode=>!("error" in routeLabel(barcode,owners)),
+            accept:(barcode,text)=>{
+              const result=routeLabel(barcode,owners);
+              return !("error" in result) && verifiedReading(barcode,result.recipe,text);
+            }
+          }
         );
+        if(stopScan.current) { setMessage("Scan cancelled · No new labels added"); return; }
+        durations.push(((Date.now()-start)/1000).toFixed(1));
         const decoded = detected.map(item => ({ ...item, result: routeLabel(item.barcode, owners) }));
         imageBarcodeCount += detected.length;
         const sheetId = "Sheet " + scanSessionId + "-" + (index + 1);
@@ -471,6 +498,7 @@ export default function ProductionScreen() {
       setNextId(id);
       setSavedPaperId(null);
       const needsEditing = additions.filter(item => !item.confirmed).length;
+      setLastScan(durations.map((seconds,i)=>`Sheet ${i+1} · ${seconds}s`).join("   /   "));
       setMessage(additions.length + " labels · " + needsEditing + " to review · " + rejected.length + " excluded");
     } catch (error) {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
@@ -487,6 +515,7 @@ export default function ProductionScreen() {
       Alert.alert("Finish label correction", "Save or cancel the current label correction before scanning a sheet.");
       return;
     }
+    setLastScan("");
     setSheetScanning(true);
     setMessage("");
     try {
@@ -510,88 +539,14 @@ export default function ProductionScreen() {
         return;
       }
       setPhotoEditorAssets(result.assets);
-      setPhotoEditorIndex(0);
-      setPhotoEditorLayout({ width: 0, height: 0 });
-      setPhotoCropSelection(null);
-      setPhotoCropStart(null);
-      setPhotoCropMode(false);
-      setPhotoEditorVisible(true);
     } catch (error) {
       setSheetScanning(false);
       setMessage(error instanceof Error ? error.message : "Could not open the selected photos.");
     }
   }
 
-  async function rotateEditorPhoto() {
-    const asset = photoEditorAssets[photoEditorIndex];
-    if (!asset || photoEditorBusy) return;
-    setPhotoEditorBusy(true);
-    try {
-      const rotated = await ImageManipulator.manipulateAsync(
-        asset.uri,
-        [{ rotate: 90 }],
-        { compress: 1, format: ImageManipulator.SaveFormat.JPEG }
-      );
-      setPhotoEditorAssets(current => current.map((item, index) =>
-        index === photoEditorIndex ? { ...item, uri: rotated.uri, width: rotated.width, height: rotated.height, exif: undefined } : item
-      ));
-      setPhotoCropSelection(null);
-      setPhotoEditorLayout({ width: 0, height: 0 });
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not rotate this photo.");
-    } finally {
-      setPhotoEditorBusy(false);
-    }
-  }
-
-  async function applyPhotoEditor() {
-    const asset = photoEditorAssets[photoEditorIndex];
-    if (!asset || photoEditorBusy) return;
-    setPhotoEditorBusy(true);
-    try {
-      let prepared = asset;
-      const crop = photoCropSelection;
-      if (crop && crop.width >= 80 && crop.height >= 80) {
-        const x = Math.max(0, Math.min(asset.width - 1, Math.round(crop.x)));
-        const y = Math.max(0, Math.min(asset.height - 1, Math.round(crop.y)));
-        const width = Math.max(1, Math.min(asset.width - x, Math.round(crop.width)));
-        const height = Math.max(1, Math.min(asset.height - y, Math.round(crop.height)));
-        const cropped = await ImageManipulator.manipulateAsync(
-          asset.uri,
-          [{ crop: { originX: x, originY: y, width, height } }],
-          { compress: 1, format: ImageManipulator.SaveFormat.JPEG }
-        );
-        prepared = { ...asset, uri: cropped.uri, width: cropped.width, height: cropped.height, exif: undefined };
-      }
-      const updated = photoEditorAssets.map((item, index) => index === photoEditorIndex ? prepared : item);
-      setPhotoEditorAssets(updated);
-      setPhotoCropSelection(null);
-      setPhotoCropStart(null);
-      if (photoEditorIndex + 1 < updated.length) {
-        setPhotoEditorIndex(index => index + 1);
-        setPhotoEditorLayout({ width: 0, height: 0 });
-        setPhotoCropMode(false);
-      } else {
-        setPhotoEditorVisible(false);
-        setPhotoEditorAssets([]);
-        setPhotoEditorIndex(0);
-        setPhotoCropMode(false);
-        void processSheetAssets(updated);
-      }
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not prepare this photo for scanning.");
-    } finally {
-      setPhotoEditorBusy(false);
-    }
-  }
-
   function cancelPhotoEditing() {
-    setPhotoEditorVisible(false);
     setPhotoEditorAssets([]);
-    setPhotoEditorIndex(0);
-    setPhotoCropSelection(null);
-    setPhotoCropStart(null);
-    setPhotoCropMode(false);
     setSheetScanning(false);
   }
 
@@ -605,7 +560,7 @@ export default function ProductionScreen() {
 
   function startProduction() {
     setEntries([]); setNextId(1); setExcluded([]); setSavedPaperId(null);
-    setMessage(""); resetLabelFields(); setWorkStage("details");
+    setLastScan(""); setMessage(""); resetLabelFields(); setWorkStage("details");
     setRecipeQuery(""); setRatesOpen(false); setGrnOpen(loaded && recipes.length === 0); setGrnSearch(""); setGrnCodes([]);
     setSelectedId(""); setSelectedIds([]);
     setProductionStep("recipe");
@@ -997,14 +952,15 @@ export default function ProductionScreen() {
                   <Text style={styles.sectionTitle}>Scan sheets</Text>
                   <View style={styles.photoRow}>
                     <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("camera")} disabled={sheetScanning}>
-                      {sheetScanning ? <ActivityIndicator color={colors.green} size="small" /> : <Ionicons name="camera-outline" size={pulse?28:18} color={colors.green} />}
-                      <Text style={styles.photoButtonText}>{sheetScanning ? "Scanning photo…" : "Camera"}</Text>
+                      {sheetScanning ? <ActivityIndicator color={colors.green} size="small" /> : <Ionicons name="camera-outline" size={pulse?24:18} color={colors.green} />}
+                      <Text style={styles.photoButtonText}>{sheetScanning ? "Scanning…" : "Camera"}</Text>
                     </Pressable>
                     <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("library")} disabled={sheetScanning}>
-                      <Ionicons name="images-outline" size={pulse?28:18} color={colors.green} />
+                      <Ionicons name="images-outline" size={pulse?24:18} color={colors.green} />
                       <Text style={styles.photoButtonText}>Gallery</Text>
                     </Pressable>
                   </View>
+                  {!!lastScan && <Text selectable style={styles.timing}>{lastScan}</Text>}
                   <Text style={styles.manualEntryTitle}>Single label</Text>
                   {selectedRecipe.issue && <TextInput style={styles.input} value={batchId} onChangeText={setBatchId} placeholder="Batch reference" placeholderTextColor={colors.muted}/>}
                   <View style={styles.barcodeRow}>
@@ -1073,7 +1029,8 @@ export default function ProductionScreen() {
                     ]).map(tab => (
                       <Pressable key={tab.key} accessibilityRole="tab" accessibilityState={{selected:labelView === tab.key}} onPress={() => setLabelView(tab.key)}
                         style={[styles.labelQueueTab, labelView === tab.key && styles.labelQueueTabActive]}>
-                        <Text style={[styles.labelQueueTabText, labelView === tab.key && styles.labelQueueTabTextActive]}>{tab.title} ({tab.count})</Text>
+                        <Text style={[styles.labelQueueTabText, labelView === tab.key && styles.labelQueueTabTextActive]}>{tab.title}</Text>
+                        <Text style={[styles.queueCount,labelView===tab.key && styles.labelQueueTabTextActive]}>{tab.count}</Text>
                       </Pressable>
                     ))}
                   </View>
@@ -1087,14 +1044,25 @@ export default function ProductionScreen() {
                         : null;
                       return (
                         <View style={styles.labelRow} key={entry.id}>
-                          <View style={styles.labelNumber}><Text style={styles.labelNumberText}>{index + 1}</Text></View>
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.labelProduct}>{product?.name ?? "Unrecognized label"}</Text>
-                            <Text style={styles.labelMeta}>{entry.barcode} · {entry.kind === "input" ? "Input product" : "Output product"}{entry.sheetColumn ? " · Column " + entry.sheetColumn + ", row " + (entry.sheetRow ?? "—") : ""}</Text>
+
+                          <View>
+                            <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+                              {entry.photoUri && <Pressable accessibilityLabel="Open sticker" onPress={()=>editLabel(entry)}><Image source={{uri:entry.photoUri}} style={styles.labelReferenceImage} resizeMode="contain"/></Pressable>}
+                              <View style={{flex:1}}>
+                            <Text style={styles.labelProduct}>{index+1}. {product?.name ?? "Unrecognized label"}</Text>
+                            <Text style={styles.labelMeta}>{entry.barcode} · {entry.kind === "input" ? "In" : "Out"}{entry.sheetColumn ?  " · C" + entry.sheetColumn + " R" + (entry.sheetRow ?? "—") : ""}</Text>
+                              </View>
+                          <Pressable accessibilityLabel="Remove label" style={{padding:13}} onPress={() => { setEntries(current => current.filter(item => item.id !== entry.id)); setSavedPaperId(null); }} >
+                            <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                          </Pressable>
+                            </View>
                             <View style={styles.labelWeightPill}>
-                              <Text style={styles.labelWeightValue}>Weight: {entry.weight ? entry.weight + " kg" : "Check weight"}</Text>
-                              <Text style={styles.labelWeightValue}>Unit price: {entry.unit ? entry.unit + " BD/kg" : "Check price"}</Text>
-                              <Text style={styles.labelWeightValue}>Total: {entry.printed ? entry.printed + " BD" : "Check total"}</Text>
+                              {[["Weight · kg",entry.weight],["BD / kg",entry.unit],["Total · BD",entry.printed]].map(([title,value])=>(
+                                <View key={title} style={{flex:1,alignItems:"center"}}>
+                                  <Text style={styles.labelMeta}>{title}</Text>
+                                  <Text style={[styles.labelWeightValue,!value && {color:colors.danger}]}>{value || "Check"}</Text>
+                                </View>
+                              ))}
                             </View>
                             <Text style={[styles.labelStatus, entry.confirmed ? styles.labelConfirmed : styles.labelPending]}>
                               {entry.confirmed
@@ -1111,29 +1079,25 @@ export default function ProductionScreen() {
                             </Text>
                             {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
                             {entry.autoConfirmed && entry.reviewReason && <Text style={styles.helper}>Check printed weight</Text>}
-                            {entry.photoUri ? <Image source={{ uri: entry.photoUri }} style={styles.labelReferenceImage} resizeMode="contain" /> : null}
                             <View style={styles.labelActions}>
                               {!entry.confirmed && (
                                 <Pressable
                                   style={styles.confirmButton}
                                   onPress={() => confirmLabel(entry)}
-                                  hitSlop={12}
                                   accessibilityRole="button"
                                   accessibilityLabel="Confirm label"
                                   android_ripple={{ color: colors.greenSoft }}
                                 >
                                   <Ionicons name="checkmark-circle-outline" size={16} color={colors.green} />
-                                  <Text style={styles.confirmButtonText}>Confirm label</Text>
+                                  <Text style={styles.confirmButtonText}>Confirm</Text>
                                 </Pressable>
                               )}
-                              <Pressable onPress={() => editLabel(entry)} hitSlop={10} accessibilityRole="button" accessibilityLabel="View or edit label">
+                              <Pressable style={{minHeight:44,justifyContent:"center",paddingHorizontal:10}} onPress={() => editLabel(entry)} accessibilityRole="button" accessibilityLabel="View or edit label">
                                 <Text style={styles.editText}>View / Edit</Text>
                               </Pressable>
                             </View>
                           </View>
-                          <Pressable onPress={() => { setEntries(current => current.filter(item => item.id !== entry.id)); setSavedPaperId(null); }} hitSlop={10}>
-                            <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                          </Pressable>
+
                         </View>
                       );
                     })}
@@ -1162,108 +1126,18 @@ export default function ProductionScreen() {
         </View>
       )}
 
-      <Modal visible={photoEditorVisible} animationType="slide" onRequestClose={cancelPhotoEditing}>
-        <View style={styles.photoEditorScreen}>
-          <View style={styles.photoEditorHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.photoEditorTitle}>Prepare production photo</Text>
-              <Text style={styles.photoEditorSubtitle}>
-                Photo {photoEditorIndex + 1} of {photoEditorAssets.length} · Rotate or draw around the sheet area to crop before scanning
-              </Text>
-            </View>
-            <Pressable onPress={cancelPhotoEditing} hitSlop={12}>
-              <Ionicons name="close" size={27} color="#fff" />
-            </Pressable>
-          </View>
-          {editorPhoto && (
-            <>
-              <View style={styles.photoEditorBody}>
-                <View
-                  style={[styles.photoEditorFrame, { aspectRatio: editorPhoto.width / Math.max(1, editorPhoto.height) }]}
-                  onLayout={event => setPhotoEditorLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
-                  onStartShouldSetResponder={() => photoCropMode && !photoEditorBusy}
-                  onMoveShouldSetResponder={() => photoCropMode && !photoEditorBusy}
-                  onResponderGrant={event => {
-                    if (!photoCropMode || !photoEditorLayout.width || !photoEditorLayout.height) return;
-                    const point = {
-                      x: event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width,
-                      y: event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height
-                    };
-                    setPhotoCropStart(point);
-                    setPhotoCropSelection({ ...point, width: 0, height: 0 });
-                  }}
-                  onResponderMove={event => {
-                    if (!photoCropStart || !photoEditorLayout.width || !photoEditorLayout.height) return;
-                    const x = event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width;
-                    const y = event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height;
-                    setPhotoCropSelection({
-                      x: Math.min(photoCropStart.x, x),
-                      y: Math.min(photoCropStart.y, y),
-                      width: Math.abs(x - photoCropStart.x),
-                      height: Math.abs(y - photoCropStart.y)
-                    });
-                  }}
-                  onResponderRelease={() => setPhotoCropStart(null)}
-                >
-                  <Image source={{ uri: editorPhoto.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" />
-                  {!!photoCropSelection && photoEditorLayout.width > 0 && (
-                    <View pointerEvents="none" style={{
-                      position: "absolute",
-                      left: photoCropSelection.x / editorPhoto.width * photoEditorLayout.width,
-                      top: photoCropSelection.y / editorPhoto.height * photoEditorLayout.height,
-                      width: photoCropSelection.width / editorPhoto.width * photoEditorLayout.width,
-                      height: photoCropSelection.height / editorPhoto.height * photoEditorLayout.height,
-                      borderWidth: 2, borderColor: "#35E68B", backgroundColor: "rgba(25,190,105,0.12)"
-                    }} />
-                  )}
-                </View>
-                <Text style={styles.photoEditorHint}>
-                  {photoCropMode ? "Drag over the photo to mark the area to keep." : "Use Crop to select the sheet area, or rotate the photo."}
-                </Text>
-                {!!photoCropSelection && (
-                  <Text style={styles.photoEditorCropMeta}>
-                    Crop selected: {Math.round(photoCropSelection.width)} × {Math.round(photoCropSelection.height)} px
-                  </Text>
-                )}
-              </View>
-              <View style={styles.photoEditorActions}>
-                <Pressable onPress={() => { setPhotoCropMode(value => !value); setPhotoCropSelection(null); }} disabled={photoEditorBusy} style={[styles.photoEditorTool, photoCropMode && styles.photoEditorToolActive]}>
-                  <Ionicons name="crop-outline" size={21} color="#fff" />
-                  <Text style={styles.photoEditorToolText}>{photoCropMode ? "Cropping…" : "Crop"}</Text>
-                </Pressable>
-                <Pressable onPress={() => void rotateEditorPhoto()} disabled={photoEditorBusy} style={styles.photoEditorRotate}>
-                  <Ionicons name="refresh" size={23} color="#fff" />
-                </Pressable>
-              </View>
-              <View style={styles.photoEditorFooter}>
-                <Pressable onPress={cancelPhotoEditing} disabled={photoEditorBusy} style={styles.photoEditorCancel}>
-                  <Text style={styles.photoEditorCancelText}>Cancel</Text>
-                </Pressable>
-                <Pressable onPress={() => void applyPhotoEditor()} disabled={photoEditorBusy} style={styles.photoEditorApply}>
-                  {photoEditorBusy ? <ActivityIndicator color="#fff" /> : (
-                    <Text style={styles.photoEditorApplyText}>
-                      {photoEditorIndex + 1 < photoEditorAssets.length ? "Apply & next photo" : "Apply & start scanning"}
-                    </Text>
-                  )}
-                </Pressable>
-              </View>
-            </>
-          )}
-        </View>
-      </Modal>
+      {photoEditorAssets.length > 0 && <SheetEditor photos={photoEditorAssets} cancel={cancelPhotoEditing}
+        scan={photos => { setPhotoEditorAssets([]); void processSheetAssets(photos); }} />}
 
-      <Modal visible={!!scanStage} animationType="fade" onRequestClose={() => setScanStage(null)}>
-        <View style={styles.sheetScanScreen}>
+      <Modal visible={!!scanStage} animationType="fade" onRequestClose={cancelScan}>
+        <View style={[styles.sheetScanScreen,{paddingTop:insets.top+14,paddingBottom:insets.bottom+16}]}>
           <View style={styles.sheetScanHeader}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.sheetScanTitle}>Scanning production sheet</Text>
-              <Text style={styles.sheetScanSubtitle}>
-                {scanStage?.total
-                  ? `Barcode ${scanStage.current || 0} of ${scanStage.total} · Photo ${scanStage.photoNumber} of ${scanStage.photoTotal}`
-                  : `Finding EAN-13 barcodes · Photo ${scanStage?.photoNumber ?? 1} of ${scanStage?.photoTotal ?? 1}`}
-              </Text>
+              <Text style={styles.sheetScanTitle}>Sheet {scanStage?.photoNumber} / {scanStage?.photoTotal}</Text>
+              <Text style={styles.sheetScanSubtitle}>{stopping ? "Cancelling…" : scanStage?.total ? `Label ${scanStage.current} of ${scanStage.total}` : "Finding barcodes"}</Text>
             </View>
-            <Pressable onPress={() => setScanStage(null)} hitSlop={10}>
+            {scanStage && <SheetClock start={scanStage.start}/>}
+            <Pressable accessibilityLabel="Cancel scan" style={{padding:10,marginLeft:10}} onPress={cancelScan}>
               <Ionicons name="close" size={27} color="#fff" />
             </Pressable>
           </View>
@@ -1271,28 +1145,29 @@ export default function ProductionScreen() {
             <View style={styles.sheetScanBody}>
               <View
                 key={scanStage.uri}
-                style={[styles.sheetImageFrame, { width: "100%", aspectRatio: scanStage.width / scanStage.height }]}
+                style={[styles.sheetImageFrame, { aspectRatio: scanStage.width / scanStage.height }]}
                 onLayout={event => setScanImageLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
               >
-                <Image source={{ uri: scanStage.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" />
+                <Image source={{ uri: scanStage.uri }} style={StyleSheet.absoluteFillObject} resizeMode="contain" />
                 {scanImageLayout.width > 0 && scanImageLayout.height > 0 && scanStage.detections.map((detection, index) => {
                   const active = scanStage.activeBarcode === detection.barcode &&
                     scanStage.activeBounds?.x === detection.bounds.x &&
                     scanStage.activeBounds?.y === detection.bounds.y;
-                  const left = detection.bounds.x / scanStage.width * scanImageLayout.width;
-                  const top = detection.bounds.y / scanStage.height * scanImageLayout.height;
-                  const width = detection.bounds.width / scanStage.width * scanImageLayout.width;
-                  const height = detection.bounds.height / scanStage.height * scanImageLayout.height;
+                  const scale=Math.min(scanImageLayout.width/scanStage.width,scanImageLayout.height/scanStage.height);
+                  const left = (scanImageLayout.width-scanStage.width*scale)/2 + detection.bounds.x * scale;
+                  const top = (scanImageLayout.height-scanStage.height*scale)/2 + detection.bounds.y * scale;
+                  const width = detection.bounds.width * scale;
+                  const height = detection.bounds.height * scale;
                   return (
                     <Animated.View key={detection.barcode + "-" + index}
                       style={[
                         styles.barcodeGreenMask,
                         { left, top, width: Math.max(width, 18), height: Math.max(height, 18) },
                         active && { opacity: sheetMaskAnim, borderWidth: 3, backgroundColor: "rgba(25,190,105,0.30)" },
-                        !active && { opacity: 0.8 }
+                        !active && { opacity: index+1 < scanStage.current ? 0.95 : 0.55 }
                       ]}>
                       <View style={styles.barcodeMaskTag}>
-                        <Ionicons name="checkmark-circle" size={13} color="#fff" />
+                        {index+1 < scanStage.current && <Ionicons name="checkmark" size={13} color="#fff" />}
                         <Text style={styles.barcodeMaskText}>{index + 1}</Text>
                       </View>
                     </Animated.View>
@@ -1302,11 +1177,11 @@ export default function ProductionScreen() {
               </View>
               <Text style={styles.sheetScanStatus}>
                 {scanStage.total
-                  ? (scanStage.activeBarcode ? `Reading label ${scanStage.current}: ${scanStage.activeBarcode}` : `${scanStage.total} barcode(s) detected. Preparing individual labels…`)
-                  : "Looking for barcodes across the sheet…"}
+                  ? (scanStage.activeBarcode ? `${scanStage.activeBarcode}` : `${scanStage.total} barcodes found`)
+                  : `Checking areas · ${scanStage.tile} / 9`}
               </Text>
-              <View style={styles.sheetScanProgressTrack}>
-                <View style={[styles.sheetScanProgressFill, { width: scanStage.total ? `${Math.round((scanStage.current / scanStage.total) * 100)}%` : "8%" }]} />
+              <View style={styles.sheetScanProgressTrack} accessibilityRole="progressbar" accessibilityValue={{text:scanStage.total ? `Label ${scanStage.current} of ${scanStage.total}` : `Area ${scanStage.tile} of 9`}}>
+                <View style={[styles.sheetScanProgressFill, { width: `${scanStage.total ? 25+75*Math.max(0,scanStage.current-1)/scanStage.total : 25*scanStage.tile/9}%` }]} />
               </View>
             </View>
           )}
@@ -1314,7 +1189,7 @@ export default function ProductionScreen() {
       </Modal>
 
       <Modal visible={editModalVisible} animationType="slide" presentationStyle="fullScreen" onRequestClose={cancelLabelEdit}>
-        <View style={styles.editScreen}>
+        <View style={[styles.editScreen,{paddingTop:insets.top+12,paddingBottom:insets.bottom}]}>
           <View style={styles.editHeader}>
             <Pressable onPress={cancelLabelEdit} hitSlop={10}><Ionicons name="arrow-back" size={24} color={colors.ink} /></Pressable>
             <View style={{ flex: 1 }}>
@@ -1343,7 +1218,7 @@ export default function ProductionScreen() {
       </Modal>
 
       <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => setCameraOpen(false)}>
-        <View style={styles.cameraScreen}>
+        <View style={[styles.cameraScreen,{paddingTop:insets.top+12,paddingBottom:insets.bottom}]}>
           <View style={styles.cameraHeader}>
             <Text style={styles.cameraHeading}>Scan product barcode</Text>
             <Pressable onPress={() => setCameraOpen(false)}><Ionicons name="close" size={28} color="#fff" /></Pressable>
@@ -1380,7 +1255,7 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   actionDock: { paddingHorizontal:16, paddingVertical:10, backgroundColor:colors.surface, borderTopColor:colors.line, borderTopWidth:1, ...(pulse ? {borderTopLeftRadius:20,borderTopRightRadius:20} as const : {}) },
   continueButton: { marginTop:0, borderRadius:9, paddingHorizontal:10, paddingVertical:10, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
   workflowRail: { flexDirection: "row", borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.ink, marginBottom: 16, backgroundColor: colors.surface, ...(pulse ? {backgroundColor:colors.blueSoft,borderTopWidth:0,borderBottomWidth:0,borderRadius:18,padding:4,gap:3} as const : {}) },
-  workflowStep: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 10, gap: 3, ...(pulse ? {borderRadius:14,minHeight:52} as const : {}) },
+  workflowStep: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 6, gap: 3, ...(pulse ? {borderRadius:12,minHeight:44,flexDirection:"row"} as const : {}) },
   workflowStepActive: { backgroundColor: colors.brand },
   workflowStepDivider: { borderRightWidth: 1, borderRightColor: colors.line, ...(pulse ? {borderRightWidth:0} as const : {}) },
   workflowNumber: { color: colors.muted, fontFamily: type.mono, fontSize: 9, ...(pulse ? {fontSize:10} as const : {}) },
@@ -1390,6 +1265,7 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   stageContinueText: { color: "#FFFFFF", fontSize: 12, fontWeight: "800", ...(pulse ? {fontSize:15} as const : {}) },
   stageBack: { flexDirection: "row", alignItems: "center", gap: 7, paddingVertical: 12, marginTop: 5 },
   stageBackText: { color: colors.brand, fontSize: 11, fontWeight: "800" },
+  timing: {color:colors.green,fontVariant:["tabular-nums"],fontSize:12,fontWeight:"700",marginVertical:8,lineHeight:18},
   intakeFooter: { borderTopWidth: 1, borderTopColor: colors.line, marginTop: 15, paddingTop: 12 },
   intakeCount: { color: colors.muted, fontSize: 10, fontWeight: "800" },
   masthead: { flexDirection: "row", alignItems: "center", gap: 11, marginBottom: 12, ...(pulse ? {borderBottomWidth:0,paddingBottom:16} as const : {}) },
@@ -1419,7 +1295,7 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   barcodeRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   barcodeInput: { flex: 1 },
   photoRow: { flexDirection: "row", gap: 8, marginTop: 10 },
-  photoButton: { flex: 1, minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 8, ...(pulse ? {minHeight:88,flexDirection:'column',borderRadius:18,borderWidth:0} as const : {}) },
+  photoButton: { flex: 1, minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 8, ...(pulse ? {minHeight:68,flexDirection:'column',borderRadius:14,borderWidth:0} as const : {}) },
   photoButtonDisabled: { opacity: 0.6 },
   photoButtonText: { color: colors.green, fontSize: 11, fontWeight: "700", ...(pulse ? {fontSize:14} as const : {}) },
   cameraButton: { marginTop: 9, backgroundColor: colors.brand, minHeight: 48, paddingHorizontal: 14, borderRadius: radius.md, flexDirection: "row", alignItems: "center", gap: 6 },
@@ -1438,51 +1314,32 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   errorText: { color: colors.danger, fontSize: 11, lineHeight: 16, marginTop: 5 },
   emptyText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
   clearText: { color: colors.danger, fontSize: 12, fontWeight: "700" },
-  labelQueueTabs: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 10 },
-  labelQueueTab: { flexGrow:1, minHeight:42, justifyContent:"center", borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: colors.surface, ...(pulse ? {borderRadius:24,minHeight:42} as const : {}) },
-  labelQueueTabActive: { borderColor: colors.green, backgroundColor: colors.greenSoft },
+  labelQueueTabs: { flexDirection:"row",gap:3,backgroundColor:colors.canvas,padding:3,borderRadius:radius.md,marginBottom:8 },
+  labelQueueTab: { flex:1,minHeight:48,justifyContent:"center",alignItems:"center",borderRadius:radius.sm },
+  labelQueueTabActive: { backgroundColor:colors.brand },
   labelQueueTabText: { textAlign:"center", color: colors.muted, fontSize: 11, fontWeight: "700" },
-  labelQueueTabTextActive: { color: colors.green },
-  labelRow: { flexDirection: "row", gap: 10, alignItems: "flex-start", paddingVertical: 13, borderTopWidth: 1, borderTopColor: colors.line, ...(pulse ? {paddingHorizontal:10,backgroundColor:colors.canvas,borderRadius:14,marginVertical:5,borderBottomWidth:0} as const : {}) },
-  labelNumber: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
-  labelNumberText: { color: colors.green, fontSize: 11, fontWeight: "700" },
+  labelQueueTabTextActive: { color:"#fff" },
+  labelRow: { padding:9,borderWidth:1,borderColor:colors.line,borderRadius:radius.md,backgroundColor:colors.surface,marginBottom:8 },
+  queueCount: { color:colors.ink,fontWeight:"800",fontSize:15,fontVariant:["tabular-nums"] },
   labelProduct: { color: colors.ink, fontSize: 13, fontWeight: "800" },
-  labelMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
-  labelWeightPill: { alignSelf: "stretch", backgroundColor: colors.greenSoft, borderRadius: radius.md, paddingVertical: 9, paddingHorizontal: 11, marginTop: 8, borderWidth: 1, borderColor: colors.line, ...(pulse ? {borderRadius:12} as const : {}) },
+  labelMeta: { color: colors.muted, fontSize: 11, marginTop: 3 },
+  labelWeightPill: { flexDirection:"row",backgroundColor:colors.greenSoft,paddingVertical:5,borderRadius:radius.sm,marginTop:6 },
   labelWeightValue: { color: colors.green, fontSize: 14, lineHeight: 20, fontWeight: "800", fontVariant: ["tabular-nums"], marginTop: 2 },
-  labelStatus: { fontSize: 10, fontWeight: "700", marginTop: 5 },
+  labelStatus: { fontSize:12,fontWeight:"700",marginTop:6 },
   labelConfirmed: { color: colors.green },
   labelPending: { color: colors.amber },
-  labelActions: { flexDirection: "row", gap: 18, marginTop: 8 },
-  labelReferenceImage: { width: 180, height: 110, marginTop: 9, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
-  confirmButton: { minHeight: 44, minWidth: 142, paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.green, backgroundColor: colors.greenSoft, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
+  labelActions: { flexDirection:"row",alignItems:"center",justifyContent:"flex-end",gap:8,flexWrap:"wrap" },
+  labelReferenceImage: { width:48,height:48,borderRadius:radius.sm,backgroundColor:colors.canvas },
+  confirmButton: { minHeight: 44, paddingHorizontal: 10, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.green, backgroundColor: colors.greenSoft, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
   confirmButtonText: { color: colors.green, fontSize: 12, fontWeight: "900" },
-  editText: { color: colors.ink, fontSize: 11, fontWeight: "700" },
+  editText: { fontSize:13,color:colors.brand,fontWeight:"700" },
   message: { color: colors.green, fontSize: 12, lineHeight: 18, paddingHorizontal: 3, marginBottom: 12 },
-  photoEditorScreen: { flex: 1, backgroundColor: colors.canvas, paddingTop: Platform.OS === "android" ? 38 : 54 },
-  photoEditorHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingBottom: 14 },
-  photoEditorTitle: { color: colors.ink, fontFamily: type.display, fontSize: 21, fontWeight: "700" },
-  photoEditorSubtitle: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 5 },
-  photoEditorBody: { flex: 1, justifyContent: "center", paddingHorizontal: 14 },
-  photoEditorFrame: { width: "100%", maxHeight: 490, alignSelf: "center", overflow: "hidden", borderRadius: 0, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },
-  photoEditorHint: { color: "#B9C9BE", fontSize: 12, lineHeight: 18, textAlign: "center", marginTop: 14 },
-  photoEditorCropMeta: { color: "#35E68B", fontSize: 11, fontWeight: "700", textAlign: "center", marginTop: 7 },
-  photoEditorActions: { flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingBottom: 12 },
-  photoEditorTool: { minWidth: 112, minHeight: 48, borderRadius: 0, backgroundColor: colors.greenSoft, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
-  photoEditorToolActive: { backgroundColor: colors.brand },
-  photoEditorRotate: { width: 50, height: 50, borderRadius: 0, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
-  photoEditorToolText: { color: "#fff", fontSize: 10, fontWeight: "700" },
-  photoEditorFooter: { flexDirection: "row", gap: 10, paddingHorizontal: 14, paddingBottom: 22 },
-  photoEditorCancel: { flex: 1, minHeight: 48, borderRadius: 0, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
-  photoEditorCancelText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
-  photoEditorApply: { flex: 1.7, minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
-  photoEditorApplyText: { color: "#fff", fontSize: 13, fontWeight: "800" },
-  sheetScanScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
+  sheetScanScreen: { flex: 1, backgroundColor: "#0c1727", paddingTop: Platform.OS === "android" ? 38 : 54 },
   sheetScanHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingBottom: 16 },
   sheetScanTitle: { color: "#fff", fontSize: 18, fontWeight: "800" },
   sheetScanSubtitle: { color: "#B9C9BE", fontSize: 12, marginTop: 5 },
   sheetScanBody: { flex: 1, paddingHorizontal: 14, justifyContent: "center", alignItems: "center" },
-  sheetImageFrame: { position: "relative", maxHeight: 470, overflow: "hidden", borderRadius: 14, backgroundColor: "#202B24" },
+  sheetImageFrame: { position: "relative", width:"100%", flexShrink:1, overflow: "hidden", borderRadius: 14, backgroundColor: "#182b43" },
   barcodeGreenMask: { position: "absolute", borderWidth: 2, borderColor: "#35E68B", borderRadius: 5, backgroundColor: "rgba(25,190,105,0.13)" },
   barcodeMaskTag: { position: "absolute", top: -1, left: -1, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 4, paddingVertical: 2, borderBottomRightRadius: 6, backgroundColor: "#07964F" },
   barcodeMaskText: { color: "#fff", fontSize: 9, fontWeight: "800" },
@@ -1504,7 +1361,7 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   editSaveButton: { flex: 1.4, minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
   editSaveText: { color: "#fff", fontSize: 13, fontWeight: "800" },
   editError: { color: colors.danger, fontSize: 12, marginTop: 12 },
-  cameraScreen: { flex: 1, backgroundColor: "#101713", paddingTop: Platform.OS === "android" ? 38 : 54 },
+  cameraScreen: { flex: 1, backgroundColor: "#0c1727", paddingTop: Platform.OS === "android" ? 38 : 54 },
   cameraHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 20, paddingBottom: 18 },
   cameraHeading: { color: "#fff", fontSize: 18, fontWeight: "700" },
   cameraStage: { flex: 1, position: "relative", alignItems: "center", justifyContent: "center" },

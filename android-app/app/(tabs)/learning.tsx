@@ -8,7 +8,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
-import * as ImageManipulator from "expo-image-manipulator";
+import { SheetEditor } from "../../components/SheetEditor";
 import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
@@ -127,15 +127,7 @@ export default function LearningScreen() {
   const [trainingPhotos, setTrainingPhotos] = useState<string[]>([]);
   const [trainingCodes, setTrainingCodes] = useState<Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string; manualVerified?: boolean }>>([]);
   const [trainingScanBusy, setTrainingScanBusy] = useState(false);
-  const [photoEditorVisible, setPhotoEditorVisible] = useState(false);
   const [photoEditorAssets, setPhotoEditorAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
-  const [photoEditorIndex, setPhotoEditorIndex] = useState(0);
-  const [photoEditorLayout, setPhotoEditorLayout] = useState({ width: 0, height: 0 });
-  const [photoCropSelection, setPhotoCropSelection] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-  const [photoCropStart, setPhotoCropStart] = useState<{ x: number; y: number } | null>(null);
-  const [photoCropMode, setPhotoCropMode] = useState(false);
-  const [photoEditorBusy, setPhotoEditorBusy] = useState(false);
-  const editorPhoto = photoEditorAssets[photoEditorIndex] ?? null;
 
   const loadProfiles = useCallback(async (manual = false) => {
     if (!supabase || !session?.user?.id) {
@@ -613,73 +605,14 @@ export default function LearningScreen() {
       });
       if (result.canceled || !result.assets?.length) { setTrainingScanBusy(false); setSampleMessage(""); return; }
       setPhotoEditorAssets(result.assets);
-      setPhotoEditorIndex(0);
-      setPhotoEditorLayout({ width: 0, height: 0 });
-      setPhotoCropSelection(null);
-      setPhotoCropMode(false);
-      setPhotoEditorVisible(true);
     } catch(e) {
       setTrainingScanBusy(false);
       setSampleMessage(e instanceof Error ? e.message : "Could not open the selected photos.");
     }
   }
 
-  async function rotateEditorPhoto() {
-    const asset = photoEditorAssets[photoEditorIndex];
-    if (!asset || photoEditorBusy) return;
-    setPhotoEditorBusy(true);
-    try {
-      const rotated = await ImageManipulator.manipulateAsync(asset.uri, [{ rotate: 90 }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
-      setPhotoEditorAssets(current => current.map((item, index) => index === photoEditorIndex
-        ? { ...item, uri: rotated.uri, width: rotated.width, height: rotated.height, exif: undefined } : item));
-      setPhotoCropSelection(null);
-      setPhotoEditorLayout({ width: 0, height: 0 });
-    } catch(e) {
-      setSampleMessage(e instanceof Error ? e.message : "Could not rotate this photo.");
-    } finally { setPhotoEditorBusy(false); }
-  }
-
-  async function applyPhotoEditor() {
-    const asset = photoEditorAssets[photoEditorIndex];
-    if (!asset || photoEditorBusy) return;
-    setPhotoEditorBusy(true);
-    try {
-      let prepared = asset;
-      const crop = photoCropSelection;
-      if (crop && crop.width >= 80 && crop.height >= 80) {
-        const x = Math.max(0, Math.min(asset.width - 1, Math.round(crop.x)));
-        const y = Math.max(0, Math.min(asset.height - 1, Math.round(crop.y)));
-        const width = Math.max(1, Math.min(asset.width - x, Math.round(crop.width)));
-        const height = Math.max(1, Math.min(asset.height - y, Math.round(crop.height)));
-        const cropped = await ImageManipulator.manipulateAsync(asset.uri, [{ crop: { originX: x, originY: y, width, height } }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
-        prepared = { ...asset, uri: cropped.uri, width: cropped.width, height: cropped.height, exif: undefined };
-      }
-      const updated = photoEditorAssets.map((item, index) => index === photoEditorIndex ? prepared : item);
-      if (photoEditorIndex + 1 < updated.length) {
-        setPhotoEditorAssets(updated);
-        setPhotoEditorIndex(index => index + 1);
-        setPhotoEditorLayout({ width: 0, height: 0 });
-        setPhotoCropSelection(null);
-        setPhotoCropMode(false);
-      } else {
-        setPhotoEditorVisible(false);
-        setPhotoEditorAssets([]);
-        setPhotoEditorIndex(0);
-        setPhotoCropSelection(null);
-        setPhotoCropMode(false);
-        void processTrainingAssets(updated);
-      }
-    } catch(e) {
-      setSampleMessage(e instanceof Error ? e.message : "Could not prepare this photo.");
-    } finally { setPhotoEditorBusy(false); }
-  }
-
   function cancelPhotoEditing() {
-    setPhotoEditorVisible(false);
     setPhotoEditorAssets([]);
-    setPhotoEditorIndex(0);
-    setPhotoCropSelection(null);
-    setPhotoCropMode(false);
     setTrainingScanBusy(false);
     setSampleMessage("");
   }
@@ -1092,7 +1025,7 @@ export default function LearningScreen() {
         </>
       )}
       <Modal visible={singleCameraOpen} animationType="fade" onRequestClose={closeSingleBarcodeCamera}>
-        <View style={styles.singleCameraScreen}>
+        <View style={[styles.singleCameraScreen,{paddingTop:insets.top+12,paddingBottom:insets.bottom+12}]}>
           <View style={styles.singleCameraHeader}>
             <View style={{ flex: 1 }}>
               <Text style={styles.singleCameraTitle}>Scan label</Text>
@@ -1116,63 +1049,8 @@ export default function LearningScreen() {
           </Pressable>
         </View>
       </Modal>
-      <Modal visible={photoEditorVisible} animationType="slide" onRequestClose={cancelPhotoEditing}>
-        <View style={styles.photoEditorScreen}>
-          <View style={styles.photoEditorHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.photoEditorTitle}>Prepare label photos</Text>
-              <Text style={styles.photoEditorSubtitle}>Photo {photoEditorIndex + 1} of {photoEditorAssets.length}</Text>
-            </View>
-            <Pressable onPress={cancelPhotoEditing} hitSlop={12}><Ionicons name="close" size={27} color="#fff" /></Pressable>
-          </View>
-          {editorPhoto && <>
-            <View style={styles.photoEditorBody}>
-              <View
-                style={[styles.photoEditorFrame, { aspectRatio: editorPhoto.width / Math.max(1, editorPhoto.height) }]}
-                onLayout={event => setPhotoEditorLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
-                onStartShouldSetResponder={() => photoCropMode && !photoEditorBusy}
-                onMoveShouldSetResponder={() => photoCropMode && !photoEditorBusy}
-                onResponderGrant={event => {
-                  if (!photoCropMode || !photoEditorLayout.width || !photoEditorLayout.height) return;
-                  const point = { x: event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width, y: event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height };
-                  setPhotoCropStart(point); setPhotoCropSelection({ ...point, width: 0, height: 0 });
-                }}
-                onResponderMove={event => {
-                  if (!photoCropStart || !photoEditorLayout.width || !photoEditorLayout.height) return;
-                  const x = event.nativeEvent.locationX * editorPhoto.width / photoEditorLayout.width;
-                  const y = event.nativeEvent.locationY * editorPhoto.height / photoEditorLayout.height;
-                  setPhotoCropSelection({ x: Math.min(photoCropStart.x, x), y: Math.min(photoCropStart.y, y), width: Math.abs(x-photoCropStart.x), height: Math.abs(y-photoCropStart.y) });
-                }}
-                onResponderRelease={() => setPhotoCropStart(null)}
-              >
-                <Image source={{ uri: editorPhoto.uri }} style={StyleSheet.absoluteFillObject} resizeMode="stretch" />
-                {!!photoCropSelection && photoEditorLayout.width > 0 && <View pointerEvents="none" style={{
-                  position: "absolute", left: photoCropSelection.x / editorPhoto.width * photoEditorLayout.width,
-                  top: photoCropSelection.y / editorPhoto.height * photoEditorLayout.height,
-                  width: photoCropSelection.width / editorPhoto.width * photoEditorLayout.width,
-                  height: photoCropSelection.height / editorPhoto.height * photoEditorLayout.height,
-                  borderWidth: 2, borderColor: "#35E68B", backgroundColor: "rgba(25,190,105,0.12)"
-                }} />}
-              </View>
-              <Text style={styles.photoEditorHint}>{photoCropMode ? "Drag over the photo to mark the area to keep." : "Use Crop to select the label sheet area, or rotate the photo."}</Text>
-            </View>
-            <View style={styles.photoEditorActions}>
-              <Pressable onPress={() => { setPhotoCropMode(value => !value); setPhotoCropSelection(null); }} disabled={photoEditorBusy} style={[styles.photoEditorTool, photoCropMode && styles.photoEditorToolActive]}>
-                <Ionicons name="crop-outline" size={21} color="#fff" /><Text style={styles.photoEditorToolText}>{photoCropMode ? "Cropping…" : "Crop"}</Text>
-              </Pressable>
-              <Pressable onPress={() => void rotateEditorPhoto()} disabled={photoEditorBusy} style={styles.photoEditorRotate}>
-                <Ionicons name="refresh" size={23} color="#fff" />
-              </Pressable>
-            </View>
-            <View style={styles.photoEditorFooter}>
-              <Pressable onPress={cancelPhotoEditing} disabled={photoEditorBusy} style={styles.photoEditorCancel}><Text style={styles.photoEditorCancelText}>Cancel</Text></Pressable>
-              <Pressable onPress={() => void applyPhotoEditor()} disabled={photoEditorBusy} style={styles.photoEditorApply}>
-                {photoEditorBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.photoEditorApplyText}>{photoEditorIndex + 1 < photoEditorAssets.length ? "Done · Next photo" : "Done · Start scanning"}</Text>}
-              </Pressable>
-            </View>
-          </>}
-        </View>
-      </Modal>
+      {photoEditorAssets.length > 0 && <SheetEditor photos={photoEditorAssets} cancel={cancelPhotoEditing}
+        scan={photos => { setPhotoEditorAssets([]); void processTrainingAssets(photos); }} />}
       <Modal visible={!!previewUri} transparent animationType="fade" onRequestClose={() => setPreviewUri(null)}>
         <Pressable onPress={() => setPreviewUri(null)} style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.92)", justifyContent: "center", alignItems: "center", padding: 18 }}>
           {!!previewUri && <Image source={{ uri: previewUri }} style={{ width: "100%", height: "82%" }} resizeMode="contain" />}
@@ -1189,7 +1067,7 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   headingCopy: { flex: 1 },
   mastheadRule: { height: 2, backgroundColor: colors.ink, marginBottom: 18, ...(pulse ? {display:'none'} as const : {}) },
   content: { paddingHorizontal: 18, paddingTop: 20, paddingBottom: 36 },
-  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.2, marginBottom: 4, ...(pulse ? {fontSize:10,letterSpacing:1.6} as const : {}) },
+  eyebrow: { color: colors.brand, fontSize: 11, fontWeight: "900", letterSpacing: 1.2, marginBottom: 4, ...(pulse ? {fontSize:11,letterSpacing:1.6} as const : {}) },
   refresh: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, marginBottom: 18, ...(pulse ? {backgroundColor:colors.blueSoft,width:42,height:42,borderRadius:14,alignItems:'center',justifyContent:'center'} as const : {}) },
   searchBar: { flexDirection:"row",alignItems:"center",paddingHorizontal:12,gap:9,borderRadius:10,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line, ...(pulse ? {borderRadius:14,minHeight:50,borderColor:colors.line,backgroundColor:colors.surface} as const : {}) },
   searchText: {flex:1,minHeight:46,fontSize:15,color:colors.ink},
@@ -1213,7 +1091,7 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   title: { color: colors.ink, fontFamily: type.display, fontSize: 25, lineHeight: 30, fontWeight: "700", ...(pulse ? {fontWeight:'800',letterSpacing:-0.7,fontSize:25,lineHeight:31} as const : {}) },
   sectionTitle: { color: colors.ink, fontFamily: type.display, fontSize: 18, fontWeight: "700" },
   profileCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 11, padding: 13, marginBottom: 9, borderLeftWidth: 1, borderLeftColor: colors.green, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },
-  singleCameraScreen: { flex: 1, backgroundColor: "#101713", paddingTop: 38, paddingHorizontal: 18, paddingBottom: 28 },
+  singleCameraScreen: { flex: 1, backgroundColor: "#0c1727", paddingTop: 38, paddingHorizontal: 18, paddingBottom: 28 },
   singleCameraHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 18 },
   singleCameraTitle: { color: "#fff", fontSize: 22, fontWeight: "800" },
   singleCameraSubtitle: { color: "#b9c9c0", fontSize: 13, lineHeight: 20, marginTop: 5 },
@@ -1228,7 +1106,7 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   priceVersionOptionSelected: { borderColor: colors.green, backgroundColor: colors.greenSoft },
   priceVersionName: { color: colors.ink, fontSize: 12, fontWeight: "700" },
   priceVersionNameSelected: { color: colors.green },
-  priceVersionMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  priceVersionMeta: { color: colors.muted, fontSize: 11, marginTop: 3 },
   addPriceButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, minHeight: 43, borderWidth: 1, borderColor: colors.green, borderRadius: radius.md, marginTop: 14 },
   addPriceButtonText: { color: colors.green, fontSize: 12, fontWeight: "800" },
   newPricePanel: { padding: 12, borderRadius: radius.md, backgroundColor: colors.canvas, marginTop: 10 },
@@ -1243,13 +1121,13 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   deleteProfileText: { color: colors.danger, fontSize: 12, fontWeight: "800" },
   detailGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: 13 },
   detailCell: { width: "50%", ...(pulse ? {borderRadius:12} as const : {}) },
-  detailLabel: { color: colors.muted, fontSize: 9, fontWeight: "800", letterSpacing: 0.7 },
+  detailLabel: { color: colors.muted, fontSize: 11, fontWeight: "800", letterSpacing: 0.7 },
   detailValue: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 4, textTransform: "capitalize" },
   exampleRow: { flexDirection: "row", alignItems: "center", paddingVertical: 9, borderTopWidth: 1, borderTopColor: colors.line, gap: 10 },
   exampleIcon: { width: 31, height: 31, borderRadius: 10, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
   exampleMain: { flex: 1 },
   exampleBarcode: { color: colors.ink, fontSize: 12, fontWeight: "700", letterSpacing: 0.5 },
-  exampleMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  exampleMeta: { color: colors.muted, fontSize: 11, marginTop: 3 },
   panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },
   panelTitle: { color: colors.ink, fontFamily: type.display, fontSize: 17, fontWeight: "700", marginBottom: 8 },
   panelText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
@@ -1261,21 +1139,4 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   success: { color: colors.green, fontSize: 12, lineHeight: 18, marginTop: 10 },
   link: { color: colors.green, fontSize: 12, fontWeight: "700", marginTop: 10 },
   loading: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 22 },
-  photoEditorScreen: { flex: 1, backgroundColor: colors.canvas, paddingTop: 42 },
-  photoEditorHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingBottom: 14 },
-  photoEditorTitle: { color: colors.ink, fontFamily: type.display, fontSize: 21, fontWeight: "700" },
-  photoEditorSubtitle: { color: colors.muted, fontSize: 11, marginTop: 5 },
-  photoEditorBody: { flex: 1, justifyContent: "center", paddingHorizontal: 14 },
-  photoEditorFrame: { width: "100%", maxHeight: 490, alignSelf: "center", overflow: "hidden", borderRadius: 0, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },
-  photoEditorHint: { color: "#B9C9BE", fontSize: 12, lineHeight: 18, textAlign: "center", marginTop: 14 },
-  photoEditorActions: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 16, paddingHorizontal: 18, paddingBottom: 14 },
-  photoEditorTool: { minWidth: 112, minHeight: 48, borderRadius: 0, backgroundColor: colors.greenSoft, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
-  photoEditorToolActive: { backgroundColor: colors.brand },
-  photoEditorToolText: { color: colors.ink, fontSize: 12, fontWeight: "700" },
-  photoEditorRotate: { width: 50, height: 50, borderRadius: 0, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
-  photoEditorFooter: { flexDirection: "row", gap: 10, paddingHorizontal: 14, paddingBottom: 22 },
-  photoEditorCancel: { flex: 1, minHeight: 48, borderRadius: 0, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
-  photoEditorCancelText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
-  photoEditorApply: { flex: 1.7, minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
-  photoEditorApplyText: { color: "#fff", fontSize: 13, fontWeight: "800" },
 }));

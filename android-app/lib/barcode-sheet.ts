@@ -87,32 +87,23 @@ export async function scanAndCropSheetLabels(
   imageHeight: number,
   onProgress?: (progress: SheetScanProgress) => void,
   expectedPrefix?: string,
-  exifOrientation = 1
+  exifOrientation = 1,
+  options?: {
+    accept: (barcode:string,text:string)=>boolean;
+    include: (barcode:string)=>boolean;
+    cancelled: ()=>boolean;
+    tile: (completed:number)=>void;
+  }
 ): Promise<CroppedSheetLabel[]> {
   if (imageWidth <= 0 || imageHeight <= 0) return [];
-  // Normalize EXIF orientation before ML Kit reports barcode coordinates.
-  // Cropping then uses the same upright pixel coordinate space as detection.
-  const orientationActions: ImageManipulator.Action[] = [];
-  switch (Number(exifOrientation)) {
-    case 2: orientationActions.push({ flip: ImageManipulator.FlipType.Horizontal }); break;
-    case 3: orientationActions.push({ rotate: 180 }); break;
-    case 4: orientationActions.push({ flip: ImageManipulator.FlipType.Vertical }); break;
-    case 5:
-      orientationActions.push({ rotate: 90 });
-      orientationActions.push({ flip: ImageManipulator.FlipType.Horizontal });
-      break;
-    case 6: orientationActions.push({ rotate: 90 }); break;
-    case 7:
-      orientationActions.push({ rotate: 270 });
-      orientationActions.push({ flip: ImageManipulator.FlipType.Horizontal });
-      break;
-    case 8: orientationActions.push({ rotate: 270 }); break;
-  }
+  // Android's picker reports oriented dimensions and Expo loads the bitmap
+  // through Glide. Save the upright pixels without applying a second rotation
+  // so the raw barcode decoder and the editor use the same coordinates.
   let scanUri = uri;
   let uprightWidth = imageWidth;
   let uprightHeight = imageHeight;
-  if (orientationActions.length) {
-    const upright = await ImageManipulator.manipulateAsync(uri, orientationActions, {
+  if (exifOrientation >= 2 && exifOrientation <= 8) {
+    const upright = await ImageManipulator.manipulateAsync(uri, [], {
       compress: 1, format: ImageManipulator.SaveFormat.JPEG
     });
     scanUri = upright.uri;
@@ -147,22 +138,38 @@ export async function scanAndCropSheetLabels(
   const tileColumns = 3, tileRows = 3;
   const overlapX = Math.round(imageWidth * 0.055);
   const overlapY = Math.round(imageHeight * 0.055);
-  for (let row = 0; row < tileRows; row++) for (let column = 0; column < tileColumns; column++) {
-    const coreLeft = Math.floor(column * imageWidth / tileColumns);
-    const coreTop = Math.floor(row * imageHeight / tileRows);
-    const coreRight = Math.ceil((column + 1) * imageWidth / tileColumns);
-    const coreBottom = Math.ceil((row + 1) * imageHeight / tileRows);
-    const originX = Math.max(0, coreLeft - overlapX);
-    const originY = Math.max(0, coreTop - overlapY);
-    const right = Math.min(imageWidth, coreRight + overlapX);
-    const bottom = Math.min(imageHeight, coreBottom + overlapY);
-    const width = Math.max(1, right - originX);
-    const height = Math.max(1, bottom - originY);
-    try {
-      const tile = await ImageManipulator.manipulateAsync(scanUri, [{ crop: { originX, originY, width, height } }], { compress: 1, format: ImageManipulator.SaveFormat.JPEG });
-      await addDetections(tile.uri, originX, originY, width / tile.width, height / tile.height);
-    } catch { /* Continue with every remaining tile. */ }
-  }
+  // Decode once for all nine tiles. Keep a single tile in flight on low-memory phones.
+  const source = ImageManipulator.ImageManipulator.manipulate(scanUri);
+  const bitmap = await source.renderAsync().catch(()=>null);
+  source.release();
+  try {
+    for (let row = 0; row < tileRows; row++) for (let column = 0; column < tileColumns; column++) {
+      if(options?.cancelled()) return [];
+      const coreLeft = Math.floor(column * imageWidth / tileColumns);
+      const coreTop = Math.floor(row * imageHeight / tileRows);
+      const coreRight = Math.ceil((column + 1) * imageWidth / tileColumns);
+      const coreBottom = Math.ceil((row + 1) * imageHeight / tileRows);
+      const originX = Math.max(0, coreLeft - overlapX);
+      const originY = Math.max(0, coreTop - overlapY);
+      const right = Math.min(imageWidth, coreRight + overlapX);
+      const bottom = Math.min(imageHeight, coreBottom + overlapY);
+      const width = Math.max(1, right - originX);
+      const height = Math.max(1, bottom - originY);
+      try {
+        const context = ImageManipulator.ImageManipulator.manipulate(bitmap ?? scanUri);
+        const renderTile = async () => {
+          try {
+            const image = await context.crop({originX,originY,width,height}).renderAsync();
+            try { return await image.saveAsync({compress:1,format:ImageManipulator.SaveFormat.JPEG}); }
+            finally { image.release(); }
+          } finally { context.release(); }
+        };
+        const tile=await renderTile();
+        await addDetections(tile.uri, originX, originY, width / tile.width, height / tile.height);
+      } catch { /* Continue with every remaining tile. */ }
+      options?.tile(row*tileColumns+column+1);
+    }
+  } finally { bitmap?.release(); }
   const widths = detections.map(item => item.bounds.width).sort((a, b) => a - b);
   const medianWidth = widths.length ? widths[Math.floor(widths.length / 2)] : imageWidth * 0.03;
   // Allow normal camera perspective/skew within a printed column. The prior
@@ -198,6 +205,7 @@ export async function scanAndCropSheetLabels(
   );
   onProgress?.({ phase: "detected", detections: orderedDetections.map(item => ({ barcode: item.barcode, bounds: item.bounds })) });
   for (let index = 0; index < orderedDetections.length; index++) {
+    if(options?.cancelled()) return [];
     const detection = orderedDetections[index];
     onProgress?.({
       phase: "cropping",
@@ -206,11 +214,16 @@ export async function scanAndCropSheetLabels(
       barcode: detection.barcode,
       bounds: detection.bounds
     });
+    // Keep excluded PLUs in spatial ordering and the rejection report.
+    if(options && !options.include(detection.barcode)) {
+      cropped.push({...detection, photoUri:"", ocrText:""});
+      continue;
+    }
     // A vertical EAN means the physical label is sideways. Rotate the sheet
     // and its barcode geometry together before calculating the sticker crop.
     const turns: SheetQuarterTurn[] = detection.bounds.height > detection.bounds.width * 1.18 ? [1, 3] : [0, 2];
     let best: { uri: string; score: number; text: string } | null = null;
-    for (const turn of turns) {
+    orientations: for (const turn of turns) {
       try {
         const rotated = await rotatedSheet(turn);
         const b = detection.bounds;
@@ -232,6 +245,7 @@ export async function scanAndCropSheetLabels(
         }], { compress: 0.94, format: ImageManipulator.SaveFormat.JPEG });
         // Try all four readable orientations after isolating the sticker.
         for (const stickerTurn of [0, 90, 180, 270]) {
+          if(options?.cancelled()) return [];
           const candidate = stickerTurn === 0 ? sticker : await ImageManipulator.manipulateAsync(
             sticker.uri, [{ rotate: stickerTurn }],
             { compress: 0.94, format: ImageManipulator.SaveFormat.JPEG }
@@ -256,6 +270,10 @@ export async function scanAndCropSheetLabels(
               (/BEEF|PAKISTAN|ALHELLI/.test(text) ? 20 : 0) +
               (candidate.width >= candidate.height ? 3 : 0);
           } catch { score = 0; }
+          if (options?.accept(detection.barcode,recognizedText)) {
+            best = {uri:candidate.uri,score,text:recognizedText};
+            break orientations;
+          }
           if (!best || score > best.score) best = { uri: candidate.uri, score, text: recognizedText };
         }
       } catch { /* Try the opposite orientation before abandoning this label. */ }

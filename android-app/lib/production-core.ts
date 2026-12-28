@@ -172,6 +172,13 @@ function parseOcrUnitPrice(text: string): number | null {
   return Number.isSafeInteger(fils) ? fils : null;
 }
 
+/** A barcode-only match is insufficient evidence to stop reading the photo. */
+export function verifiedReading(barcode:string,recipe:ProductionRecipe,text:string) {
+  if(parseOcrWeight(text)===null && parseOcrUnitPrice(text)===null) return false;
+  const values=inferOcrValues(barcode,recipe,text);
+  return values.matched && !values.reason;
+}
+
 /** Use OCR weight and/or unit price as independent evidence to select one
  * candidate from all saved versions. The barcode total remains mandatory. */
 export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrText: string) {

@@ -13,7 +13,7 @@ const links=[
 export function PulseDesk({version}:{version:string}){
   const router=useRouter();
   const insets=useSafeAreaInsets();
-  return <ScrollView style={{flex:1,backgroundColor:"#F1F5FB"}} contentContainerStyle={{padding:18,paddingTop:insets.top+18,paddingBottom:32}}>
+  return <ScrollView style={{flex:1,backgroundColor:"#EFF4F9"}} contentContainerStyle={{padding:18,paddingTop:insets.top+18,paddingBottom:32}}>
     <View style={s.header}>
       <View style={{flex:1}}>
         <Text style={s.brand}>ALHELLI  /  MEAT</Text>
@@ -37,7 +37,7 @@ export function PulseDesk({version}:{version:string}){
     <View style={s.grid}>{links.map(([title,icon,route,bg,fg])=>
       <Pressable key={route} accessibilityRole="button" onPress={()=>router.navigate(route as any)} style={({pressed})=>[s.tile,pressed&&s.down]}>
         <View style={s.header}><View style={[s.icon,{backgroundColor:bg}]}><Ionicons name={icon} size={23} color={fg}/></View>
-        <Ionicons name="arrow-forward" size={16} color="#536681"/></View>
+        <Ionicons name="arrow-forward" size={16} color="#475E76"/></View>
         <Text style={s.tileTitle}>{title}</Text>
       </Pressable>)}</View>
     <Text selectable style={s.build}>{version}</Text>
@@ -46,20 +46,20 @@ export function PulseDesk({version}:{version:string}){
 
 const s=StyleSheet.create({
  header:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8},
- brand:{color:"#4546CC",fontWeight:"900",letterSpacing:2,fontSize:10},
+ brand:{color:"#3844BB",fontWeight:"900",letterSpacing:2,fontSize:10},
  headline:{fontSize:29,letterSpacing:-1,fontWeight:"800",color:"#10213C",marginTop:4},
  gear:{width:48,height:48,alignItems:"center",justifyContent:"center",backgroundColor:"white",borderRadius:17},
- hero:{padding:21,backgroundColor:"#142453",borderRadius:26,overflow:"hidden",marginTop:20},
+ hero:{padding:17,backgroundColor:"#142453",borderRadius:26,overflow:"hidden",marginTop:14},
  orbit:{position:"absolute",height:245,width:245,borderWidth:32,borderRadius:130,borderColor:"#263977",right:-81,top:-69},
  date:{color:"white",fontWeight:"700",fontSize:13,backgroundColor:"#142453",borderRadius:20,paddingHorizontal:12,paddingVertical:6},
- heroTitle:{color:"white",fontWeight:"800",fontSize:27,marginTop:20,letterSpacing:-0.6},
+ heroTitle:{color:"white",fontWeight:"800",fontSize:27,marginTop:14,letterSpacing:-0.6},
  cta:{backgroundColor:"#8BF4D8",borderRadius:15,paddingHorizontal:16,minHeight:49,marginTop:15,alignItems:"center",justifyContent:"space-between",flexDirection:"row"},
  ctaText:{fontSize:15,color:"#10213C",fontWeight:"800"},
- label:{fontWeight:"800",fontSize:18,color:"#10213C",marginTop:23,marginBottom:12},
+ label:{fontWeight:"800",fontSize:18,color:"#10213C",marginTop:16,marginBottom:12},
  grid:{flexDirection:"row",gap:12,flexWrap:"wrap"},
- tile:{flexBasis:"45%",flexGrow:1,backgroundColor:"white",borderRadius:20,padding:14,gap:17},
+ tile:{flexBasis:"45%",flexGrow:1,backgroundColor:"white",borderRadius:16,padding:13,gap:10},
  tileTitle:{fontWeight:"700",color:"#10213C",fontSize:15},
  icon:{width:43,height:43,borderRadius:14,alignItems:"center",justifyContent:"center"},
  down:{opacity:0.78},
- build:{color:"#536681",fontSize:10,textAlign:"center",marginTop:22}
+ build:{color:"#475E76",fontSize:12,textAlign:"center",marginTop:22}
 });

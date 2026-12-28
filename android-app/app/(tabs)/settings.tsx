@@ -31,7 +31,7 @@ return <ScrollView style={[styles.page,{marginTop:insets.top}]} contentContainer
         </View>)}
       </View>
       <View style={styles.themeCopy}><Text style={[styles.themeName,{fontSize:16}]}>{modern?"Pulse":"Classic"}</Text>
-        <Text style={[styles.themeMeta,{fontSize:10}]}>{modern?"SCAN FIRST":"BUTCHER’S LEDGER"}</Text></View>
+        <Text style={[styles.themeMeta,{fontSize:11}]}>{modern?"SCAN FIRST":"BUTCHER’S LEDGER"}</Text></View>
       <Ionicons name={selected?"radio-button-on":"radio-button-off"} color={selected?colors.brand:colors.muted} size={23}/>
     </View>
   </Pressable>;
@@ -51,18 +51,18 @@ return <ScrollView style={[styles.page,{marginTop:insets.top}]} contentContainer
 }
 const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.create({page:{flex:1,backgroundColor:colors.canvas},content:{paddingHorizontal:spacing.lg,paddingTop:22,paddingBottom:36},
 masthead:{flexDirection:"row",alignItems:"center",gap:12,paddingBottom:17,borderBottomWidth:2,borderBottomColor:colors.ink, ...(pulse ? {borderBottomWidth:0,paddingBottom:16} as const : {}) },mastCopy:{flex:1},
-kicker:{color:colors.brand,fontSize:8,fontWeight:"900",letterSpacing:1.2, ...(pulse ? {fontSize:10,letterSpacing:1.6} as const : {}) },title:{color:colors.ink,fontFamily:type.display,fontSize:27,fontWeight:"700",marginTop:3, ...(pulse ? {fontWeight:'800',letterSpacing:-0.7,fontSize:25,lineHeight:31} as const : {}) },
+kicker:{color:colors.brand,fontSize:11,fontWeight:"900",letterSpacing:1.2, ...(pulse ? {fontSize:11,letterSpacing:1.6} as const : {}) },title:{color:colors.ink,fontFamily:type.display,fontSize:27,fontWeight:"700",marginTop:3, ...(pulse ? {fontWeight:'800',letterSpacing:-0.7,fontSize:25,lineHeight:31} as const : {}) },
 description:{color:colors.muted,fontSize:12,lineHeight:19,marginTop:13,marginBottom:25},
 sectionHead:{flexDirection:"row",alignItems:"baseline",justifyContent:"space-between",borderBottomWidth:1,borderBottomColor:colors.line,paddingBottom:8,marginBottom:10,marginTop:19},
-sectionTitle:{color:colors.ink,fontFamily:type.display,fontSize:17,fontWeight:"700"},sectionNo:{color:colors.brand,fontFamily:type.mono,fontSize:10},
+sectionTitle:{color:colors.ink,fontFamily:type.display,fontSize:17,fontWeight:"700"},sectionNo:{color:colors.brand,fontFamily:type.mono,fontSize:11},
 themeSheet:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,padding:15},themeHeader:{flexDirection:"row",alignItems:"center",gap:10},
-swatches:{flexDirection:"row",gap:3},swatch:{width:12,height:35,borderWidth:1,borderColor:colors.line},themeCopy:{flex:1},
-themeName:{color:colors.ink,fontSize:13,fontWeight:"800"},themeMeta:{color:colors.muted,fontSize:8,fontWeight:"800",letterSpacing:1,marginTop:4},
-active:{color:colors.green,fontSize:8,fontWeight:"900",letterSpacing:0.8},themeDescription:{color:colors.muted,fontSize:11,lineHeight:17,marginTop:12},
-savedRow:{flexDirection:"row",alignItems:"center",gap:7,borderTopWidth:1,borderTopColor:colors.line,marginTop:13,paddingTop:11},savedText:{color:colors.brand,fontSize:10,fontWeight:"700"},
+swatches:{flexDirection:"row",gap:3},swatch:{width:10,height:30,borderRadius:3,borderWidth:1,borderColor:colors.line},themeCopy:{flex:1},
+themeName:{color:colors.ink,fontSize:13,fontWeight:"800"},themeMeta:{color:colors.muted,fontSize:11,fontWeight:"800",letterSpacing:1,marginTop:4},
+active:{color:colors.green,fontSize:11,fontWeight:"900",letterSpacing:0.8},themeDescription:{color:colors.muted,fontSize:11,lineHeight:17,marginTop:12},
+savedRow:{flexDirection:"row",alignItems:"center",gap:7,borderTopWidth:1,borderTopColor:colors.line,marginTop:13,paddingTop:11},savedText:{color:colors.brand,fontSize:11,fontWeight:"700"},
 infoSheet:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,padding:15, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },connectionHead:{flexDirection:"row",alignItems:"center",gap:10},
 connectionState:{flexDirection:"row",alignItems:"center",gap:5,paddingHorizontal:8,paddingVertical:5,backgroundColor:colors.greenSoft, ...(pulse ? {borderRadius:12} as const : {}) },connectionOff:{backgroundColor:colors.amberSoft},
-dot:{width:6,height:6,backgroundColor:colors.green},dotOff:{backgroundColor:colors.amber},connectionText:{color:colors.green,fontSize:9,fontWeight:"800"},connectionTextOff:{color:colors.amber},
+dot:{width:8,height:8,borderRadius:4,backgroundColor:colors.green},dotOff:{backgroundColor:colors.amber},connectionText:{color:colors.green,fontSize:11,fontWeight:"800"},connectionTextOff:{color:colors.amber},
 account:{color:colors.ink,fontSize:13,fontWeight:"700",marginTop:7},signOut:{flexDirection:"row",alignItems:"center",gap:8,alignSelf:"flex-start",paddingVertical:10,paddingHorizontal:12,borderWidth:1,borderColor:colors.danger,marginTop:14},
-signOutText:{color:colors.danger,fontSize:11,fontWeight:"800"},footer:{color:colors.muted,fontSize:8,fontWeight:"800",letterSpacing:1,marginTop:27,textAlign:"center"},pressed:{opacity:0.65}
+signOutText:{color:colors.danger,fontSize:11,fontWeight:"800"},footer:{color:colors.muted,fontSize:11,fontWeight:"800",letterSpacing:1,marginTop:27,textAlign:"center"},pressed:{opacity:0.65}
 }));
