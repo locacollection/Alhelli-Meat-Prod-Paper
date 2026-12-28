@@ -21,22 +21,11 @@ import {
 import { colors, radius, spacing, type } from "../../theme";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
 import { buildProductionPaperHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
+import { cleanRecipeProductName, isProductionProfile, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../../lib/recipe-profiles";
 
-type ProfileRow = {
-  id: string;
-  item_code: string;
-  product_name: string;
-  unit_price_fils: number;
-  weight_step_grams: number;
-  rounding_fils: number;
-  barcode_prefix: string | null;
-  pattern_mode: string | null;
-  review_status: string;
-  archived_at: string | null;
-  price_version: number;
-};
+type ProfileRow = RecipeProfile;
 type RecipeRow = {
-  id: string; name: string; issue_profile_id: string; output_profile_ids: string[];
+  id: string; name: string; issue_profile_id: string; output_profile_ids: string[] | null;
 };
 type SheetScanStage = {
   uri: string;
@@ -182,7 +171,7 @@ export default function ProductionScreen() {
     try {
       const [profileResult, recipeResult] = await Promise.all([
         supabase.from("barcode_learning_profiles")
-          .select("id,item_code,product_name,unit_price_fils,weight_step_grams,rounding_fils,barcode_prefix,pattern_mode,review_status,archived_at,price_version")
+          .select("id,item_code,product_name,unit_price_fils,weight_step_grams,rounding_fils,barcode_prefix,pattern_mode,review_status,archived_at,price_version,created_at")
           .eq("owner_id", session.user.id)
           .order("product_name"),
         supabase.from("meat_production_recipes")
@@ -193,48 +182,27 @@ export default function ProductionScreen() {
       if (profileResult.error) throw profileResult.error;
       if (recipeResult.error) throw recipeResult.error;
       const profiles = (profileResult.data ?? []) as ProfileRow[];
-      const profileById = new Map(profiles.map(p => [p.id, p]));
-      const built: ProductionRecipe[] = ((recipeResult.data ?? []) as RecipeRow[])
-        .map(row => {
-          const issueProfile = profileById.get(row.issue_profile_id);
-          const outputProfiles = (row.output_profile_ids ?? [])
-            .map(id => profileById.get(id)).filter((p): p is ProfileRow => Boolean(p));
-          if (!issueProfile || outputProfiles.length === 0) return null;
-          const issue: RecipeProduct = {
-            code: String(issueProfile.item_code),
-            name: issueProfile.product_name,
-            rate: Number(issueProfile.unit_price_fils)
-          };
-          // A PLU is the production grouping key. Collapse historical price
-          // profiles for the same PLU, while keeping every saved rate for decoding.
-          const outputByPlu = new Map<string, RecipeProduct>();
-          for (const profile of outputProfiles) {
-            const code = String(profile.item_code);
-            if (!outputByPlu.has(code)) {
-              outputByPlu.set(code, {
-                code,
-                name: profile.product_name,
-                rate: Number(profile.unit_price_fils)
-              });
-            }
-          }
-          const outputs = [...outputByPlu.values()];
-          const products = [issue, ...outputs];
-          const priceVersions: Record<string, ProductionPriceVersion[]> = {};
-          for (const product of products) {
-            priceVersions[product.code] = profiles
-              .filter(item => String(item.item_code) === product.code && item.review_status === "validated" && Boolean(item.pattern_mode) && item.pattern_mode !== "unknown")
-              .map(item => ({
-                id: item.id,
-                unitPriceFils: Number(item.unit_price_fils),
-                weightStepGrams: Number(item.weight_step_grams),
-                roundingFils: Number(item.rounding_fils),
-                barcodePrefix: String(item.barcode_prefix || ""),
-                patternMode: String(item.pattern_mode || "unknown")
-              }));
-          }
-          return { id: row.id, name: row.name, issue, outputs, priceVersions };
-        }).filter((r): r is ProductionRecipe => Boolean(r));
+      const unavailableRecipes: string[] = [];
+      const built: ProductionRecipe[] = [];
+      for (const row of (recipeResult.data ?? []) as RecipeRow[]) {
+        const resolved = resolveRecipeProfiles(row, profiles);
+        if (!resolved.issue || resolved.errors.length) {
+          unavailableRecipes.push(row.name);
+          continue;
+        }
+        const toProduct = (profile: ProfileRow): RecipeProduct => ({
+          code: String(profile.item_code),
+          name: cleanRecipeProductName(profile.product_name),
+          rate: Number(profile.unit_price_fils)
+        });
+        const issue = toProduct(resolved.issue);
+        const outputs = resolved.outputs.map(toProduct);
+        const priceVersions: Record<string, ProductionPriceVersion[]> = {};
+        for (const product of [issue, ...outputs]) {
+          priceVersions[product.code] = recipePriceVersions(profiles, product.code);
+        }
+        built.push({ id: row.id, name: row.name, issue, outputs, priceVersions });
+      }
       // Keep explicitly saved recipes as the source of truth. When a validated
       // input profile has verified output profiles with the same product family,
       // expose any missing input/output combination as a derived recipe option.
@@ -245,9 +213,7 @@ export default function ProductionScreen() {
         .replace(/\s+minced$/i, "")
         .trim()
         .toLocaleLowerCase();
-      const verifiedProfiles = profiles.filter(profile =>
-        profile.review_status === "validated" && Boolean(profile.pattern_mode) && profile.pattern_mode !== "unknown"
-      );
+      const verifiedProfiles = profiles.filter(isProductionProfile);
       const outputProfilesByCode = new Map<string, ProfileRow[]>();
       for (const profile of verifiedProfiles) {
         if (!/(?:without\s+bone|minced)$/i.test(cleanProductName(profile.product_name))) continue;
@@ -290,16 +256,7 @@ export default function ProductionScreen() {
           };
           const priceVersions: Record<string, ProductionPriceVersion[]> = {};
           for (const code of [issueCode, outputCode]) {
-            priceVersions[code] = profiles
-              .filter(item => String(item.item_code) === code && item.review_status === "validated" && Boolean(item.pattern_mode) && item.pattern_mode !== "unknown")
-              .map(item => ({
-                id: item.id,
-                unitPriceFils: Number(item.unit_price_fils),
-                weightStepGrams: Number(item.weight_step_grams),
-                roundingFils: Number(item.rounding_fils),
-                barcodePrefix: String(item.barcode_prefix || ""),
-                patternMode: String(item.pattern_mode || "unknown")
-              }));
+            priceVersions[code] = recipePriceVersions(profiles, code);
           }
           derived.push({
             id: "profile-derived:" + issueProfile.id + ":" + outputProfile.id,
@@ -313,8 +270,13 @@ export default function ProductionScreen() {
       const allRecipes = [...built, ...derived];
       setRecipes(allRecipes);
       setSelectedId(current => allRecipes.some(r => r.id === current) ? current : "");
-      if (!allRecipes.length) setMessage("No verified production recipes found. Validate the input and output barcode profiles in Barcode Learning first.");
-      else if (derived.length) setMessage("Additional production options were loaded from verified Barcode Learning profiles. Your saved recipes and profiles were not changed.");
+      const notice = !allRecipes.length
+        ? "No verified production recipes found. Validate the input and output barcode profiles in Barcode Learning first."
+        : derived.length ? "Additional production options were loaded from verified Barcode Learning profiles." : "";
+      const unavailable = unavailableRecipes.length
+        ? unavailableRecipes.length + (unavailableRecipes.length === 1 ? " saved recipe needs" : " saved recipes need") + " review in Recipe Book before production: " + unavailableRecipes.join(", ") + "."
+        : "";
+      setMessage([notice, unavailable].filter(Boolean).join(" "));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load production recipes.");
     } finally {
