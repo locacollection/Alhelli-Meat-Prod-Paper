@@ -1,0 +1,126 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { learningPriceVerifier } from "../lib/barcode-learning-core.ts";
+const loader = registerHooks({resolve(s,c,next) {
+  return next(["./production-core","./barcode-learning-core"].includes(s) ? s+".ts" : s,c);
+}});
+const {indexRecipes,routeLabel,groupPapers} = await import("../lib/production-batch.ts");
+const {buildBatchHtml,buildProductionPaperPayload} = await import("../lib/production-paper.ts");
+loader.deregister();
+
+function recipe(name,input,minced,boneless) {
+  return {id:input,name,issue:{code:input,name:name+" With Bone"},
+    outputs:[{code:minced,name:name+" Minced"},{code:boneless,name:name+" Without Bone"}],
+    priceVersions:Object.fromEntries([input,minced,boneless].map(code => [code,[{
+      id:code,unitPriceFils:1000,weightStepGrams:1,roundingFils:1,
+      barcodePrefix:"96"+code,patternMode:"price5_verified"
+    }]]))};
+}
+const veal=recipe("Arabic Veal","5876","5061","5047");
+const beef=recipe("Pakistani Beef","6777","6780","6781");
+const third=recipe("Third","1111","2222","3333");
+const recipes=[veal,beef,third];
+const {owners}=indexRecipes(recipes);
+const details={productionDate:"2026-12-28",plant:"SEEF ARAD / DELI (Meat)",staffName:"",reference:""};
+function label(code,g,row,column=1) {
+  const raw="96"+code+learningPriceVerifier(g)+String(g).padStart(5,"0");
+  const sum=[...raw].reduce((a,b,i)=>a+Number(b)*(i%2?3:1),0);
+  const barcode=raw+(10-sum%10)%10;
+  const hit=routeLabel(barcode,owners);
+  assert.ok(hit.recipe,hit.error);
+  return {id:column+"-"+row,barcode,recipeId:hit.recipe.id,fromPhoto:true,sheetId:"mixed",sheetColumn:column,
+    sheetRow:row,confirmed:true,weight:(g/1000).toFixed(3),unit:"1.000",printed:(g/1000).toFixed(3),
+    kind:code===hit.recipe.issue.code?"input":"normal"};
+}
+const labels=[label("5876",84755,1),label("5061",66735,2),label("5047",11905,3),
+  label("6777",16675,4),label("6780",10295,5),label("6781",5635,6)];
+const papers=groupPapers(recipes,labels).filter(p=>p.entries.length);
+test("mixed sheet yields two independent cloud rows and A4 forms with all cuts accounted for",()=>{
+  assert.equal(papers.length,2);
+  const rows=papers.map(p=>buildProductionPaperPayload(p.entries,p.recipe,p.totals,details,"test"));
+  assert.deepEqual(rows.map(r=>r.wastage_weight_grams),[6115,745]);
+  assert.deepEqual(rows.map(r=>r.label_details.map(l=>l.product_code)),[["5876","5061","5047"],["6777","6780","6781"]]);
+  const html=buildBatchHtml(papers,{...details,staffName:"A < B"});
+  const parts=html.split("<section>");
+  assert.equal(parts.length,3);
+  assert.match(parts[1],/الحلي/);
+  assert.match(parts[1],/A &lt; B/);
+  assert.doesNotMatch(parts[1],/Pakistani/);
+  assert.doesNotMatch(parts[2],/Arabic Veal/);
+});
+test("third paper and repeated identical stickers remain distinct",()=>{
+  const all=groupPapers(recipes,[...labels,label("1111",1000,1,2),label("2222",500,2,2),label("2222",500,3,2)]);
+  assert.ok(all.every(p=>p.ready));
+  assert.equal(all[2].totals.finishedGrams,1000);
+  assert.equal(buildBatchHtml(all,details).split("<section>").length,4);
+});
+test("shared PLUs, invalid checksums and intervening labels cannot create false pairs",()=>{
+  const shared=indexRecipes([veal,{...third,outputs:veal.outputs}]);
+  assert.ok(!shared.owners.has("5061"));
+  assert.ok(routeLabel(labels[0].barcode.slice(0,12)+"X",owners).error);
+  assert.ok(!groupPapers(recipes,[labels[0],labels[2]])[0].ready);
+  assert.ok(!groupPapers(recipes,[labels[0],{...labels[1],sheetColumn:2}])[0].ready);
+  assert.ok(!groupPapers(recipes,[...labels,label("6781",1000,7)])[1].ready);
+});
+export const preview=buildBatchHtml(papers,details);
+
+import {chickenItems,chickenBundling,chickenSamples} from "../lib/recipe-profiles.ts";
+import {checkLearningSample,analyzeLearning} from "../lib/barcode-learning-core.ts";
+const {inferOcrValues} = await import("../lib/production-core.ts");
+const profiles=chickenItems.map(({code,name})=>({
+  id:code,item_code:code,product_name:name,review_status:"validated",archived_at:null,
+  price_version:1,unit_price_fils:3750,weight_step_grams:5,rounding_fils:5,
+  barcode_prefix:"96"+code,pattern_mode:"price5_verified"
+}));
+const chicken=chickenBundling(profiles);
+const chickenLabels=chickenSamples.map(({barcode},i)=>{
+  const inferred=inferOcrValues(barcode,chicken,"");
+  return {barcode,id:"c"+i,recipeId:chicken.id,sheetId:"mixed",sheetColumn:3,sheetRow:i+1,
+    confirmed:inferred.matched,kind:"normal",...inferred};
+});
+const [grn]=groupPapers([chicken],chickenLabels);
+export const chickenPreview=buildBatchHtml([grn],{...details,productionDate:"2026-12-16",plant:"SEEF ARAD / MEAT"});
+
+test("three real stickers pass learning checks, one sample alone cannot validate",()=>{
+  chickenSamples.forEach((sample,i)=>{
+    assert.equal(checkLearningSample(sample,profiles[i]).ok,true);
+    assert.notEqual(analyzeLearning([sample],profiles[i]).status,"validated");
+  });
+  assert.equal(chickenBundling(profiles.map(p=>({...p,review_status:"collecting"}))),null);
+  const partial=chickenBundling([{...profiles[0],archived_at:"2026-12-28"},profiles[1]]);
+  assert.deepEqual(partial.outputs.map(p=>p.code),["6544"]);
+  assert.ok(routeLabel(chickenLabels[0].barcode,indexRecipes([partial]).owners).error);
+});
+test("one GRN form for three PLUs without issue, wastage or pairing",()=>{
+  assert.ok(grn.ready);
+  assert.deepEqual(grn.totals.outputGrams,{"5671":3795,"6544":2025,"5244":1830});
+  assert.equal(grn.totals.finishedGrams,7650);
+  assert.equal(grn.totals.finishedValueFils,28690);
+  assert.equal(grn.totals.batches,0);
+  assert.doesNotMatch(chickenPreview,/Recipe Issue|Wastage/);
+  assert.match(chickenPreview,/Item Code/);
+  const saved=buildProductionPaperPayload(grn.entries,chicken,grn.totals,details,"test");
+  assert.equal(saved.label_details.length,3);
+  assert.ok(saved.label_details.every(l=>l.recipe.mode==="grn-only" && l.recipe.issue===null && l.source==="normal"));
+});
+test("mixed sheet preserves meat pair and adds distinct stickers with identical EAN",()=>{
+  const batch=[beef,veal,chicken];
+  const [b,v,c]=groupPapers(batch,[...labels,...chickenLabels,{...chickenLabels[0],id:"more",sheetRow:4}]);
+  assert.ok([b,v,c].every(p=>p.ready));
+  assert.equal(c.counts["5671"],2);
+  assert.equal(c.totals.outputGrams["5671"],7590);
+  assert.equal(b.totals.wastageGrams,745);
+  assert.equal(v.totals.wastageGrams,6115);
+  const html=buildBatchHtml([b,v,c],details);
+  assert.equal(html.split("<section>").length,4);
+  assert.equal(html.split(">5671<").length,2);
+  assert.equal(html.split("Recipe Issue").length,3);
+  assert.equal(groupPapers(batch,labels).filter(g=>g.entries.length).length,2);
+});
+test("no unconfirmed, incorrect or archived chicken weight can finalize",()=>{
+  const entry=chickenLabels[0];
+  for (const update of [{confirmed:false},{weight:"3.790"},{barcode:"9656717142308"}])
+    assert.equal(groupPapers([chicken],[{...entry,...update}])[0].ready,false);
+  assert.equal(groupPapers([chickenBundling(profiles.slice(1))],[entry])[0].ready,false);
+});

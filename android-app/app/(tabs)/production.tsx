@@ -15,13 +15,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import {
-  calculateProduction, decodeBarcode, formatKg, formatMoney, inferManualValues, inferOcrValues, inferOutputValues, verifyProductionLabel,
+  decodeBarcode, formatKg, formatMoney, inferManualValues, inferOcrValues, inferOutputValues, verifyProductionLabel,
   type LabelEntry, type ProductionPriceVersion, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import { colors, radius, spacing, type } from "../../theme";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
-import { buildProductionPaperHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
-import { cleanRecipeProductName, isProductionProfile, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../../lib/recipe-profiles";
+import { groupPapers, indexRecipes, routeLabel } from "../../lib/production-batch";
+import { buildBatchHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
+import { chickenBundling, chickenId, chickenItems, cleanRecipeProductName, isProductionProfile, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../../lib/recipe-profiles";
 
 type ProfileRow = RecipeProfile;
 type RecipeRow = {
@@ -93,7 +94,9 @@ export default function ProductionScreen() {
   const [printed, setPrinted] = useState("");
   const [entryKind, setEntryKind] = useState<"normal" | "input">("normal");
   const [batchId, setBatchId] = useState("Input batch 1");
-  const [entries, setEntries] = useState<LabelEntry[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [allEntries, setEntries] = useState<LabelEntry[]>([]);
   const [labelView, setLabelView] = useState<"review" | "unconfirmed" | "confirmed">("review");
   const [nextId, setNextId] = useState(1);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -105,11 +108,15 @@ export default function ProductionScreen() {
   const [savedPaperId, setSavedPaperId] = useState<string | null>(null);
   const [editModalVisible, setEditModalVisible] = useState(false);
 
-  const selectedRecipe = recipes.find(r => r.id === selectedId) ?? null;
-  const totals = useMemo(
-    () => selectedRecipe ? calculateProduction(entries, selectedRecipe) : null,
-    [entries, selectedRecipe]
-  );
+  const chosen = useMemo(() => recipes.filter(r => selectedIds.includes(r.id)), [recipes, selectedIds]);
+  const { owners, conflicts } = useMemo(() => indexRecipes(chosen), [chosen]);
+  const available = chosen.length === selectedIds.length && !conflicts.length;
+  const groups = useMemo(() => groupPapers(chosen, allEntries), [chosen, allEntries]);
+  const papers = groups.filter(group => group.entries.length);
+  const active = available ? groups.find(group => group.recipe.id === selectedId) : undefined;
+  const selectedRecipe = active?.recipe;
+  const entries = active?.entries ?? [];
+  const totals = active?.totals;
   const labelGroups = useMemo(() => {
     const confirmed = entries.filter(entry => entry.confirmed);
     const unconfirmed = entries.filter(entry => !entry.confirmed && !entry.reviewReason && !entry.weight && !entry.unit && !entry.printed);
@@ -161,11 +168,11 @@ export default function ProductionScreen() {
     return () => pulse.stop();
   }, [scanStage?.activeBounds, sheetMaskAnim]);
 
-  const loadRecipes = useCallback(async () => {
+  const loadRecipes = useCallback(async (startBatch = false) => {
     const request = ++recipeLoadRequest.current;
     if (!supabase || !session?.user) {
       setRecipes([]);
-      setSelectedId("");
+      setEntries([]); setSavedPaperId(null); setSelectedId(""); setSelectedIds([]); setExcluded([]);
       setLoading(false);
       return;
     }
@@ -226,7 +233,7 @@ export default function ProductionScreen() {
         outputProfilesByCode.set(String(profile.item_code), group);
       }
       const coveredPairs = new Set(built.flatMap(recipe =>
-        recipe.outputs.map(output => recipe.issue.code + ":" + output.code)
+        recipe.outputs.map(output => recipe.issue?.code + ":" + output.code)
       ));
       const derived: ProductionRecipe[] = [];
       const inputProfilesByCode = new Map<string, ProfileRow[]>();
@@ -270,7 +277,9 @@ export default function ProductionScreen() {
           });
         }
       }
-      const allRecipes = [...built, ...derived];
+      const chicken = chickenBundling(profiles);
+      const allRecipes = [...built, ...derived, ...(chicken ? [chicken] : [])];
+      if (startBatch && chicken) setSelectedIds([chickenId]);
       setRecipes(allRecipes);
       // Keep the draft's selection even if archiving makes it temporarily unavailable.
       // It can resume after an active verified price is restored.
@@ -300,20 +309,22 @@ export default function ProductionScreen() {
   // Keep all draft labels but move stale confirmations back to review.
   useEffect(() => {
     if (loading || !selectedRecipe || savedPaperId) return;
-    const activeIds = new Set(Object.values(selectedRecipe.priceVersions).flat().map(version => version.id));
+    const byId = new Map(chosen.map(recipe => [recipe.id, recipe]));
     setEntries(current => {
       let changed = false;
       const next = current.map(entry => {
         if (!entry.confirmed) return entry;
-        const verified = verifyProductionLabel(entry, selectedRecipe);
-        const archivedMatch = Boolean(entry.matchedProfileId && !activeIds.has(entry.matchedProfileId));
+        const recipe = byId.get(entry.recipeId ?? "");
+        if (!recipe) return entry;
+        const verified = verifyProductionLabel(entry, recipe);
+        const archivedMatch = Boolean(entry.matchedProfileId && verified.ok && entry.matchedProfileId !== verified.profileId);
         if (verified.ok && !archivedMatch) return entry;
         changed = true;
         return { ...entry, confirmed: false, autoConfirmed: false, reviewReason: "Active prices changed. Check the printed label and confirm it against the active price." };
       });
       return changed ? next : current;
     });
-  }, [loading, selectedRecipe, savedPaperId]);
+  }, [loading, selectedRecipe, chosen, savedPaperId]);
 
   useEffect(() => {
     if (!cameraOpen) { scanLineY.stopAnimation(); scanLineY.setValue(0); return; }
@@ -363,7 +374,7 @@ export default function ProductionScreen() {
       let id = nextId;
       const additions: LabelEntry[] = [];
       let imageBarcodeCount = 0;
-      let invalidRecipeLabels = 0;
+      const rejected: string[] = [];
       const scanSessionId = String(Date.now());
       for (let index = 0; index < assets.length; index++) {
         const asset = assets[index];
@@ -393,29 +404,35 @@ export default function ProductionScreen() {
           undefined,
           Number(asset.exif?.Orientation ?? 1)
         );
-        const decoded = detected.map(item => ({ ...item, result: decodeBarcode(item.barcode, selectedRecipe) }));
+        const decoded = detected.map(item => ({ ...item, result: routeLabel(item.barcode, owners) }));
         imageBarcodeCount += detected.length;
         const sheetId = "Sheet " + scanSessionId + "-" + (index + 1);
         for (const item of decoded) {
           if ("error" in item.result) {
-            invalidRecipeLabels++;
+            const chicken = chickenItems.find(product => product.code === item.barcode.slice(2, 6));
+            rejected.push(item.barcode + " · " + (chicken && !owners.has(chicken.code)
+              ? chicken.name + " — check selection and verified price in Barcode Learning."
+              : item.result.error));
             continue;
           }
-          const isInput = item.result.code === selectedRecipe.issue.code;
-          const singleSavedVersion = (selectedRecipe.priceVersions[item.result.code] ?? []).length === 1;
-          const detectedValues = inferOcrValues(item.barcode, selectedRecipe, item.ocrText || "");
+          const recipe = item.result.recipe;
+          const isInput = item.result.code === recipe.issue?.code;
+          const singleSavedVersion = (recipe.priceVersions[item.result.code] ?? []).length === 1;
+          const detectedValues = inferOcrValues(item.barcode, recipe, item.ocrText || "");
           const matched = detectedValues.matched && Boolean(detectedValues.weight && detectedValues.unit && detectedValues.printed);
-          const autoConfirmed = singleSavedVersion && matched;
+          const autoConfirmed = singleSavedVersion && matched && (recipe.issue !== null || !detectedValues.reason);
           const requiresReview = !matched || Boolean(detectedValues.reason);
           additions.push({
-            id: String(id++),
+            id: String(id++), recipeId: recipe.id, fromPhoto: true,
             barcode: item.barcode,
             weight: detectedValues.weight,
             unit: detectedValues.unit,
             printed: detectedValues.printed,
             matchedProfileId: detectedValues.profileId || undefined,
             ocrText: item.ocrText,
-            reviewReason: requiresReview ? detectedValues.reason || "Please review the barcode-based calculation." : undefined,
+            reviewReason: requiresReview ? (!recipe.issue && matched
+              ? "Check the sticker against the calculated chicken quantity before confirming."
+              : detectedValues.reason || "Please review the barcode-based calculation.") : undefined,
             autoConfirmed,
             kind: isInput ? "input" : "normal",
             sheetId,
@@ -428,12 +445,14 @@ export default function ProductionScreen() {
           });
         }
       }
+      if (rejected.length) setExcluded(current => current.concat(rejected));
       if (!additions.length) {
         setMessage(imageBarcodeCount
-          ? "Found " + imageBarcodeCount + " barcode(s), but none matched the selected recipe. " + invalidRecipeLabels + " label(s) were skipped because their PLUs are not in this recipe."
+          ? "Found " + imageBarcodeCount + " barcode(s), but none matched the selection. " + rejected.length + " label(s) were skipped because their PLUs are not in this recipe."
           : "No EAN-13 barcodes were detected in the selected photos. Try rotating or cropping the images, then scan again.");
         return;
       }
+      setSelectedId(additions[0].recipeId ?? selectedId);
       setEntries(current => [...current, ...additions]);
       setLabelView("review");
       setNextId(id);
@@ -441,8 +460,8 @@ export default function ProductionScreen() {
       const needsEditing = additions.filter(item => !item.confirmed).length;
       const inputCount = additions.filter(item => item.kind === "input").length;
       setMessage(additions.length + " recipe label(s) detected across " + assets.length + " photo(s), scanned column-by-column from top to bottom." +
-        (inputCount ? " " + inputCount + " input label(s) detected. Each needs a matching output label below it in the same column." : "") +
-        (invalidRecipeLabels ? " " + invalidRecipeLabels + " barcode(s) did not belong to this recipe and were skipped." : "") +
+        (inputCount ? " " + inputCount + " input label(s) detected. Each input needs a matching output below it in the same column." : "") +
+        (rejected.length ? " " + rejected.length + " barcode(s) need an exclusion check." : "") +
         (needsEditing ? " " + needsEditing + " label(s) moved to Under Review because label values did not verify against the barcode." : " All detected labels were verified and confirmed."));
     } catch (error) {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
@@ -575,21 +594,33 @@ export default function ProductionScreen() {
     setEditingId(null);
   }
 
+  function startProduction(chickenOnly: boolean) {
+    setEntries([]); setNextId(1); setExcluded([]); setSavedPaperId(null);
+    setMessage(""); resetLabelFields(); setEntryKind("normal"); setWorkStage("details");
+    const direct = chickenOnly && recipes.some(recipe => recipe.id === chickenId);
+    setSelectedId(direct ? chickenId : "");
+    setSelectedIds(direct ? [chickenId] : []);
+    setProductionStep(direct ? "work" : "recipe");
+    void loadRecipes(!direct);
+  }
+
   function addLabel() {
     if (!selectedRecipe) return;
-    const decoded = decodeBarcode(barcode, selectedRecipe);
+    const decoded = routeLabel(barcode, owners);
     if ("error" in decoded) { setMessage(decoded.error); return; }
-    const isInput = decoded.code === selectedRecipe.issue.code;
-    const singleSavedVersion = (selectedRecipe.priceVersions[decoded.code] ?? []).length === 1;
-    const inferred = inferOutputValues(decoded.barcode, selectedRecipe);
+    const recipe = decoded.recipe;
+    setSelectedId(recipe.id);
+    const isInput = decoded.code === recipe.issue?.code;
+    const singleSavedVersion = (recipe.priceVersions[decoded.code] ?? []).length === 1;
+    const inferred = inferOutputValues(decoded.barcode, recipe);
     const matched = Boolean(inferred.weight && inferred.unit && inferred.printed);
     const autoConfirmed = singleSavedVersion && matched;
     const entry: LabelEntry = {
-      id: String(nextId),
+      id: String(nextId), recipeId: recipe.id,
       barcode: decoded.barcode,
       ...inferred,
       kind: isInput ? "input" : "normal",
-      sheetId: batchId.trim() || "Manual entry",
+      sheetId: (batchId.trim() || "Manual entry") + "-" + (recipe.issue?.code ?? recipe.id),
       sheetColumn: 1,
       sheetRow: nextId,
       sheetY: nextId,
@@ -673,17 +704,17 @@ export default function ProductionScreen() {
     // Persist the freshly decoded barcode values before confirming. This also
     // repairs stale values already present in an older in-progress paper.
     setEntries(current => current.map(item => item.id === entry.id
-      ? { ...item, weight: formatKg(validation.grams), unit: formatMoney(validation.unit), printed: formatMoney(validation.printed), matchedProfileId: validation.profileId, kind: validation.code === selectedRecipe.issue.code ? "input" : "normal", confirmed: true, autoConfirmed: false, reviewReason: undefined }
+      ? { ...item, weight: formatKg(validation.grams), unit: formatMoney(validation.unit), printed: formatMoney(validation.printed), matchedProfileId: validation.profileId, kind: validation.code === selectedRecipe.issue?.code ? "input" : "normal", confirmed: true, autoConfirmed: false, reviewReason: undefined }
       : item));
     setSavedPaperId(null);
     setMessage("Weight, unit price and total were written automatically from the barcode's encoded total price. Label confirmed.");
   }
 
   function clearPaper() {
-    Alert.alert("Start a new production paper?", "All labels entered in this unsaved paper will be cleared.", [
+    Alert.alert("Clear this entire batch?", "This clears labels for every selected recipe. Saved papers stay in your account.", [
       { text: "Cancel", style: "cancel" },
       { text: "Clear", style: "destructive", onPress: () => {
-        setEntries([]); setMessage(""); setNextId(1); setSavedPaperId(null);
+        setEntries([]); setExcluded([]); setMessage(""); setNextId(1); setSavedPaperId(null);
       }}
     ]);
   }
@@ -694,26 +725,24 @@ export default function ProductionScreen() {
     staffName: paperStaff,
     reference: paperReference
   };
-  const canFinalize = Boolean(
-    selectedRecipe && totals && entries.length > 0 &&
-    totals.pending === 0 && totals.errors.length === 0 &&
-    totals.finishedGrams > 0
-  );
+  const canFinalize = available && !excluded.length && papers.length > 0 &&
+    papers.every(group => group.ready) &&
+    papers.reduce((count, group) => count + group.entries.length, 0) === allEntries.length;
+
+  function payloads(ownerId: string) {
+    return papers.map(group => buildProductionPaperPayload(group.entries, group.recipe, group.totals, paperDetails, ownerId));
+  }
 
   async function saveProductionPaper() {
-    if (!selectedRecipe || !totals || !session?.user || !supabase || savingPaper || savedPaperId) return;
+    if (!canFinalize || !session?.user || !supabase || savingPaper || savedPaperId) return;
     setSavingPaper(true);
     setMessage("Saving production paper to your staff account…");
     try {
-      const payload = buildProductionPaperPayload(entries, selectedRecipe, totals, paperDetails, session.user.id);
-      const { data, error } = await supabase
-        .from("meat_production_papers")
-        .insert(payload)
-        .select("id")
-        .single();
-      if (error) throw error;
-      setSavedPaperId(data.id);
-      setMessage("Production paper saved successfully to your account.");
+      const { data, error } = await supabase.from("meat_production_papers")
+        .insert(payloads(session.user.id)).select("id");
+      if (error) throw new Error(error.message);
+      setSavedPaperId(data?.map(row => row.id).join(",") || "saved");
+      setMessage(papers.length + " production paper(s) saved.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save the production paper.");
     } finally {
@@ -724,9 +753,9 @@ export default function ProductionScreen() {
   async function exportProductionPdf() {
     if (!selectedRecipe || !totals || !session?.user || !canFinalize) return;
     try {
-      buildProductionPaperPayload(entries, selectedRecipe, totals, paperDetails, session.user.id);
-      const html = buildProductionPaperHtml(selectedRecipe, totals, paperDetails);
-      const file = await Print.printToFileAsync({ html });
+      payloads(session.user.id);
+      const html = buildBatchHtml(papers, paperDetails);
+      const file = await Print.printToFileAsync({ html, width: 595, height: 842 });
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(file.uri, {
           mimeType: "application/pdf",
@@ -742,7 +771,7 @@ export default function ProductionScreen() {
   }
 
   const editingEntry = entries.find(item => item.id === editingId) ?? null;
-  const issueName = selectedRecipe?.issue.name ?? "Recipe input";
+  const issueName = selectedRecipe?.issue?.name ?? "Recipe input";
   const finishedText = selectedRecipe
     ? selectedRecipe.outputs.map(p => p.name + ": " + formatKg(totals?.outputGrams[p.code] ?? 0) + " kg").join("\n")
     : "";
@@ -784,11 +813,12 @@ export default function ProductionScreen() {
               <View style={styles.panel}>
                 <View style={styles.homeHeroIcon}><Ionicons name="document-text-outline" size={28} color={colors.green} /></View>
                 <Text style={styles.sectionTitle}>Ready to start production?</Text>
-                <Text style={styles.body}>Create a new paper, choose the recipe, then scan a sheet or enter barcodes. Nothing is preselected.</Text>
-                <Pressable style={styles.primaryButton} onPress={() => {
-                  setEntries([]); setNextId(1); setSelectedId(""); setSavedPaperId(null); setMessage(""); setProductionStep("recipe"); void loadRecipes();
-                }}>
+                <Text style={styles.body}>Select recipes, scan a mixed sheet and save a separate paper for each recipe.</Text>
+                <Pressable style={styles.primaryButton} onPress={() => startProduction(false)}>
                   <Ionicons name="add-circle-outline" size={19} color="#fff" /><Text style={styles.primaryText}>Create production paper</Text>
+                </Pressable>
+                <Pressable style={styles.historyButton} onPress={() => startProduction(true)}>
+                  <Ionicons name="list-outline" size={18} color={colors.green} /><Text style={styles.historyButtonText}>Chicken GRN only</Text>
                 </Pressable>
                 <Pressable style={styles.historyButton} onPress={() => router.push("/production-history" as any)}>
                   <Ionicons name="time-outline" size={18} color={colors.green} /><Text style={styles.historyButtonText}>View saved production papers</Text>
@@ -798,27 +828,53 @@ export default function ProductionScreen() {
                 </Pressable>
               </View>
             )}
+            {savingPaper && <ActivityIndicator color={colors.green} />}
             {productionStep === "recipe" && (
               <View style={styles.panel}>
                 <View style={styles.panelHeader}>
-                  <Pressable onPress={() => setProductionStep("home")} style={styles.backStep}><Ionicons name="arrow-back" size={18} color={colors.green} /><Text style={styles.historyButtonText}>Back</Text></Pressable>
+                  <Pressable onPress={() => {
+                    if (allEntries.length && !savedPaperId) Alert.alert("Discard draft?", "All unsaved labels will be cleared.", [
+                      {text:"Cancel",style:"cancel"}, {text:"Discard",style:"destructive",onPress:() => { setEntries([]); setProductionStep("home"); }}
+                    ]);
+                    else setProductionStep("home");
+                  }} style={styles.backStep}><Ionicons name="arrow-back" size={18} color={colors.green} /><Text style={styles.historyButtonText}>Back</Text></Pressable>
                   <Pressable onPress={() => void loadRecipes()} hitSlop={10}><Ionicons name="refresh" size={19} color={colors.green} /></Pressable>
                 </View>
-                <Text style={styles.sectionTitle}>Select a recipe</Text>
-                <Text style={styles.body}>Choose the production recipe for this paper. You can change it before scanning any labels.</Text>
+                <Text style={styles.sectionTitle}>Select recipes</Text>
+                <Text style={styles.body}>Choose one or more recipes. One photo can fill several papers. Only recipes with labels will print.</Text>
+                {!loading && <View style={styles.recipeOption}>
+                  <View style={{flex:1}}>
+                    <Text style={styles.recipeName}>Chicken GRN only</Text>
+                    <Text style={styles.recipeMeta}>Keep Chicken selected for mixed sheets or select it alone. A paper is created only for scanned products.</Text>
+                    {chickenItems.map(item => <Text key={item.code} style={styles.recipeMeta}>{item.code} · {item.name} · {recipes.some(r => r.id === chickenId && r.outputs.some(o => o.code === item.code)) ? "Verified" : "Train or restore price"}</Text>)}
+                    <Pressable style={styles.historyButton} onPress={() => router.push("/(tabs)/learning" as any)}><Text style={styles.historyButtonText}>Barcode Learning → Create → Chicken presets</Text></Pressable>
+                  </View>
+                </View>}
                 {loading ? <ActivityIndicator color={colors.green} /> : recipes.length ? (
                   <View style={styles.recipeList}>
                     {recipes.map(recipe => (
                       <Pressable key={recipe.id} onPress={() => {
-                        setSelectedId(recipe.id); setEntries([]); setMessage(""); setSavedPaperId(null); setWorkStage("details"); setProductionStep("work");
+                        setSelectedIds(ids => ids.includes(recipe.id) ? ids.filter(id => id !== recipe.id) : [...ids, recipe.id]);
                       }} style={styles.recipeOption}>
                         <View style={{ flex: 1 }}>
                           <Text style={styles.recipeName}>{recipe.name}</Text>
-                          <Text style={styles.recipeMeta}>Input: {recipe.issue.name} · Outputs: {recipe.outputs.map(p => p.name).join(", ")}</Text>
+                          <Text style={styles.recipeMeta}>{recipe.issue ? "Input: " + recipe.issue.name : "No input or waste"} · Outputs: {recipe.outputs.map(p => p.name).join(", ")}</Text>
                         </View>
-                        <Ionicons name="chevron-forward" size={19} color={colors.green} />
+                        <Ionicons name={selectedIds.includes(recipe.id) ? "checkbox" : "square-outline"} size={19} color={colors.green} />
                       </Pressable>
                     ))}
+                    {!!conflicts.length && <Text style={styles.errorText}>Shared PLU {conflicts.join(", ")}. Select only one recipe for each shared product.</Text>}
+                    {!available && !conflicts.length && <Pressable onPress={() => setSelectedIds(chosen.map(r => r.id))}><Text style={styles.errorText}>Remove unavailable selections</Text></Pressable>}
+                    <Pressable disabled={!available || !chosen.length} style={[styles.primaryButton, (!available || !chosen.length) && styles.actionDisabled]} onPress={() => {
+                      const start = () => {
+                        setSelectedId(chosen[0].id); setEntries([]); setExcluded([]); setNextId(1); resetLabelFields();
+                        setMessage(""); setSavedPaperId(null); setWorkStage("details"); setProductionStep("work");
+                      };
+                      if (allEntries.length && !savedPaperId) Alert.alert("Replace draft?", "This clears all labels in this batch.", [
+                        {text:"Cancel",style:"cancel"}, {text:"Replace",style:"destructive",onPress:start}
+                      ]);
+                      else start();
+                    }}><Text style={styles.primaryText}>Continue · {chosen.length} selected</Text></Pressable>
                   </View>
                 ) : (
                   <View style={styles.emptyRecipe}>
@@ -844,17 +900,32 @@ export default function ProductionScreen() {
                 <Pressable onPress={() => setProductionStep("recipe")} style={styles.historyButton}><Text style={styles.historyButtonText}>Choose another recipe</Text></Pressable>
               </View>
             )}
-            {productionStep === "work" && !loading && selectedRecipe && (
+            {productionStep === "work" && !loading && selectedRecipe && !savingPaper && (
               <>
                 <View style={styles.panel}>
                   <View style={styles.panelHeader}>
                     <Text style={styles.sectionTitle}>Selected recipe</Text>
-                    <Pressable onPress={() => { setWorkStage("details"); setProductionStep("recipe"); }} accessibilityRole="button" accessibilityLabel="Change selected recipe">
+                    <Pressable onPress={() => { setProductionStep("recipe"); }} accessibilityRole="button" accessibilityLabel="Change selected recipe">
                       <Text style={styles.historyButtonText}>Change recipe</Text>
                     </Pressable>
                   </View>
+                  {groups.length > 1 && groups.map(group => (
+                    <Pressable key={group.recipe.id} style={styles.recipeOption} onPress={() => { setSelectedId(group.recipe.id); setLabelView("review"); }}>
+                      <Ionicons name={group.recipe.id === selectedId ? "radio-button-on" : "radio-button-off"} size={18} color={colors.green}/>
+                      <View style={{flex:1}}>
+                        <Text style={styles.recipeName}>{group.recipe.name}</Text>
+                        <Text style={styles.recipeMeta}>{group.entries.length} labels · {!group.entries.length ? "No paper" : group.ready ? "Ready" : "Check labels"}</Text>
+                      </View>
+                    </Pressable>
+                  ))}
+                  {!!excluded.length && <View>
+                    <Text style={styles.errorText}>Unmatched labels excluded from totals</Text>
+                    {excluded.map((value,i) => <Text style={styles.body} key={i}>{value}</Text>)}
+                    <Pressable style={styles.historyButton} onPress={() => setExcluded([])}><Text style={styles.historyButtonText}>I checked these labels. Exclude them.</Text></Pressable>
+                  </View>}
                   <Text style={styles.recipeName}>{selectedRecipe.name}</Text>
-                  <Text style={styles.recipeMeta}>Input: {selectedRecipe.issue.name} · PLU {selectedRecipe.issue.code} · {(selectedRecipe.priceVersions[selectedRecipe.issue.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>
+                  {!selectedRecipe.issue && <Text style={styles.body}>One GRN paper · totals by PLU · no input or wastage</Text>}
+                  {selectedRecipe.issue && <Text style={styles.recipeMeta}>Input: {selectedRecipe.issue.name} · PLU {selectedRecipe.issue.code} · {(selectedRecipe.priceVersions[selectedRecipe.issue.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>}
                   {selectedRecipe.outputs.map(output => (
                     <Text key={output.code} style={styles.recipeMeta}>Output: {output.name} · PLU {output.code} · {(selectedRecipe.priceVersions[output.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>
                   ))}
@@ -868,7 +939,7 @@ export default function ProductionScreen() {
                     { key: "review" as const, number: "03", label: "Check" },
                     { key: "summary" as const, number: "04", label: "Finish" }
                   ]).map((step, index) => (
-                    <Pressable key={step.key} onPress={() => setWorkStage(step.key)} style={[styles.workflowStep, workStage === step.key && styles.workflowStepActive, index < 3 && styles.workflowStepDivider]}>
+                    <Pressable key={step.key} disabled={!!savedPaperId && step.key !== "summary"} onPress={() => setWorkStage(step.key)} style={[styles.workflowStep, workStage === step.key && styles.workflowStepActive, index < 3 && styles.workflowStepDivider]}>
                       <Text style={[styles.workflowNumber, workStage === step.key && styles.workflowTextActive]}>{step.number}</Text>
                       <Text style={[styles.workflowLabel, workStage === step.key && styles.workflowTextActive]}>{step.label}</Text>
                     </Pressable>
@@ -879,7 +950,7 @@ export default function ProductionScreen() {
                 <View style={styles.panel}>
                   <Text style={styles.sectionTitle}>Production paper details</Text>
                   <TextInput style={styles.input} value={paperDate} onChangeText={value => { setPaperDate(value); setSavedPaperId(null); }} placeholder="Production date (YYYY-MM-DD)" placeholderTextColor={colors.muted} />
-                  <TextInput style={styles.input} value={paperPlant} onChangeText={value => { setPaperPlant(value); setSavedPaperId(null); }} placeholder="Plant / location" placeholderTextColor={colors.muted} />
+                  <TextInput style={styles.input} value={paperPlant} onChangeText={value => { setPaperPlant(value); setSavedPaperId(null); }} placeholder="Plant / Section" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperStaff} onChangeText={value => { setPaperStaff(value); setSavedPaperId(null); }} placeholder="Staff name" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperReference} onChangeText={value => { setPaperReference(value); setSavedPaperId(null); }} placeholder="Document reference (optional)" placeholderTextColor={colors.muted} />
                   <Pressable style={styles.stageContinue} onPress={() => setWorkStage("scan")}><Text style={styles.stageContinueText}>Continue to label intake</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
@@ -889,16 +960,18 @@ export default function ProductionScreen() {
                 {workStage === "scan" && (
                 <View style={styles.panel}>
                   <Text style={styles.sectionTitle}>Scan sheets or add barcodes</Text>
-                  <Text style={styles.body}>Scan a full sheet to detect and crop every recipe label, including the input product. Labels are read column-by-column from top to bottom. An input pairs only with the first recipe output label below it in the same column; empty gaps are allowed. Other output labels remain standalone.</Text>
-                  <Text style={styles.manualEntryTitle}>Add a barcode manually</Text>\n                  <View style={styles.sourceRow}>
+                  {!selectedRecipe.issue ? <Text style={styles.body}>Photograph the stickers together or scan them individually. Each sticker counts once. Check the number per PLU before saving.</Text> :
+                  <Text style={styles.body}>Scan a full sheet to detect and crop every recipe label, including the input product. Labels are read column-by-column from top to bottom. An input pairs only with the first recipe output label below it in the same column; empty gaps are allowed. Other output labels remain standalone.</Text>}
+                  <Text style={styles.manualEntryTitle}>Add a barcode manually</Text>
+                  {selectedRecipe.issue && <View style={styles.sourceRow}>
                     <Pressable onPress={() => setEntryKind("normal")} style={[styles.sourceButton, entryKind === "normal" && styles.sourceActive]}>
                       <Text style={[styles.sourceText, entryKind === "normal" && styles.sourceTextActive]}>Normal output</Text>
                     </Pressable>
                     <Pressable onPress={() => setEntryKind("input")} style={[styles.sourceButton, entryKind === "input" && styles.sourceActive]}>
                       <Text style={[styles.sourceText, entryKind === "input" && styles.sourceTextActive]}>Input batch</Text>
                     </Pressable>
-                  </View>
-                  {entryKind === "input" && (
+                  </View>}
+                  {selectedRecipe.issue && entryKind === "input" && (
                     <TextInput style={styles.input} value={batchId} onChangeText={setBatchId} placeholder="Input batch reference" placeholderTextColor={colors.muted} />
                   )}
                   <View style={styles.barcodeRow}>
@@ -923,40 +996,46 @@ export default function ProductionScreen() {
                     <Text style={styles.primaryText}>Add label for review</Text>
                   </Pressable>
                   <Text style={styles.helper}>For both input and output labels, Production Paper calculates weight, unit price and total from the EAN-13 barcode and all saved price versions for that PLU. This is especially important when an input PLU has multiple saved prices. A label can be confirmed only when exactly one price version and weight match. You can edit a detected value to correct it, but confirmation is blocked unless it matches the barcode-derived result exactly.</Text>
-                  <View style={styles.intakeFooter}><Text style={styles.intakeCount}>{entries.length} label(s) collected</Text><Pressable style={styles.stageContinue} onPress={() => setWorkStage("review")}><Text style={styles.stageContinueText}>Review collected labels</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable></View>
+                  <View style={styles.intakeFooter}><Text style={styles.intakeCount}>{allEntries.length} labels · {papers.length} papers</Text><Pressable style={styles.stageContinue} onPress={() => setWorkStage("review")}><Text style={styles.stageContinueText}>Review collected labels</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable></View>
                 </View>
                 )}
 
                 {workStage === "summary" && (
                 <Animated.View style={[styles.panel, { transform: [{ scale: totalsPulse }] }]}>
                   <View style={styles.panelHeader}>
-                    <Text style={styles.sectionTitle}>Production summary</Text>
-                    <Text style={styles.count}>{entries.length} labels</Text>
+                    <Text style={styles.sectionTitle}>Batch summary</Text>
+                    <Text style={styles.count}>{papers.length} papers</Text>
                   </View>
-                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Paired recipe input / source weight</Text><Text style={styles.totalValue}>{formatKg(totals?.issueGrams ?? 0)} kg</Text></View>
-                  {selectedRecipe.outputs.map(output => (
+                  {papers.map(({recipe: selectedRecipe, totals, counts}) => <View key={selectedRecipe.id}>
+                  <Text style={styles.recipeName}>{selectedRecipe.name}</Text>
+                  {!selectedRecipe.issue && <Text style={styles.body}>One GRN paper · totals by PLU · no input or wastage</Text>}
+                  {selectedRecipe.issue && !totals.batches && chosen.filter(r => r.issue).length > 1 && <Text style={styles.errorText}>Add the matching input and output pair.</Text>}
+                  {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Paired recipe input / source weight</Text><Text style={styles.totalValue}>{formatKg(totals?.issueGrams ?? 0)} kg</Text></View>}
+                  {selectedRecipe.outputs.filter(output => selectedRecipe.issue || counts[output.code]).map(output => (
                     <View style={styles.totalRow} key={output.code}>
-                      <Text style={styles.totalLabel}>{output.name} · PLU {output.code}</Text>
+                      <Text style={styles.totalLabel}>{output.name} · PLU {output.code} · {counts[output.code] ?? 0} labels</Text>
                       <Text style={styles.totalValue}>{formatKg(totals?.outputGrams[output.code] ?? 0)} kg</Text>
                     </View>
                   ))}
-                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Wastage</Text><Text style={styles.totalValue}>{formatKg(totals?.wastageGrams ?? 0)} kg</Text></View>
+                  {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Wastage</Text><Text style={styles.totalValue}>{formatKg(totals?.wastageGrams ?? 0)} kg</Text></View>}
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Output products total</Text><Text style={styles.totalValue}>{formatKg(totals?.finishedGrams ?? 0)} kg</Text></View>
-                  <View style={styles.totalRow}><Text style={styles.totalLabel}>Total Production Output (including wastage)</Text><Text style={styles.totalValue}>{formatKg((totals?.finishedGrams ?? 0) + (totals?.wastageGrams ?? 0))} kg</Text></View>
+                  {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Total Production Output (including wastage)</Text><Text style={styles.totalValue}>{formatKg((totals?.finishedGrams ?? 0) + (totals?.wastageGrams ?? 0))} kg</Text></View>}
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Finished product value</Text><Text style={styles.totalValue}>{formatMoney(totals?.finishedValueFils ?? 0)} BD</Text></View>
                   {totals?.errors.map((error, index) => <Text style={styles.errorText} key={index}>{error}</Text>)}
+                  </View>)}
                   <View style={styles.paperActions}>
                     <Pressable style={[styles.paperActionPrimary, (!canFinalize || savingPaper || !!savedPaperId) && styles.actionDisabled]} onPress={() => void saveProductionPaper()} disabled={!canFinalize || savingPaper || !!savedPaperId}>
                       {savingPaper ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="cloud-upload-outline" size={17} color="#fff" />}
-                      <Text style={styles.paperActionPrimaryText}>{savedPaperId ? "Saved to cloud" : "Save paper"}</Text>
+                      <Text style={styles.paperActionPrimaryText}>{savedPaperId ? "Saved to cloud" : "Save " + papers.length + " paper(s)"}</Text>
                     </Pressable>
                     <Pressable style={[styles.paperActionSecondary, !canFinalize && styles.actionDisabled]} onPress={() => void exportProductionPdf()} disabled={!canFinalize}>
                       <Ionicons name="document-text-outline" size={17} color={colors.green} />
                       <Text style={styles.paperActionSecondaryText}>Export PDF</Text>
                     </Pressable>
                   </View>
-                  {!canFinalize && <Text style={styles.helper}>Confirm every label and resolve all pairing errors before saving or exporting.</Text>}
-                  <Pressable style={styles.stageBack} onPress={() => setWorkStage("review")}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.stageBackText}>Return to label check</Text></Pressable>
+                  {!canFinalize && <Text style={styles.helper}>Check excluded barcodes and confirm all labels. Only recipes with inputs need pairs.</Text>}
+                  {savedPaperId ? <Pressable style={styles.stageBack} onPress={() => setProductionStep("home")}><Text style={styles.stageBackText}>Start a new batch</Text></Pressable> :
+                  <Pressable style={styles.stageBack} onPress={() => setWorkStage("review")}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.stageBackText}>Return to label check</Text></Pressable>}
                 </Animated.View>
                 )}
 
@@ -964,7 +1043,7 @@ export default function ProductionScreen() {
                 <View style={styles.panel}>
                   <View style={styles.panelHeader}>
                     <Text style={styles.sectionTitle}>Label verification</Text>
-                    <Pressable onPress={clearPaper}><Text style={styles.clearText}>New paper</Text></Pressable>
+                    <Pressable onPress={clearPaper}><Text style={styles.clearText}>Clear batch</Text></Pressable>
                   </View>
                   <View style={styles.labelQueueTabs}>
                     {([
@@ -984,14 +1063,15 @@ export default function ProductionScreen() {
                       const check = verifyProductionLabel(entry, selectedRecipe);
                       const code = decodeBarcode(entry.barcode, selectedRecipe);
                       const product = !("error" in code)
-                        ? [selectedRecipe.issue, ...selectedRecipe.outputs].find(p => p.code === code.code)
+                        ? selectedRecipe.issue?.code === code.code ? selectedRecipe.issue : selectedRecipe.outputs.find(p => p.code === code.code)
                         : null;
                       return (
                         <View style={styles.labelRow} key={entry.id}>
                           <View style={styles.labelNumber}><Text style={styles.labelNumberText}>{index + 1}</Text></View>
                           <View style={{ flex: 1 }}>
                             <Text style={styles.labelProduct}>{product?.name ?? "Unrecognized label"}</Text>
-                            <Text style={styles.labelMeta}>{entry.barcode} · {entry.kind === "input" ? "Input product" : "Output product"}{entry.sheetColumn ? " · Column " + entry.sheetColumn + ", row " + (entry.sheetRow ?? "—") : ""}</Text>\n                            <View style={styles.labelWeightPill}>
+                            <Text style={styles.labelMeta}>{entry.barcode} · {entry.kind === "input" ? "Input product" : "Output product"}{entry.sheetColumn ? " · Column " + entry.sheetColumn + ", row " + (entry.sheetRow ?? "—") : ""}</Text>
+                            <View style={styles.labelWeightPill}>
                               <Text style={styles.labelWeightCaption}>BARCODE-CALCULATED VALUES</Text>
                               <Text style={styles.labelWeightValue}>Weight: {entry.weight || "Not uniquely determined"} kg</Text>
                               <Text style={styles.labelWeightValue}>Unit price: {entry.unit || "Not matched"} BD/kg</Text>

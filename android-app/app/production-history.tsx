@@ -19,7 +19,7 @@ type Paper = {
   wastage_weight_grams: number;
   finished_value_fils: number;
   label_count: number;
-  label_details: Array<{ barcode: string; product_code?: string; product_name: string; weight_grams: number; source: string; sheet_column?: number | null; sheet_row?: number | null }>;
+  label_details: Array<{ recipe?: {mode?: string}; barcode: string; product_code?: string; product_name: string; weight_grams: number; source: string; sheet_column?: number | null; sheet_row?: number | null }>;
   created_at: string;
 };
 
@@ -88,6 +88,7 @@ export default function ProductionHistoryScreen() {
       {papers.filter(paper => !expanded || paper.id === expanded).map(paper => {
         const open = expanded === paper.id;
         const labels = paper.label_details ?? [];
+        const bundling = labels[0]?.recipe?.mode === "grn-only";
         const outputTotals = new Map<string, { name: string; grams: number }>();
         for (const label of labels) {
           if (label.source === "bone") continue;
@@ -102,13 +103,13 @@ export default function ProductionHistoryScreen() {
         return <View key={paper.id} style={styles.card}>
           <Pressable style={styles.cardHeader} onPress={() => setExpanded(paper.id)}>
             <View style={styles.dateIcon}><Ionicons name="calendar-outline" size={19} color={colors.green} /></View>
-            <View style={styles.cardTitleArea}><Text style={styles.date}>{paper.production_date}</Text><Text style={styles.plant}>{paper.plant}</Text>{paper.paper_reference ? <Text style={styles.reference}>Ref: {paper.paper_reference}</Text> : null}</View>
+            <View style={styles.cardTitleArea}><Text style={styles.date}>{paper.production_date}</Text><Text style={styles.plant}>{paper.plant}</Text>{bundling && <Text style={styles.reference}>Recipe GRN (Bundling) · {labels.length} labels</Text>}{paper.paper_reference ? <Text style={styles.reference}>Ref: {paper.paper_reference}</Text> : null}</View>
             <View style={styles.cardControls}><Pressable onPress={() => deletePaper(paper)} hitSlop={10} accessibilityLabel="Delete production paper"><Ionicons name="trash-outline" size={18} color={colors.danger} /></Pressable><Ionicons name={open ? "chevron-up" : "chevron-down"} size={19} color={colors.muted} /></View>
           </Pressable>
           <View style={styles.stats}>
-            <View style={styles.stat}><Text style={styles.statLabel}>Input</Text><Text style={styles.statValue}>{kg(paper.issue_weight_grams)} kg</Text></View>
+            {!bundling && <View style={styles.stat}><Text style={styles.statLabel}>Input</Text><Text style={styles.statValue}>{kg(paper.issue_weight_grams)} kg</Text></View>}
             <View style={styles.stat}><Text style={styles.statLabel}>Finished</Text><Text style={styles.statValue}>{kg(finishedGrams)} kg</Text></View>
-            <View style={styles.stat}><Text style={styles.statLabel}>Wastage</Text><Text style={styles.statValue}>{kg(paper.wastage_weight_grams)} kg</Text></View>
+            {!bundling && <View style={styles.stat}><Text style={styles.statLabel}>Wastage</Text><Text style={styles.statValue}>{kg(paper.wastage_weight_grams)} kg</Text></View>}
           </View>
           <View style={styles.valueRow}><Text style={styles.valueLabel}>Finished value</Text><Text style={styles.value}>{money(paper.finished_value_fils)}</Text></View>
           {open && <View style={styles.details}>
@@ -147,3 +148,4 @@ const styles = StyleSheet.create({
   details: { marginTop: 14, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12 }, detailHeading: { color: colors.ink, fontWeight: "700", fontSize: 12, marginTop: 9, marginBottom: 6 }, detailLine: { color: colors.muted, fontSize: 12, marginBottom: 4 },
   label: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line }, labelName: { color: colors.ink, fontSize: 12, fontWeight: "600" }, labelMeta: { color: colors.muted, fontSize: 10, marginTop: 3 }
 });
+

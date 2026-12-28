@@ -1,5 +1,5 @@
 import {
-  formatKg, formatMoney, verifyProductionLabel,
+  formatKg, verifyProductionLabel,
   type LabelEntry, type ProductionRecipe, type ProductionTotals
 } from "./production-core";
 
@@ -33,21 +33,22 @@ export function buildProductionPaperPayload(
   if (totals.finishedGrams <= 0) {
     throw new Error("The paper needs at least one confirmed finished-product label.");
   }
-  if (totals.issueGrams !== totals.pairedOutputGrams + totals.wastageGrams) {
-    throw new Error("Paired input weight must equal its paired output weight plus wastage.");
+  if (totals.batches > 0 && totals.issueGrams !== totals.finishedGrams + totals.wastageGrams) {
+    throw new Error("Input weight must equal total output weight plus wastage.");
   }
   const mincedOutput = recipe.outputs.find(output => /minced/i.test(output.name));
   const bonelessOutput = recipe.outputs.find(output => /without bone|boneless/i.test(output.name));
 
   const recipeDetails = {
-    issue: { code: recipe.issue.code, name: recipe.issue.name },
+    mode: recipe.issue ? "issue-grn" : "grn-only",
+    issue: recipe.issue ? { code: recipe.issue.code, name: recipe.issue.name } : null,
     outputs: recipe.outputs.map(output => ({ code: output.code, name: output.name }))
   };
   const labelDetails = entries.map(entry => {
     if (!entry.confirmed) throw new Error("Every label must be confirmed before saving.");
     const verified = verifyProductionLabel(entry, recipe);
     if (!verified.ok) throw new Error(verified.reason);
-    const product = [recipe.issue, ...recipe.outputs].find(item => item.code === verified.code);
+    const product = recipe.issue?.code === verified.code ? recipe.issue : recipe.outputs.find(item => item.code === verified.code);
     if (!product) throw new Error("A label does not belong to the selected recipe.");
     return {
       barcode: entry.barcode,
@@ -56,7 +57,7 @@ export function buildProductionPaperPayload(
       weight_grams: verified.grams,
       unit_price_fils: "unit" in verified ? verified.unit : null,
       price_fils: "printed" in verified ? verified.printed : null,
-      source: verified.code === recipe.issue.code ? "bone" : "normal",
+      source: verified.code === recipe.issue?.code ? "bone" : "normal",
       sheet_id: String(entry.sheetId || "").slice(0, 100),
       sheet_column: entry.sheetColumn ?? null,
       sheet_row: entry.sheetRow ?? null,
@@ -88,54 +89,68 @@ function escapeHtml(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, character => entities[character] ?? character);
 }
 
-export function buildProductionPaperHtml(
-  recipe: ProductionRecipe,
-  totals: ProductionTotals,
-  details: ProductionPaperDetails
-): string {
-  const outputRows = recipe.outputs.map(output => ({
-    code: output.code,
-    name: output.name,
-    weight: totals.outputGrams[output.code] || 0
-  })).filter(output => output.weight > 0);
-  if (totals.wastageGrams > 0) {
-    outputRows.push({ code: "", name: "Wastage for Meat", weight: totals.wastageGrams });
+type PrintablePaper = { recipe: ProductionRecipe; totals: ProductionTotals };
+type Line = [string, string, number];
+
+function grid(title: string, rows: Line[], count: number) {
+  return `<table class="grid"><colgroup><col style="width:23%"><col><col style="width:10%"><col style="width:13%"></colgroup>
+    <tr><th>${title}</th><th>Item Name</th><th>UOM</th><th>QTY</th></tr>
+    ${Array.from({ length: Math.max(count, rows.length) }, (_, i) => {
+      const row = rows[i];
+      return row ? `<tr><td>${escapeHtml(row[0])}</td><td dir="auto">${escapeHtml(row[1])}</td><td>kg</td><td>${formatKg(row[2])}</td></tr>`
+        : "<tr><td></td><td></td><td></td><td></td></tr>";
+    }).join("")}</table>`;
+}
+
+function form({recipe, totals}: PrintablePaper, details: ProductionPaperDetails) {
+  const [plant, ...section] = details.plant.split("/").map(part => part.trim());
+  const issue = recipe.issue;
+  const lines: Line[] = [];
+  for (const product of recipe.outputs) {
+    const grams = totals.outputGrams[product.code];
+    if (grams) lines.push([product.code, product.name, grams]);
   }
-  const rows = outputRows.map(output =>
-    "<tr><td>" + escapeHtml(output.code) + "</td><td>" + escapeHtml(output.name) +
-    "</td><td>kg</td><td>" + formatKg(output.weight) + "</td></tr>"
-  ).join("") +
-    "<tr><td colspan='3'><b>Total Production Output (including wastage)</b></td><td><b>" +
-    formatKg(totals.finishedGrams + totals.wastageGrams) + "</b></td></tr>";
-  return `<!doctype html>
-<html><head><meta charset="utf-8"><style>
-  @page { size: A4; margin: 16mm; }
-  body { font-family: Arial, sans-serif; color: #222; font-size: 11px; }
-  header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #315b43; padding-bottom: 12px; }
-  h1 { font-size: 22px; margin: 0 0 4px; } .arabic { font-size: 25px; }
-  h2 { font-size: 15px; text-align: center; margin: 20px 0 12px; }
-  h3 { font-size: 12px; margin: 18px 0 6px; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { border: 1px solid #777; padding: 7px 6px; text-align: left; }
-  th { background: #edf1ed; } .meta td { border: 0; padding: 5px 3px; }
-  .qty { text-align: right; font-variant-numeric: tabular-nums; }
-  .signatures { margin-top: 38px; } .signatures td { border: 0; padding: 12px 2px; }
-</style></head><body>
-<header><div><h1>AlHelli</h1><div>Mirza AlHelli and Sons B.S.C. (C)</div></div><div class="arabic">الحلي</div></header>
-<h2>Production in store form</h2>
-<table class="meta">
-<tr><td><b>Plant</b></td><td>${escapeHtml(details.plant || "Seef Arad / Meat")}</td><td><b>Date</b></td><td>${escapeHtml(details.productionDate)}</td></tr>
-<tr><td><b>Section</b></td><td>MEAT</td><td><b>Staff</b></td><td>${escapeHtml(details.staffName)}</td></tr>
-<tr><td><b>Reference</b></td><td colspan="3">${escapeHtml(details.reference)}</td></tr>
-</table>
-<h3>Recipe Issue (Sub Contract PO)</h3>
-<table><thead><tr><th>Barcode</th><th>Item Name</th><th>UOM</th><th class="qty">QTY</th></tr></thead>
-<tbody><tr><td>${escapeHtml(recipe.issue.code)}</td><td>${escapeHtml(recipe.issue.name)}</td><td>kg</td><td class="qty">${formatKg(totals.issueGrams)}</td></tr></tbody></table>
-<h3>Recipe GRN (Bundling)</h3>
-<table><thead><tr><th>Barcode</th><th>Item Name</th><th>UOM</th><th class="qty">QTY</th></tr></thead>
-<tbody>${rows || "<tr><td colspan='4'>No finished output</td></tr>"}</tbody></table>
-<table class="meta signatures"><tr><td>Sup. Name: ____________________</td><td>Sig: ______________</td><td>Doc Reference: ${escapeHtml(details.reference)}</td></tr>
-<tr><td>Pur. Employee: ____________________</td><td>Sig: ______________</td><td></td></tr></table>
-<p>Finished product value: ${formatMoney(totals.finishedValueFils)} BD</p>
-</body></html>`;
+  const family = issue?.name.replace(/\s+(with\s+bone|w\s*\/\s*bone)$/i, "");
+  if (issue && totals.batches) lines.push(["", "Wastage for Meat (" + family + ")", totals.wastageGrams]);
+  const pages: string[] = [];
+  const capacity = issue ? 9 : 24;
+  for (let i = 0; i < Math.max(1,lines.length); i += capacity) {
+    pages.push(`<section>
+    <header><div><strong>AlHelli</strong>Mirza AlHelli and Sons B.S.C. (C)</div>
+    <svg width="86" height="68" viewBox="0 0 90 70" fill="none" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10 10V60H40V43 M80 60V10H50V27"/></svg>
+    <div dir="rtl" lang="ar"><strong>الحلي</strong>شركة ميرزا الحلي وأولاده ش.م.ب. (م)</div></header>
+    <h2>Production in store form</h2>
+    <table><tr><th width="10%">Plant</th><td width="23%">${escapeHtml(plant || "SEEF ARAD")}</td><th width="15%">Staff Name</th><td dir="auto">${escapeHtml(details.staffName)}</td><th width="19%">Date</th></tr>
+    <tr><th>Section</th><td>${escapeHtml(section.join(" / ") || "MEAT")}</td><th>Sig</th><td></td><td>${escapeHtml(details.productionDate.split("-").reverse().join("/"))}</td></tr></table>
+    ${issue ? `<h2>Recipe Issue (Sub Contract PO)</h2>
+    ${grid("Barcode", [[issue.code, issue.name, totals.issueGrams]], 12)}` : ""}
+    <h2 class="${issue ? "" : "bundling"}">Recipe GRN (Bundling)${i ? " · continued" : ""}</h2>
+    ${grid(issue ? "BARCODE" : "Item Code", lines.slice(i,i+capacity),capacity)}
+    <table class="footer"><tr><th width="15%">Sup. Name</th><td></td><th width="6%">Sig</th><td></td><th width="24%">Doc Reference</th></tr>
+    <tr><th>Pur. Employ</th><td>${issue ? "" : "<b>ALI ATEYA</b>"}</td><th>Sig</th><td></td><td>${escapeHtml(details.reference)}</td></tr></table>
+    </section>`);
+  }
+  return pages.join("");
+}
+
+export function buildBatchHtml(papers: PrintablePaper[], details: ProductionPaperDetails) {
+  if (!papers.length) throw new Error("No production papers to print.");
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  @page{size:A4 portrait;margin:0}*{box-sizing:border-box}
+  body{margin:0;font:14px Arial,sans-serif;color:#191212;text-align:center}
+  section{padding:14mm 14mm 0}section+section{break-before:page;page-break-before:always}
+  header{display:flex;justify-content:center;align-items:center;gap:18px;color:#72262a;font-size:12px;font-weight:bold}
+  strong{display:block;font-size:42px;letter-spacing:3px} [lang=ar] strong{letter-spacing:normal;font-size:44px;line-height:1.2}
+  h2{font-size:16px;text-decoration:underline;margin:8px 0}
+  table{width:100%;border-collapse:collapse;table-layout:fixed}
+  td,th{border:1px solid #765e5e;height:30px;padding:2px;overflow-wrap:anywhere}
+  .grid td{height:27px}.grid th{border:2px solid #30191a;font-size:16px}
+  .bundling{font-size:28px;margin:16px 0}.bundling + table td{height:26px}
+  .footer{margin-top:28px}tr{break-inside:avoid}
+  </style></head><body>${papers.map(paper => form(paper,details)).join("")}</body></html>`;
+}
+
+export function buildProductionPaperHtml(recipe: ProductionRecipe, totals: ProductionTotals, details: ProductionPaperDetails) {
+  return buildBatchHtml([{recipe,totals}],details);
 }

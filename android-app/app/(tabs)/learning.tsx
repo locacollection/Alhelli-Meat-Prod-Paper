@@ -1,3 +1,4 @@
+import { chickenItems, chickenSamples } from "../../lib/recipe-profiles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View
@@ -161,6 +162,10 @@ export default function LearningScreen() {
   useEffect(() => { void loadProfiles(); }, [loadProfiles]);
 
   const selected = profiles.find(profile => profile.id === selectedId) ?? null;
+  const chickenSample = selected && !selected.archived_at && selected.unit_price_fils === 3750
+    ? chickenSamples.find(sample => sample.barcode.slice(2,6) === String(selected.item_code)
+        && !examples.some(example => example.profile_id === selected.id && example.barcode === sample.barcode))
+    : undefined;
   useEffect(() => {
     singleReadLocked.current = true;
     setSingleCameraOpen(false);
@@ -747,6 +752,15 @@ export default function LearningScreen() {
           <View style={styles.panel}>
             <Text style={styles.panelTitle}>Create New Learning Profile</Text>
             <Text style={styles.panelText}>Set the PLU, product name, weight increment and unit price. Training labels can be added after creation.</Text>
+            <Text style={styles.formLabel}>Chicken GRN · label presets</Text>
+            {chickenItems.map(item => {
+              const exists = profiles.some(profile => String(profile.item_code) === item.code);
+              return <Pressable key={item.code} style={styles.choice} disabled={exists} onPress={() => {
+                setNewCode(item.code); setNewName(item.name); setNewRate("3.750");
+                setNewStep(5); setNewRounding(5); setError("");
+              }}><Text style={styles.choiceText}>{item.code} · {item.name}{exists ? " · See register" : ""}</Text></Pressable>;
+            })}
+            <Text style={styles.panelText}>Check the current rate and scale settings before training. For registered products use the price register.</Text>
             <TextInput value={newCode} onChangeText={setNewCode} placeholder="Item code / PLU" placeholderTextColor={colors.muted} style={styles.input} maxLength={32} />
             <TextInput value={newName} onChangeText={setNewName} placeholder="Product name" placeholderTextColor={colors.muted} style={styles.input} maxLength={120} />
             <TextInput value={newRate} onChangeText={setNewRate} placeholder="Unit price (BD/kg), e.g. 4.500" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
@@ -917,6 +931,13 @@ export default function LearningScreen() {
                           </View>
                         )}
                         <Text style={styles.examplesTitle}>Train this price version</Text>
+                        {chickenSample && <Pressable style={styles.addPriceButton} disabled={savingSample || trainingScanBusy} onPress={() => {
+                          setSampleBarcode(chickenSample.barcode);
+                          setSampleWeight((chickenSample.weight_grams / 1000).toFixed(3));
+                          setSampleTotal((chickenSample.total_price_fils / 1000).toFixed(3));
+                          setSampleMessage("Check against the 16/12/26 sticker before saving. Training needs at least four distinct barcodes for this price.");
+                          setShowManualEdit(true);
+                        }}><Text style={styles.addPriceButtonText}>Review sample from 16/12/26 · {(chickenSample.weight_grams / 1000).toFixed(3)} kg</Text></Pressable>}
                         <Text style={styles.panelText}>Scan one label live, select multiple sheets, or enter a label manually. Barcodes identify the PLU and encoded total first. The barcode total is decoded directly and the entered weight is checked against every saved unit-price version for this PLU. If saved prices produce different possible weights, enter the printed weight manually. Confirmation is blocked unless the barcode total and entered weight match a saved price version. No OCR is used for weight validation.</Text>
                         <Pressable onPress={() => void scanTrainingPhotos()} disabled={trainingScanBusy} style={[styles.primaryButton, trainingScanBusy && styles.disabled]}>{trainingScanBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Select sheets & review matching labels</Text>}</Pressable>
                         <Pressable accessibilityRole="button" onPress={() => void openSingleBarcodeCamera()}

@@ -113,3 +113,28 @@ export function activePriceSeriesPeer<T extends Pick<RecipeProfile, "id" | "pric
     candidate.archived_at === null
   );
 }
+
+// Sticker values prefill training only. Production always resolves active prices.
+export const chickenItems = [
+  { code: "5671", name: "AlHelli Chicken Shawarma" },
+  { code: "6544", name: "AlHelli Chicken Tandoori Tikka" },
+  { code: "5244", name: "AlHelli Chicken Shish Taouk" }
+];
+export const chickenId = "grn:alhelli-chicken";
+
+export function chickenBundling(profiles: readonly RecipeProfile[]): import("./production-core").ProductionRecipe | null {
+  const outputs = chickenItems.filter(item =>
+    profiles.some(profile => String(profile.item_code) === item.code && isProductionProfile(profile)));
+  if (!outputs.length) return null;
+  return {
+    id: chickenId, name: "Chicken · Recipe GRN (Bundling)", issue: null,
+    outputs, priceVersions: Object.fromEntries(outputs.map(item => [item.code, recipePriceVersions(profiles, item.code)]))
+  };
+}
+
+// Actual sticker observations. They are never used as production transactions.
+export const chickenSamples = [
+  { barcode: "9656717142307", weight_grams: 3795, total_price_fils: 14230 },
+  { barcode: "9665448075952", weight_grams: 2025, total_price_fils: 7595 },
+  { barcode: "9652449068656", weight_grams: 1830, total_price_fils: 6865 }
+];

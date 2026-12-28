@@ -12,11 +12,13 @@ export type ProductionPriceVersion = {
 export type ProductionRecipe = {
   id: string;
   name: string;
-  issue: RecipeProduct;
+  issue: RecipeProduct | null;
   outputs: RecipeProduct[];
   priceVersions: Record<string, ProductionPriceVersion[]>;
 };
 export type LabelEntry = {
+  recipeId?: string;
+  fromPhoto?: boolean;
   id: string;
   barcode: string;
   weight: string;
@@ -67,7 +69,7 @@ export function decodeBarcode(raw: string, recipe: ProductionRecipe): DecodedBar
   const barcode = String(raw || "").replace(/[\s-]/g, "");
   if (!/^\d{13}$/.test(barcode)) return { error: "Barcode must contain exactly 13 digits." };
   const code = barcode.slice(2, 6);
-  const allowed = [recipe.issue, ...recipe.outputs].some(product => product.code === code);
+  const allowed = recipe.issue?.code === code || recipe.outputs.some(product => product.code === code);
   if (!barcode.startsWith("96") || !allowed) {
     return { error: "Barcode PLU does not belong to the selected recipe." };
   }
@@ -323,17 +325,23 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
     }
     valid.push({ entry, code: verified.code, grams: verified.grams, confirmed: entry.confirmed,
       printed: "printed" in verified ? verified.printed : undefined });
-    if (entry.confirmed && verified.code !== recipe.issue.code) {
+    if (entry.confirmed && verified.code !== recipe.issue?.code) {
       outputGrams[verified.code] = (outputGrams[verified.code] || 0) + verified.grams;
       finishedValueFils += verified.printed ?? 0;
     }
   });
 
+  if (!recipe.issue) {
+    const finishedGrams = Object.values(outputGrams).reduce((sum, grams) => sum + grams, 0);
+    return { issueGrams: 0, outputGrams, pairedOutputGrams: 0, wastageGrams: 0,
+      finishedGrams, finishedValueFils, pending, errors, batches: 0 };
+  }
+
   // Pair the recipe input with the first recipe output below it in the same
   // column of the same sheet. Vertical gaps are allowed; labels are not.
   const columns = new Map<string, typeof valid>();
   for (const item of valid) {
-    if (item.code === recipe.issue.code && (!item.entry.sheetId || item.entry.sheetColumn === undefined)) {
+    if (item.code === recipe.issue?.code && (!item.entry.sheetId || item.entry.sheetColumn === undefined)) {
       errors.push("Input label " + item.entry.barcode + " needs a sheet and column position so its output can be matched below it.");
       continue;
     }
@@ -352,12 +360,21 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
     });
     let waitingInput: typeof group[number] | null = null;
     for (const item of group) {
-      if (item.code === recipe.issue.code) {
+      if (item.code === recipe.issue?.code) {
         if (waitingInput) errors.push("Input label " + waitingInput.entry.barcode + " in " + columnKey + " has no output label below it before the next input.");
         waitingInput = item;
         continue;
       }
       if (!waitingInput) continue;
+      // Rows are numbered before splitting a photo into recipes. Never jump
+      // over a foreign, excluded or deleted sticker to manufacture a pair.
+      const input = waitingInput.entry;
+      if (input.fromPhoto && input.sheetRow !== undefined && item.entry.sheetRow !== undefined &&
+          item.entry.sheetRow !== input.sheetRow + 1) {
+        errors.push("Check the label immediately below input " + input.barcode + " in " + columnKey + ".");
+        waitingInput = null;
+        continue;
+      }
       if (waitingInput.confirmed && item.confirmed) {
         if (item.grams > waitingInput.grams) {
           errors.push("Output " + item.entry.barcode + " is heavier than its paired input " + waitingInput.entry.barcode + ".");
@@ -374,5 +391,10 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
   }
 
   const finishedGrams = Object.values(outputGrams).reduce((sum, grams) => sum + grams, 0);
+  // The form accounts for all GRN lines, including additional cuts.
+  if (batches > 0) {
+    if (finishedGrams > issueGrams) errors.push("Total outputs exceed the input. Check for missing input or duplicate labels.");
+    wastageGrams = Math.max(0, issueGrams - finishedGrams);
+  }
   return { issueGrams, outputGrams, pairedOutputGrams, wastageGrams, finishedGrams, finishedValueFils, pending, errors, batches };
 }
