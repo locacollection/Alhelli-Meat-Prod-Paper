@@ -11,6 +11,8 @@ import { useAuth } from "../../providers/auth-provider";
 import { colors, radius, spacing, type } from "../../theme";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
 import { analyzeLearning, checkLearningSample, decodeLearningBarcodePrice, inferLearningWeightGrams, type LearningSample } from "../../lib/barcode-learning-core";
+import { readAllLearningPages } from "../../lib/learning-history";
+import { isProductionProfile } from "../../lib/recipe-profiles";
 
 type Profile = {
   id: string;
@@ -38,6 +40,20 @@ type Example = {
   created_at: string;
   verified_from_label?: boolean;
 };
+
+async function loadLearningExamples(db: NonNullable<typeof supabase>, ownerId: string, profileId?: string) {
+  return readAllLearningPages<Example>(async (from, to) => {
+    const query = db.from("barcode_learning_examples")
+      .select("id,profile_id,barcode,weight_grams,total_price_fils,created_at,verified_from_label")
+      .eq("owner_id", ownerId);
+    const scoped = profileId ? query.eq("profile_id", profileId) : query;
+    const { data, error } = await scoped
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to);
+    return { data: data as Example[] | null, error };
+  });
+}
 
 const money = (fils: number) => "BD " + (Number(fils || 0) / 1000).toFixed(3);
 const cleanProductName = (name: string) => name.replace(/\s+\(\d+\.\d{3} BD\)$/, "").trim();
@@ -115,17 +131,12 @@ export default function LearningScreen() {
           .order("archived_at", { ascending: true, nullsFirst: true })
           .order("created_at", { ascending: true })
           .order("product_name", { ascending: true }),
-        supabase.from("barcode_learning_examples")
-          .select("id,profile_id,barcode,weight_grams,total_price_fils,created_at,verified_from_label")
-          .eq("owner_id", session.user.id)
-          .order("created_at", { ascending: false })
-          .limit(200)
+        loadLearningExamples(supabase, session.user.id)
       ]);
       if (profileResult.error) throw profileResult.error;
-      if (exampleResult.error) throw exampleResult.error;
       const nextProfiles = (profileResult.data ?? []) as Profile[];
       setProfiles(nextProfiles);
-      setExamples((exampleResult.data ?? []) as Example[]);
+      setExamples(exampleResult);
       // Keep the landing screen neutral. A profile opens only after the user taps it.
       setSelectedId(current => nextProfiles.some(p => p.id === current) ? current : "");
     } catch (e) {
@@ -507,14 +518,12 @@ export default function LearningScreen() {
         weight_grams: checked.weight, total_price_fils: checked.price, verified_from_label: true
       });
       if (insertError) throw insertError;
-      const targetExamples = examples.filter(example => example.profile_id === targetProfile.id);
-      const allSamples: LearningSample[] = [
-        ...targetExamples.map(example => ({
-          barcode: example.barcode, weight_grams: Number(example.weight_grams),
-          total_price_fils: Number(example.total_price_fils)
-        })),
-        { barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price }
-      ];
+      const targetExamples = await loadLearningExamples(supabase, session.user.id, targetProfile.id);
+      const allSamples: LearningSample[] = targetExamples.map(example => ({
+        barcode: example.barcode,
+        weight_grams: Number(example.weight_grams),
+        total_price_fils: Number(example.total_price_fils)
+      }));
       const analysis = analyzeLearning(allSamples, targetProfile);
       const { error: updateError } = await supabase.from("barcode_learning_profiles")
         .update({
@@ -562,15 +571,12 @@ export default function LearningScreen() {
       };
       const { error: insertError } = await supabase.from("barcode_learning_examples").insert(record);
       if (insertError) throw insertError;
-      const targetExamples = examples.filter(item => item.profile_id === targetProfile.id);
-      const allSamples: LearningSample[] = [
-        ...targetExamples.map(item => ({
-          barcode: item.barcode,
-          weight_grams: Number(item.weight_grams),
-          total_price_fils: Number(item.total_price_fils)
-        })),
-        { barcode: checked.barcode, weight_grams: checked.weight, total_price_fils: checked.price }
-      ];
+      const targetExamples = await loadLearningExamples(supabase, session.user.id, targetProfile.id);
+      const allSamples: LearningSample[] = targetExamples.map(example => ({
+        barcode: example.barcode,
+        weight_grams: Number(example.weight_grams),
+        total_price_fils: Number(example.total_price_fils)
+      }));
       const analysis = analyzeLearning(allSamples, targetProfile);
       const { error: updateError } = await supabase.from("barcode_learning_profiles")
         .update({
@@ -736,7 +742,7 @@ export default function LearningScreen() {
                           <Pressable key={version.id} onPress={() => { setSelectedId(version.id); setShowNewPrice(false); setShowSavedExamples(false); }} style={[styles.priceVersionOption, selectedVersion && styles.priceVersionOptionSelected]}>
                             <View style={{ flex: 1 }}>
                               <Text style={[styles.priceVersionName, selectedVersion && styles.priceVersionNameSelected]}>Price {index + 1} · {money(version.unit_price_fils)}/kg</Text>
-                              <Text style={[styles.priceVersionMeta, selectedVersion && styles.priceVersionNameSelected]}>{versionCount} training sample{versionCount === 1 ? "" : "s"} · {statusLabel(version.review_status)}{version.archived_at ? " · Archived" : ""}</Text>
+                              <Text style={[styles.priceVersionMeta, selectedVersion && styles.priceVersionNameSelected]}>{versionCount} training sample{versionCount === 1 ? "" : "s"} · {statusLabel(version.review_status)}{version.archived_at ? " · Archived" : ""}{isProductionProfile(version) ? " · Recipe ready" : " · Not ready for recipes"}</Text>
                             </View>
                             {selectedVersion && <Ionicons name="checkmark-circle" size={19} color={colors.green} />}
                           </Pressable>
