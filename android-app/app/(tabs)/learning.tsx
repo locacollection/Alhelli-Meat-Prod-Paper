@@ -19,6 +19,7 @@ import { readAllLearningPages } from "../../lib/learning-history";
 import { activePriceSeriesPeer, isProductionProfile } from "../../lib/recipe-profiles";
 
 type Profile = {
+  grn_only: boolean;
   id: string;
   item_code: string;
   product_name: string;
@@ -91,6 +92,8 @@ export default function LearningScreen() {
   const [showTrainingProfiles, setShowTrainingProfiles] = useState(true);
   const [showValidatedProfiles, setShowValidatedProfiles] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [newGrn, setNewGrn] = useState(false);
+  const [savingGrn, setSavingGrn] = useState(false);
   const [newCode, setNewCode] = useState("");
   const [newName, setNewName] = useState("");
   const [newRate, setNewRate] = useState("");
@@ -144,7 +147,7 @@ export default function LearningScreen() {
     try {
       const [profileResult, exampleResult] = await Promise.all([
         supabase.from("barcode_learning_profiles")
-          .select("id,item_code,product_name,weight_step_grams,unit_price_fils,rounding_fils,barcode_prefix,pattern_mode,review_status,sample_count,archived_at,updated_at,created_at,price_series_id,price_version")
+          .select("id,item_code,product_name,weight_step_grams,unit_price_fils,rounding_fils,barcode_prefix,pattern_mode,review_status,sample_count,archived_at,updated_at,created_at,price_series_id,price_version,grn_only")
           .eq("owner_id", session.user.id)
           .order("archived_at", { ascending: true, nullsFirst: true })
           .order("created_at", { ascending: true })
@@ -169,7 +172,7 @@ export default function LearningScreen() {
 
   useEffect(() => {
     if (!requestKey || requestKey === openedRequest.current || loading || refreshing || error || !session?.user) return;
-    if (fromGrn !== "1") return;
+    if (fromGrn !== "1" && fromGrn !== "manage") return;
     openedRequest.current = requestKey;
     if (trainingCodes.length || trainingPhotos.length || sampleBarcode || (showCreate && (newCode || newName || newRate))) {
       Alert.alert("Training in progress", "Finish the open draft before adding another product.");
@@ -177,7 +180,7 @@ export default function LearningScreen() {
     }
     registerScroll.current?.scrollTo({y:0,animated:false});
     setShowTrainingProfiles(true); setShowValidatedProfiles(true);
-    setSelectedId(""); setShowCreate(true);
+    setSelectedId(""); setNewGrn(false); setShowCreate(fromGrn === "1");
   }, [requestKey, fromGrn, profiles, loading, refreshing, error, session, trainingCodes, trainingPhotos, sampleBarcode, showCreate, newCode, newName, newRate]);
 
   const selected = profiles.find(profile => profile.id === selectedId) ?? null;
@@ -218,12 +221,45 @@ export default function LearningScreen() {
     () => productGroups.filter(group => !group.profiles.some(profile => profile.review_status === "validated")),
     [productGroups]
   );
+  async function saveGrnFlag(versions: Profile[], checked: boolean) {
+    if (!supabase || !session?.user || savingGrn || addingPrice || changingArchiveId || refreshing) return;
+    const ids = versions.map(version => version.id);
+    setSavingGrn(true);
+    try {
+      const { data, error: updateError } = await supabase.from("barcode_learning_profiles")
+        .update({ grn_only: checked }).eq("owner_id", session.user.id).in("id", ids).select("id,grn_only");
+      if (updateError) throw new Error(updateError.message);
+      if (!data || data.length !== ids.length || data.some(row => row.grn_only !== checked)) {
+        await loadProfiles(true);
+        throw new Error("Product versions changed. Check the latest setting and try again.");
+      }
+      setProfiles(current => current.map(profile => ids.includes(profile.id) ? {...profile, grn_only:checked} : profile));
+    } catch (e) {
+      Alert.alert("GRN setting could not be saved", e instanceof Error ? e.message : "Try again.");
+    } finally { setSavingGrn(false); }
+  }
+
+  function grnOption(checked: boolean, change: (value: boolean) => void, disabled: boolean, existing = false) {
+    return <View style={{backgroundColor:colors.greenSoft, padding:12, borderRadius:10, marginVertical:10}}>
+      <Text style={styles.formLabel}>Production settings</Text>
+      <Pressable accessibilityRole="checkbox" accessibilityState={{checked, disabled}} disabled={disabled}
+        style={{flexDirection:"row", alignItems:"center", gap:10, minHeight:46}} onPress={() => change(!checked)}>
+        <Ionicons name={checked ? "checkbox" : "square-outline"} size={24} color={colors.green}/>
+        <Text style={[styles.productName,{flex:1}]}>GRN only product</Text>
+        {existing && savingGrn && <ActivityIndicator color={colors.green}/>}
+      </Pressable>
+      <Text style={styles.panelText}>Show in GRN products only after price verification. No input or wastage required.</Text>
+      {existing && <Text style={styles.productCode}>Changes save automatically for all price versions.</Text>}
+    </View>;
+  }
+
   async function createProfile() {
     if (!supabase || !session?.user || creating) return;
     const code = newCode.trim();
     const baseName = newName.trim().replace(/\s+\(\d+\.\d{3} BD\)$/, "");
     const unitPriceFils = parseMilliAmount(newRate);
     if (!/^[\w -]{1,32}$/.test(code)) { setError("Enter an item/PLU code (up to 32 characters)."); return; }
+    if (newGrn && !/^\d{4}$/.test(code)) { setError("GRN products need a four-digit PLU."); return; }
     if (!baseName || baseName.length > 120) { setError("Enter an item name (up to 120 characters)."); return; }
     if (![1, 2, 5, 10].includes(newStep)) { setError("Choose a valid weight increment."); return; }
     if (unitPriceFils === null || unitPriceFils < 1 || unitPriceFils > 999999) { setError("Enter a unit price between 0.001 and 999.999 BD/kg."); return; }
@@ -232,12 +268,12 @@ export default function LearningScreen() {
     const productName = baseName;
     try {
       const { data, error: insertError } = await supabase.from("barcode_learning_profiles")
-        .insert({ item_code: code, product_name: productName, weight_step_grams: newStep, unit_price_fils: unitPriceFils, rounding_fils: newRounding, owner_id: session.user.id })
+        .insert({ grn_only: newGrn, item_code: code, product_name: productName, weight_step_grams: newStep, unit_price_fils: unitPriceFils, rounding_fils: newRounding, owner_id: session.user.id })
         .select("id").single();
       if (insertError) throw insertError;
       await loadProfiles();
       setSelectedId(""); setShowCreate(false);
-      setNewCode(""); setNewName(""); setNewRate("");
+      setNewCode(""); setNewName(""); setNewRate(""); setNewGrn(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create learning profile.");
     } finally { setCreating(false); }
@@ -771,6 +807,7 @@ export default function LearningScreen() {
           <View style={styles.panel}>
             <Text style={styles.panelTitle}>Create New Learning Profile</Text>
             <Text style={styles.panelText}>Set the PLU, product name, weight increment and unit price. Training labels can be added after creation.</Text>
+            {grnOption(newGrn, setNewGrn, creating)}
             {!chickenItems.some(item => item.code === newCode) && <>
             <Text style={styles.formLabel}>Optional chicken label presets</Text>
             {chickenItems.map(item => {
@@ -884,7 +921,7 @@ export default function LearningScreen() {
                     <Pressable onPress={() => { setSelectedId(profile.id); setShowNewPrice(false); setShowSavedExamples(false); setArchiveMessage(""); }} style={styles.profileTop}>
                       <View style={styles.productIcon}><Ionicons name="pricetag-outline" size={19} color={colors.green} /></View>
                       <View style={styles.profileNameWrap}>
-                        <Text style={styles.productName}>{group.name}</Text>
+                        <Text style={styles.productName}>{group.name}{group.profiles.some(p => p.grn_only) ? " · GRN only" : ""}</Text>
                         <Text style={styles.productCode}>PLU {group.item_code} · {group.profiles.length} price version{group.profiles.length === 1 ? "" : "s"}</Text>
                       </View>
                       <View style={styles.openProfileAction}>
@@ -893,6 +930,8 @@ export default function LearningScreen() {
                       </View>
                     </Pressable>
                     {active && <View style={styles.priceVersionList}>
+                      {grnOption(group.profiles.some(p => p.grn_only), value => void saveGrnFlag(group.profiles, value),
+                        savingGrn || addingPrice || !!changingArchiveId || refreshing || !/^\d{4}$/.test(group.item_code), true)}
                       {group.profiles.map((version, index) => {
                         const selectedVersion = selectedId === version.id;
                         const versionCount = examples.filter(example => example.profile_id === version.id).length;
@@ -945,7 +984,7 @@ export default function LearningScreen() {
                             <Text style={styles.panelTitle}>Add price version for {group.name}</Text>
                             <Text style={styles.panelText}>PLU {group.item_code}. Existing prices are archived automatically. Their training is kept. The new price must be verified before Production uses it.</Text>
                             <TextInput value={newVersionRate} onChangeText={setNewVersionRate} placeholder="New unit price (BD/kg), e.g. 2.800" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
-                            <Pressable onPress={() => void addPriceVersion(group)} disabled={addingPrice} style={[styles.primaryButton, addingPrice && styles.disabled]}>
+                            <Pressable onPress={() => void addPriceVersion(group)} disabled={addingPrice || savingGrn} style={[styles.primaryButton, addingPrice && styles.disabled]}>
                               {addingPrice ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create price version</Text>}
                             </Pressable>
                           </View>

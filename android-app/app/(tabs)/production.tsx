@@ -23,7 +23,7 @@ import { colors, radius, spacing, type } from "../../theme";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
 import { groupPapers, indexRecipes, routeLabel } from "../../lib/production-batch";
 import { buildBatchHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
-import { grnBundling, preferredRecipeProfiles, cleanRecipeProductName, isProductionProfile, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../../lib/recipe-profiles";
+import { grnProfiles, grnBundling, preferredRecipeProfiles, cleanRecipeProductName, isProductionProfile, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../../lib/recipe-profiles";
 
 type ProfileRow = RecipeProfile;
 type RecipeRow = {
@@ -118,7 +118,7 @@ export default function ProductionScreen() {
   const [editModalVisible, setEditModalVisible] = useState(false);
 
   useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [productionStep, workStage]);
-  const grnProducts = useMemo(() => preferredRecipeProfiles(catalog), [catalog]);
+  const grnProducts = useMemo(() => preferredRecipeProfiles(grnProfiles(catalog)), [catalog]);
   const grn = useMemo(() => grnBundling(catalog, grnCodes), [catalog, grnCodes]);
   const selectedRecipes = useMemo(() => recipes.filter(r => selectedIds.includes(r.id)), [recipes, selectedIds]);
   const chosen = useMemo(() => grn ? [...selectedRecipes, grn] : selectedRecipes, [grn, selectedRecipes]);
@@ -198,7 +198,7 @@ export default function ProductionScreen() {
     try {
       const [profileResult, recipeResult] = await Promise.all([
         supabase.from("barcode_learning_profiles")
-          .select("id,item_code,product_name,unit_price_fils,weight_step_grams,rounding_fils,barcode_prefix,pattern_mode,review_status,archived_at,price_version,created_at")
+          .select("id,item_code,product_name,unit_price_fils,weight_step_grams,rounding_fils,barcode_prefix,pattern_mode,review_status,archived_at,price_version,created_at,grn_only")
           .eq("owner_id", session.user.id)
           .order("product_name"),
         supabase.from("meat_production_recipes")
@@ -852,7 +852,7 @@ export default function ProductionScreen() {
                     {!!grnCodes.length && <Text style={styles.historyButtonText}>{grnCodes.length}</Text>}
                     <Ionicons name={grnOpen ? "chevron-up" : "chevron-down"} size={18} color={colors.green}/>
                   </Pressable>
-                  <Text style={[styles.recipeMeta,{marginBottom:8}]}>{grn ? grn.outputs.map(p => p.name).join(", ") : "Combine products on one paper without input or wastage."}</Text>
+                  <Text style={[styles.recipeMeta,{marginBottom:8}]}>{grn ? grn.outputs.map(p => p.name).join(", ") : "Select marked products for one paper without input or wastage."}</Text>
                   {grnOpen && <>
                     <TextInput value={grnSearch} onChangeText={setGrnSearch} style={styles.input} placeholder="Search by product name or PLU" placeholderTextColor={colors.muted}/>
                     <View style={styles.navRow}>
@@ -869,9 +869,12 @@ export default function ProductionScreen() {
                         <Text style={styles.historyButtonText}>{code}</Text>
                       </Pressable>;
                     })}
-                    {!matches.length && <Text style={styles.body}>No matching verified products. Add a new product or verify its price in Products.</Text>}
+                    {!matches.length && <Text style={styles.body}>{query ? "No matching GRN products." : "Open a product in Products and tick GRN only product. It appears here once its price is verified."}</Text>}
+                    <Pressable style={styles.historyButton} onPress={() => router.push({pathname:"/(tabs)/learning",params:{requestKey:String(Date.now()),fromGrn:"manage"}} as any)}>
+                      <Ionicons name="pricetag-outline" size={19} color={colors.green}/><Text style={styles.historyButtonText}>Mark existing products</Text>
+                    </Pressable>
                     <Pressable style={styles.historyButton} onPress={() => router.push({pathname:"/(tabs)/learning",params:{requestKey:String(Date.now()),fromGrn:"1"}} as any)}>
-                      <Ionicons name="add-circle-outline" size={19} color={colors.green}/><Text style={styles.historyButtonText}>Add or train a product</Text>
+                      <Ionicons name="add-circle-outline" size={19} color={colors.green}/><Text style={styles.historyButtonText}>Create a product</Text>
                     </Pressable>
                     <Pressable style={styles.navRow} onPress={() => {setGrnSearch(""); setGrnOpen(false);}}><Text style={styles.historyButtonText}>Done</Text><Ionicons name="checkmark" size={20} color={colors.green}/></Pressable>
                   </>}

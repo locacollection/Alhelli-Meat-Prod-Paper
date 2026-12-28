@@ -65,10 +65,11 @@ test("shared PLUs, invalid checksums and intervening labels cannot create false 
 });
 export const preview=buildBatchHtml(papers,details);
 
-import {chickenItems,grnBundling,chickenSamples} from "../lib/recipe-profiles.ts";
+import {chickenItems,grnBundling,chickenSamples,grnProfiles,preferredRecipeProfiles} from "../lib/recipe-profiles.ts";
 import {checkLearningSample,analyzeLearning} from "../lib/barcode-learning-core.ts";
 const {inferOcrValues} = await import("../lib/production-core.ts");
 const profiles=chickenItems.map(({code,name})=>({
+  grn_only:true,
   id:code,item_code:code,product_name:name,review_status:"validated",archived_at:null,
   price_version:1,unit_price_fils:3750,weight_step_grams:5,rounding_fils:5,
   barcode_prefix:"96"+code,pattern_mode:"price5_verified"
@@ -158,4 +159,22 @@ test("GRN requires a verified price for every selected PLU after refresh",()=>{
   for (const invalid of [{archived_at:"2026-12-28"},{review_status:"collecting"}])
     assert.equal(grnBundling([...profiles,{...newProduct,...invalid}],["5671","2222"]),null);
   assert.equal(grnBundling(profiles,["5671","9999"]),null);
+});
+
+test("GRN picker requires an explicit mark and a verified active price",()=>{
+  const standard={...profiles[0],grn_only:false};
+  const legacy={...profiles[1]}; delete legacy.grn_only;
+  const catalog=[standard,legacy,profiles[2],{...newProduct,review_status:"collecting"}];
+  assert.deepEqual(grnProfiles(catalog).map(p=>p.item_code),["5244"]);
+  assert.equal(grnBundling(catalog,["5671"]),null);
+  assert.equal(grnBundling(catalog,["6544"]),null);
+  assert.equal(grnBundling(catalog,["2222"]),null);
+  assert.equal(preferredRecipeProfiles(catalog).length,3);
+});
+test("removing the GRN mark blocks stale selections and unmarked price variants",()=>{
+  const other={...newProduct,id:"regular",grn_only:false,unit_price_fils:2750};
+  const bundle=grnBundling([newProduct,other],["2222"]);
+  assert.deepEqual(bundle.priceVersions["2222"].map(p=>p.id),[newProduct.id]);
+  assert.equal(grnBundling([{...newProduct,grn_only:false},other],["2222"]),null);
+  assert.equal(grnBundling([{...newProduct,archived_at:"2026-12-01"},other],["2222"]),null);
 });
