@@ -1,4 +1,6 @@
 name: Publish Android OTA update
+# appVersion is the runtime identity shared by the APK and OTA bundle.
+# Bump the app version and versionCode and rebuild the APK for native changes.
 
 on:
   push:
@@ -11,6 +13,9 @@ on:
       - "android-app/components/**"
       - "android-app/assets/**"
       - "android-app/theme.ts"
+      - "android-app/app.json"
+      - "android-app/package.json"
+      - "android-app/package-lock.json"
       - ".github/workflows/android-ota-publish.yml"
 
 permissions:
@@ -37,7 +42,7 @@ jobs:
         with:
           node-version: 22
       - name: Install dependencies
-        run: npm install
+        run: npm ci
       - name: Link existing Expo project and configure OTA
         run: |
           npx eas-cli@latest init --account faizanexpos-team --force --non-interactive
