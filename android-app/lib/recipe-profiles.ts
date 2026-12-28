@@ -13,6 +13,7 @@ export type RecipeProfile = {
   archived_at: string | null;
   price_version: number;
   created_at?: string;
+  price_series_id?: string;
 };
 
 export type RecipeProfileRefs = {
@@ -24,11 +25,11 @@ export function cleanRecipeProductName(name: string): string {
   return String(name || "").replace(/\s+\(\d+\.\d{3} BD\)$/, "").trim();
 }
 
-/** Only profiles that the production barcode decoder can actually use. */
+/** Archived prices remain in history but are never eligible for Production. */
 export function isProductionProfile(profile: RecipeProfile): boolean {
   const code = String(profile.item_code);
   const prefix = String(profile.barcode_prefix || "");
-  return profile.review_status === "validated" &&
+  return profile.archived_at === null && profile.review_status === "validated" &&
     /^\d{4}$/.test(code) &&
     (!prefix || prefix.startsWith("96" + code)) &&
     ["price5_verified", "price5_unverified", "price6"].includes(profile.pattern_mode || "") &&
@@ -37,12 +38,10 @@ export function isProductionProfile(profile: RecipeProfile): boolean {
     [1, 5].includes(Number(profile.rounding_fils));
 }
 
-/** One product per PLU. Prefer the latest active verified price, while
- * keeping archived verified prices usable during training of a new price. */
+/** One product per PLU, using only active verified prices. */
 export function preferredRecipeProfiles<T extends RecipeProfile>(profiles: readonly T[]): T[] {
   const byCode = new Map<string, T>();
   const compare = (a: T, b: T) =>
-    Number(Boolean(a.archived_at)) - Number(Boolean(b.archived_at)) ||
     Number(b.price_version || 1) - Number(a.price_version || 1) ||
     String(b.created_at || "").localeCompare(String(a.created_at || "")) ||
     a.id.localeCompare(b.id);
@@ -65,7 +64,7 @@ export function resolveRecipeProfiles<T extends RecipeProfile>(refs: RecipeProfi
     const saved = byId.get(id);
     const replacement = saved && preferredByCode.get(String(saved.item_code));
     if (!replacement) errors.push(saved
-      ? role + " PLU " + saved.item_code + " needs a verified barcode price profile."
+      ? role + " PLU " + saved.item_code + " has no active verified price. Train or restore a price in Barcode Learning."
       : role + " profile is missing. Choose a replacement in Recipe Book.");
     return replacement;
   };
@@ -89,8 +88,8 @@ export function resolveRecipeProfiles<T extends RecipeProfile>(refs: RecipeProfi
   return { issue, outputs, errors };
 }
 
-/** Keep all compatible verified rates (including archived rates) for
- * barcode matching. New, unverified prices never enter this list. */
+/** Only active, compatible verified rates reach any Production decoder.
+ * Archived prices and unverified training versions never enter this list. */
 export function recipePriceVersions(profiles: readonly RecipeProfile[], code: string): ProductionPriceVersion[] {
   return profiles.filter(profile => String(profile.item_code) === code && isProductionProfile(profile))
     .map(profile => ({
@@ -101,4 +100,16 @@ export function recipePriceVersions(profiles: readonly RecipeProfile[], code: st
       barcodePrefix: String(profile.barcode_prefix || ""),
       patternMode: String(profile.pattern_mode)
     }));
+}
+
+/** The database permits one active price per owner and price series. */
+export function activePriceSeriesPeer<T extends Pick<RecipeProfile, "id" | "price_series_id" | "archived_at">>(
+  profile: T, profiles: readonly T[]
+): T | undefined {
+  if (!profile.price_series_id) return undefined;
+  return profiles.find(candidate =>
+    candidate.id !== profile.id &&
+    candidate.price_series_id === profile.price_series_id &&
+    candidate.archived_at === null
+  );
 }
