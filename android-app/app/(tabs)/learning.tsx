@@ -1191,7 +1191,7 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   content: { paddingHorizontal: 18, paddingTop: 20, paddingBottom: 36 },
   eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.2, marginBottom: 4, ...(pulse ? {fontSize:10,letterSpacing:1.6} as const : {}) },
   refresh: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, marginBottom: 18, ...(pulse ? {backgroundColor:colors.blueSoft,width:42,height:42,borderRadius:14,alignItems:'center',justifyContent:'center'} as const : {}) },
-  searchBar: { flexDirection:"row",alignItems:"center",paddingHorizontal:12,gap:9,borderRadius:10,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line, ...(pulse ? {borderRadius:14,minHeight:50,backgroundColor:colors.canvas,borderColor:colors.line,backgroundColor:colors.surface} as const : {}) },
+  searchBar: { flexDirection:"row",alignItems:"center",paddingHorizontal:12,gap:9,borderRadius:10,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line, ...(pulse ? {borderRadius:14,minHeight:50,borderColor:colors.line,backgroundColor:colors.surface} as const : {}) },
   searchText: {flex:1,minHeight:46,fontSize:15,color:colors.ink},
   filters: {flexDirection:"row",gap:6,flexWrap:"wrap",marginVertical:12},
   filter: {flexGrow:1,paddingHorizontal:8,minHeight:40,borderRadius:9,alignItems:"center",justifyContent:"center",backgroundColor:colors.surface,borderColor:colors.line,borderWidth:1, ...(pulse ? {borderRadius:24,minHeight:42} as const : {}) },
