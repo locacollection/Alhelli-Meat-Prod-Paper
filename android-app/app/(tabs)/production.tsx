@@ -1,3 +1,4 @@
+import { inspectRead, scanColors, type ScanMark } from "../../lib/scan-status";
 import { IssuePanel, ReviewCard } from "../../components/ProductionReview";
 import { reviewTab, numberLabels } from "../../lib/review-display";
 import {workflow,recipeMatches} from "../../lib/appearance-flow";
@@ -44,12 +45,15 @@ function SheetClock({start}:{start:number}) {
 type SheetScanStage = {
   start:number;
   tile:number;
+  retry?:string;
+  elapsed?:string;
+  checked:number;
   uri: string;
   width: number;
   height: number;
   photoNumber: number;
   photoTotal: number;
-  detections: Array<{ barcode: string; bounds: SheetBarcodeBounds }>;
+  detections: Array<ScanMark & { barcode: string; bounds: SheetBarcodeBounds }>;
   activeBounds: SheetBarcodeBounds | null;
   activeBarcode: string;
   current: number;
@@ -107,11 +111,11 @@ export default function ProductionScreen() {
   const sheetLaserY = useRef(new Animated.Value(0)).current;
   const totalsPulse = useRef(new Animated.Value(1)).current;
   const [scanned, setScanned] = useState(false);
-  const [lastScan,setLastScan]=useState("");
   const [sheetScanning, setSheetScanning] = useState(false);
   const stopScan = useRef(false);
   const [stopping,setStopping]=useState(false);
   const [scanStage, setScanStage] = useState<SheetScanStage | null>(null);
+  const [reports,setReports]=useState<SheetScanStage[]>([]);
   const [scanImageLayout, setScanImageLayout] = useState({ width: 0, height: 0 });
   const [photoEditorAssets, setPhotoEditorAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
   const [barcode, setBarcode] = useState("");
@@ -162,7 +166,7 @@ export default function ProductionScreen() {
 
 
   useEffect(() => {
-    if (!scanStage || scanImageLayout.height <= 0) {
+    if (!scanStage || scanStage.elapsed || scanStage.total || scanImageLayout.height <= 0) {
       sheetLaserY.stopAnimation();
       sheetLaserY.setValue(0);
       return;
@@ -179,7 +183,7 @@ export default function ProductionScreen() {
     ]));
     sweep.start();
     return () => sweep.stop();
-  }, [scanStage?.photoNumber, scanStage?.uri, scanImageLayout.height, sheetLaserY]);
+  }, [scanStage?.photoNumber, scanStage?.uri, scanStage?.total, scanStage?.elapsed, scanImageLayout.height, sheetLaserY]);
 
   useEffect(() => {
     if (!scanStage?.activeBounds) {
@@ -199,7 +203,7 @@ export default function ProductionScreen() {
     setLoaded(false); setReviewNotes([]);
     if (!supabase || !session?.user) {
       setRecipes([]); setCatalog([]);
-      setEntries([]); setSavedPaperId(null); setSelectedId(""); setSelectedIds([]); setGrnCodes([]); setExcluded([]);
+      setEntries([]); setReports([]); setSavedPaperId(null); setSelectedId(""); setSelectedIds([]); setGrnCodes([]); setExcluded([]);
       setLoading(false);
       return;
     }
@@ -385,6 +389,7 @@ export default function ProductionScreen() {
   }
 
   function cancelScan(){
+    if(scanStage?.elapsed){ setScanStage(null); return; }
     stopScan.current=true;
     setStopping(true);
   }
@@ -394,6 +399,7 @@ export default function ProductionScreen() {
       setSheetScanning(false);
       return;
     }
+    let report:SheetScanStage | undefined;
     try {
       let id = nextId;
       const additions: LabelEntry[] = [];
@@ -401,40 +407,47 @@ export default function ProductionScreen() {
       const rejected: string[] = [];
       stopScan.current=false;
       setStopping(false);
-      const durations:string[]=[];
+
+      const saved=new Set(catalog.map(profile=>String(profile.item_code)));
+      const completed:SheetScanStage[]=[];
       const scanSessionId = String(Date.now());
       for (let index = 0; index < assets.length; index++) {
         const asset = assets[index];
         setScanImageLayout({ width: 0, height: 0 });
         const start=Date.now();
-        setScanStage({
-          start,tile:0,
+        let stage:SheetScanStage={
+          start,tile:0,checked:0,
           uri: asset.uri, width: asset.width, height: asset.height,
           photoNumber: index + 1, photoTotal: assets.length,
           detections: [], activeBounds: null, activeBarcode: "", current: 0, total: 0
-        });
+        };
+        const update=(change:Partial<SheetScanStage>)=>{
+          stage={...stage,...change};
+          setScanStage(stage);
+        };
+        setScanStage(stage);
         const detected = await scanAndCropSheetLabels(
           asset.uri, asset.width, asset.height,
           (progress: SheetScanProgress) => {
-            setScanStage(current => {
-              if (!current) return current;
-              if (progress.phase === "detected") {
-                return { ...current, detections: progress.detections, total: progress.detections.length, current: 0 };
-              }
-              return {
-                ...current,
-                activeBounds: progress.bounds,
-                activeBarcode: progress.barcode,
-                current: progress.current,
-                total: progress.total
-              };
-            });
+            if(progress.phase==="recovery"){
+              update({retry:`Rechecking areas · ${progress.completed+1} / ${progress.total}`});
+            } else if(progress.phase==="detected"){
+              update({uri:progress.uri,width:progress.width,height:progress.height,retry:undefined,
+                detections:progress.detections.map(item=>({...item,...inspectRead(item,owners,saved,false)})),
+                total:progress.detections.length});
+            } else if(progress.phase==="checked"){
+              const mark=inspectRead(progress.label,owners,saved,true);
+              update({checked:progress.label.scanOrder,activeBounds:null,
+                detections:stage.detections.map((item,i)=>i===progress.label.scanOrder-1 ? {...item,...mark}:item)});
+            } else {
+              update({activeBounds:progress.bounds,activeBarcode:progress.barcode,current:progress.current});
+            }
           },
           undefined,
           Number(asset.exif?.Orientation ?? 1),
           {
             cancelled:()=>stopScan.current,
-            tile:tile=>setScanStage(current=>current ? {...current,tile} : null),
+            tile:tile=>update({tile}),
             include:barcode=>!("error" in routeLabel(barcode,owners)),
             skipOcr:barcode=>{
               const result=routeLabel(barcode,owners);
@@ -447,21 +460,24 @@ export default function ProductionScreen() {
           }
         );
         if(stopScan.current) { setMessage("Scan cancelled · No new labels added"); return; }
-        durations.push(((Date.now()-start)/1000).toFixed(1));
+        const elapsed=((Date.now()-start)/1000).toFixed(1);
+        completed.push({...stage,elapsed,activeBounds:null,activeBarcode:""});
+        if(!detected.length) rejected.push(`Sheet ${index+1} · No labels found · rescan`);
         const decoded = detected.map(item => ({ ...item, result: routeLabel(item.barcode, owners) }));
         imageBarcodeCount += detected.length;
         const sheetId = "Sheet " + scanSessionId + "-" + (index + 1);
         for (const item of decoded) {
-          if ("error" in item.result) {
-            rejected.push(item.barcode + " · " + item.result.error);
+          const mark=stage.detections[item.scanOrder-1];
+          if ("error" in item.result || item.rescan || mark.state==="excluded") {
+            rejected.push(`Sheet ${index+1} · #${item.scanOrder} · ${item.barcode || "Unreadable"} · ${mark.reason}`);
             continue;
           }
           const recipe = item.result.recipe;
           const isInput = item.result.code === recipe.issue?.code;
           const detectedValues = inferOcrValues(item.barcode, recipe, item.ocrText || "");
           const matched = detectedValues.matched && Boolean(detectedValues.weight && detectedValues.unit && detectedValues.printed);
-          const autoConfirmed = matched && !detectedValues.reason;
-          const requiresReview = !matched || Boolean(detectedValues.reason);
+          const autoConfirmed = mark.state==="verified";
+          const requiresReview = !autoConfirmed;
           additions.push({
             id: String(id++), recipeId: recipe.id, fromPhoto: true,
             barcode: item.barcode,
@@ -470,9 +486,9 @@ export default function ProductionScreen() {
             printed: detectedValues.printed,
             matchedProfileId: detectedValues.profileId || undefined,
             ocrText: item.ocrText,
-            reviewReason: requiresReview ? (!recipe.issue && matched
+            reviewReason: item.issue || (requiresReview ? (!recipe.issue && matched
               ? "Check the sticker against the calculated GRN quantity before confirming."
-              : detectedValues.reason || "Please review the barcode-based calculation.") : undefined,
+              : detectedValues.reason || "Please review the barcode-based calculation.") : undefined),
             autoConfirmed,
             kind: isInput ? "input" : "normal",
             sheetId,
@@ -485,10 +501,12 @@ export default function ProductionScreen() {
           });
         }
       }
+      setReports(completed);
+      report=completed.find(page=>!page.total || page.detections.some(d=>d.state!=="verified")) ?? completed[completed.length-1];
       if (rejected.length) setExcluded(current => current.concat(rejected));
       if (!additions.length) {
         setMessage(imageBarcodeCount
-          ? "Found " + imageBarcodeCount + " barcode(s), but none matched the selection. " + rejected.length + " label(s) were skipped because their PLUs are not in this recipe."
+          ? "No usable labels. Check the scan results."
           : "No EAN-13 barcodes were detected in the selected photos. Try rotating or cropping the images, then scan again.");
         return;
       }
@@ -498,14 +516,12 @@ export default function ProductionScreen() {
       setNextId(id);
       setSavedPaperId(null);
       const needsEditing = additions.filter(item => !item.confirmed).length;
-      setLastScan(durations.map((seconds,i)=>`Sheet ${i+1} · ${seconds}s`).join("   /   "));
       setMessage(additions.length + " labels · " + needsEditing + " to review · " + rejected.length + " excluded");
     } catch (error) {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
     } finally {
       setSheetScanning(false);
-      setScanStage(null);
-      setScanImageLayout({ width: 0, height: 0 });
+      setScanStage(report ?? null);
     }
   }
 
@@ -515,7 +531,6 @@ export default function ProductionScreen() {
       Alert.alert("Finish label correction", "Save or cancel the current label correction before scanning a sheet.");
       return;
     }
-    setLastScan("");
     setSheetScanning(true);
     setMessage("");
     try {
@@ -560,7 +575,7 @@ export default function ProductionScreen() {
 
   function startProduction() {
     setEntries([]); setNextId(1); setExcluded([]); setSavedPaperId(null);
-    setLastScan(""); setMessage(""); resetLabelFields(); setWorkStage("details");
+    setReports([]); setMessage(""); resetLabelFields(); setWorkStage("details");
     setRecipeQuery(""); setRatesOpen(false); setGrnOpen(loaded && recipes.length === 0); setGrnSearch(""); setGrnCodes([]);
     setSelectedId(""); setSelectedIds([]);
     setProductionStep("recipe");
@@ -672,7 +687,7 @@ export default function ProductionScreen() {
     Alert.alert("Clear this entire batch?", "This clears labels for every selected recipe. Saved papers stay in your account.", [
       { text: "Cancel", style: "cancel" },
       { text: "Clear", style: "destructive", onPress: () => {
-        setEntries([]); setExcluded([]); setMessage(""); setNextId(1); setSavedPaperId(null);
+        setEntries([]); setExcluded([]); setReports([]); setMessage(""); setNextId(1); setSavedPaperId(null);
       }}
     ]);
   }
@@ -912,7 +927,7 @@ export default function ProductionScreen() {
                     </Pressable>
                   ))}
                   {!!excluded.length && <View>
-                    <Text style={styles.errorText}>Unmatched labels excluded from totals</Text>
+                    <Text style={styles.errorText}>Check skipped labels</Text>
                     {excluded.map((value,i) => <Text style={styles.body} key={i}>{value}</Text>)}
                     <Pressable style={styles.historyButton} onPress={() => setExcluded([])}><Text style={styles.historyButtonText}>Confirm exclusions</Text></Pressable>
                   </View>}
@@ -960,7 +975,10 @@ export default function ProductionScreen() {
                       <Text style={styles.photoButtonText}>Gallery</Text>
                     </Pressable>
                   </View>
-                  {!!lastScan && <Text selectable style={styles.timing}>{lastScan}</Text>}
+                  {reports.length>0 && <Pressable onPress={()=>setScanStage(reports[0])} style={styles.historyButton}>
+                    <Text style={styles.historyButtonText}>Scan results · {reports.length} {reports.length===1?"sheet":"sheets"}</Text>
+                    <Ionicons name="chevron-forward" color={colors.brand} size={18}/>
+                  </Pressable>}
                   <Text style={styles.manualEntryTitle}>Single label</Text>
                   {selectedRecipe.issue && <TextInput style={styles.input} value={batchId} onChangeText={setBatchId} placeholder="Batch reference" placeholderTextColor={colors.muted}/>}
                   <View style={styles.barcodeRow}>
@@ -1067,7 +1085,7 @@ export default function ProductionScreen() {
           {!!conflicts.length && <Text style={styles.errorText}>Duplicate PLU {conflicts.join(", ")}</Text>}
                     <Pressable disabled={!available || !chosen.length} style={[styles.primaryButton, styles.continueButton, (!available || !chosen.length) && {backgroundColor:pulse?colors.muted:"#615F58"}]} onPress={() => {
                       const start = () => {
-                        setSelectedId(chosen[0].id); setEntries([]); setExcluded([]); setNextId(1); resetLabelFields();
+                        setSelectedId(chosen[0].id); setReports([]); setEntries([]); setExcluded([]); setNextId(1); resetLabelFields();
                         setMessage(""); setSavedPaperId(null); setWorkStage(steps[0].key); setProductionStep("work");
                       };
                       if (allEntries.length && !savedPaperId) Alert.alert("Replace draft?", "This clears all labels in this batch.", [
@@ -1086,17 +1104,17 @@ export default function ProductionScreen() {
           <View style={styles.sheetScanHeader}>
             <View style={{ flex: 1 }}>
               <Text style={styles.sheetScanTitle}>Sheet {scanStage?.photoNumber} / {scanStage?.photoTotal}</Text>
-              <Text style={styles.sheetScanSubtitle}>{stopping ? "Cancelling…" : scanStage?.total ? `Label ${scanStage.current} of ${scanStage.total}` : "Finding barcodes"}</Text>
+              <Text style={styles.sheetScanSubtitle}>{scanStage?.elapsed ? "Scan results · "+scanStage.elapsed+"s" : stopping ? "Cancelling…" : scanStage?.total ? `Label ${scanStage.current} of ${scanStage.total}` : "Finding barcodes"}</Text>
             </View>
-            {scanStage && <SheetClock start={scanStage.start}/>}
-            <Pressable accessibilityLabel="Cancel scan" style={{padding:10,marginLeft:10}} onPress={cancelScan}>
+            {scanStage && !scanStage.elapsed && <SheetClock start={scanStage.start}/>}
+            <Pressable accessibilityLabel={scanStage?.elapsed?"Close results":"Cancel scan"} style={{padding:10,marginLeft:10}} onPress={cancelScan}>
               <Ionicons name="close" size={27} color="#fff" />
             </Pressable>
           </View>
           {scanStage && (
             <View style={styles.sheetScanBody}>
               <View
-                key={scanStage.uri}
+                key={scanStage.uri+scanStage.photoNumber}
                 style={[styles.sheetImageFrame, { aspectRatio: scanStage.width / scanStage.height }]}
                 onLayout={event => setScanImageLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
               >
@@ -1110,31 +1128,61 @@ export default function ProductionScreen() {
                   const top = (scanImageLayout.height-scanStage.height*scale)/2 + detection.bounds.y * scale;
                   const width = detection.bounds.width * scale;
                   const height = detection.bounds.height * scale;
+                  const {color,icon}=scanColors[detection.state];
                   return (
-                    <Animated.View key={detection.barcode + "-" + index}
-                      style={[
-                        styles.barcodeGreenMask,
-                        { left, top, width: Math.max(width, 18), height: Math.max(height, 18) },
-                        active && { opacity: sheetMaskAnim, borderWidth: 3, backgroundColor: "rgba(25,190,105,0.30)" },
-                        !active && { opacity: index+1 < scanStage.current ? 0.95 : 0.55 }
-                      ]}>
-                      <View style={styles.barcodeMaskTag}>
-                        {index+1 < scanStage.current && <Ionicons name="checkmark" size={13} color="#fff" />}
-                        <Text style={styles.barcodeMaskText}>{index + 1}</Text>
+                    <Animated.View key={index} accessible accessibilityLabel={`Label ${index+1} · ${detection.reason}`}
+                      style={[styles.barcodeMask,{left,top,width:Math.max(width,16),height:Math.max(height,16),
+                        borderColor:color,backgroundColor:color+"38"},active && {opacity:sheetMaskAnim,borderWidth:3}]}>
+                      <View style={[styles.barcodeMaskTag,{backgroundColor:color}]}>
+                        <Ionicons name={icon} size={12} color="#091722"/>
+                        <Text style={styles.barcodeMaskText}>{index+1}</Text>
                       </View>
                     </Animated.View>
                   );
                 })}
-                {scanStage.detections.length === 0 && <Animated.View style={[styles.sheetScanLaser, { opacity: sheetMaskAnim, transform: [{ translateY: sheetLaserY }] }]} />}
+                {!scanStage.elapsed && !scanStage.total && <Animated.View style={[styles.sheetScanLaser,{opacity:sheetMaskAnim,transform:[{translateY:sheetLaserY}]}]}/>}
               </View>
-              <Text style={styles.sheetScanStatus}>
-                {scanStage.total
-                  ? (scanStage.activeBarcode ? `${scanStage.activeBarcode}` : `${scanStage.total} barcodes found`)
-                  : `Checking areas · ${scanStage.tile} / 9`}
-              </Text>
-              <View style={styles.sheetScanProgressTrack} accessibilityRole="progressbar" accessibilityValue={{text:scanStage.total ? `Label ${scanStage.current} of ${scanStage.total}` : `Area ${scanStage.tile} of 9`}}>
-                <View style={[styles.sheetScanProgressFill, { width: `${scanStage.total ? 25+75*Math.max(0,scanStage.current-1)/scanStage.total : 25*scanStage.tile/9}%` }]} />
+              <View style={styles.legend}>
+                {(["verified","review","excluded"] as const).map(state=>{
+                  const {color,icon,label}=scanColors[state];
+                  return <View key={state} style={styles.legendItem}>
+                    <Ionicons name={icon} size={16} color={color}/>
+                    <Text style={{color,fontWeight:"700",fontSize:12}}>{label} {scanStage.detections.filter(d=>d.state===state).length}</Text>
+                  </View>;
+                })}
               </View>
+              {scanStage.elapsed ? <>
+                {!scanStage.total ? <Text style={styles.sheetScanStatus}>No barcodes found · Rescan this sheet</Text> :
+                  scanStage.detections.every(d=>d.state==="verified") ?
+                    <Text style={styles.sheetScanStatus}>All {scanStage.total} detected labels verified</Text> :
+                    <ScrollView style={{width:"100%",maxHeight:110,flexGrow:0}}>
+                      {scanStage.detections.map((d,i)=>d.state==="verified"?null:
+                        <Text key={i} style={{color:scanColors[d.state].color,fontSize:13,lineHeight:20,marginBottom:4}}>
+                          #{i+1} · {d.barcode || "Unreadable"} · {d.reason}
+                        </Text>)}
+                    </ScrollView>}
+                <View style={styles.legend}>
+                  {scanStage.photoTotal>1 && <>
+                    <Pressable accessibilityLabel="Previous sheet" disabled={scanStage.photoNumber===1}
+                      style={styles.reportButton} onPress={()=>setScanStage(reports[scanStage.photoNumber-2])}>
+                      <Ionicons name="chevron-back" size={21} color={scanStage.photoNumber===1?"#687689":"white"}/>
+                    </Pressable>
+                    <Pressable accessibilityLabel="Next sheet" disabled={scanStage.photoNumber===scanStage.photoTotal}
+                      style={styles.reportButton} onPress={()=>setScanStage(reports[scanStage.photoNumber])}>
+                      <Ionicons name="chevron-forward" size={21} color={scanStage.photoNumber===scanStage.photoTotal?"#687689":"white"}/>
+                    </Pressable>
+                  </>}
+                  <Pressable style={[styles.reportButton,{flex:1,backgroundColor:"#087660"}]} onPress={()=>setScanStage(null)}>
+                    <Text style={{color:"white",fontWeight:"700"}}>Done</Text>
+                  </Pressable>
+                </View>
+              </> : <>
+                <Text style={styles.sheetScanStatus}>{scanStage.retry ?? (scanStage.total ?
+                  (scanStage.activeBarcode || `${scanStage.total} found`) : `Checking areas · ${scanStage.tile} / 9`)}</Text>
+                <View style={styles.sheetScanProgressTrack} accessibilityRole="progressbar">
+                  <View style={[styles.sheetScanProgressFill,{width:`${scanStage.total ? 25+75*scanStage.checked/scanStage.total : 25*scanStage.tile/9}%`}]}/>
+                </View>
+              </>}
             </View>
           )}
         </View>
@@ -1303,9 +1351,12 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   sheetScanSubtitle: { color: "#B9C9BE", fontSize: 12, marginTop: 5 },
   sheetScanBody: { flex: 1, paddingHorizontal: 14, justifyContent: "center", alignItems: "center" },
   sheetImageFrame: { position: "relative", width:"100%", flexShrink:1, overflow: "hidden", borderRadius: 14, backgroundColor: "#182b43" },
-  barcodeGreenMask: { position: "absolute", borderWidth: 2, borderColor: "#35E68B", borderRadius: 5, backgroundColor: "rgba(25,190,105,0.13)" },
-  barcodeMaskTag: { position: "absolute", top: -1, left: -1, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 4, paddingVertical: 2, borderBottomRightRadius: 6, backgroundColor: "#07964F" },
-  barcodeMaskText: { color: "#fff", fontSize: 9, fontWeight: "800" },
+  barcodeMask:{position:"absolute",borderWidth:2,borderRadius:4},
+  barcodeMaskTag:{position:"absolute",left:-2,top:-2,flexDirection:"row",alignItems:"center",paddingRight:3,borderRadius:3},
+  barcodeMaskText:{fontSize:10,fontWeight:"900",color:"#091722"},
+  legend:{width:"100%",flexDirection:"row",justifyContent:"space-between",flexWrap:"wrap",gap:6,marginVertical:12},
+  legendItem:{flexDirection:"row",alignItems:"center",gap:2},
+  reportButton:{backgroundColor:"#23374D",borderRadius:12,minWidth:48,minHeight:46,alignItems:"center",justifyContent:"center"},
   sheetScanLaser: { position: "absolute", top: 0, left: 0, right: 0, height: 3, backgroundColor: "#35E68B", shadowColor: "#35E68B", shadowOpacity: 1, shadowRadius: 10, elevation: 5 },
   sheetScanStatus: { color: "#fff", fontSize: 14, fontWeight: "700", textAlign: "center", marginTop: 20 },
   sheetScanProgressTrack: { width: "100%", height: 6, borderRadius: 6, backgroundColor: "#34443A", marginTop: 18, overflow: "hidden" },

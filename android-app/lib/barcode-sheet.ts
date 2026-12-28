@@ -1,3 +1,4 @@
+import { validLearningBarcode } from "./barcode-learning-core";
 import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
 import TextRecognition from "@react-native-ml-kit/text-recognition";
 import * as ImageManipulator from "expo-image-manipulator";
@@ -5,10 +6,13 @@ import { createSheetRotationCache, type SheetQuarterTurn } from "./sheet-rotatio
 
 type Bounds = { x: number; y: number; width: number; height: number };
 type DetectedBarcode = { format: number; value?: string | null; rawValue?: string | null; boundingBox?: Bounds | null };
-export type CroppedSheetLabel = { barcode: string; photoUri: string; ocrText: string; bounds: Bounds; column: number; row: number; scanOrder: number };
+type Located = {barcode:string; bounds:Bounds; issue?:string; unsupported?:boolean};
+export type CroppedSheetLabel = { unsupported?:boolean; rescan?:boolean; issue?:string; barcode: string; photoUri: string; ocrText: string; bounds: Bounds; column: number; row: number; scanOrder: number };
 export type SheetBarcodeBounds = Bounds;
 export type SheetScanProgress =
-  | { phase: "detected"; detections: Array<{ barcode: string; bounds: Bounds }> }
+  | { phase: "detected"; detections: Located[]; width:number; height:number; uri:string }
+  | { phase: "checked"; label:CroppedSheetLabel }
+  | { phase: "recovery"; completed:number; total:number }
   | { phase: "cropping"; current: number; total: number; barcode: string; bounds: Bounds };
 
 function readDetections(uri: string): Promise<DetectedBarcode[]> {
@@ -17,8 +21,9 @@ function readDetections(uri: string): Promise<DetectedBarcode[]> {
 function overlapsSameBarcode(a: Bounds, b: Bounds): boolean {
   const ax = a.x + a.width / 2, ay = a.y + a.height / 2;
   const bx = b.x + b.width / 2, by = b.y + b.height / 2;
-  const threshold = Math.max(a.width, a.height, b.width, b.height) * 0.4;
-  return Math.hypot(ax - bx, ay - by) < threshold;
+  // Compare along each axis so close rows with identical totals stay distinct.
+  return Math.abs(ax-bx) < Math.max(a.width,b.width)*0.45 &&
+    Math.abs(ay-by) < Math.max(a.height,b.height)*0.65;
 }
 
 /**
@@ -113,64 +118,81 @@ export async function scanAndCropSheetLabels(
   }
   imageWidth = uprightWidth;
   imageHeight = uprightHeight;
-  const detections: Array<{ barcode: string; bounds: Bounds }> = [];
-  const geometryDetections: Array<{ barcode: string; bounds: Bounds }> = [];
+  const geometryDetections: Located[] = [];
+  const uncertain: Located[] = [];
   const addDetections = async (scanUri: string, offsetX: number, offsetY: number, scaleX: number, scaleY: number) => {
     const items = await readDetections(scanUri);
     for (const item of items) {
-      if (item.format !== 32) continue;
+      // Other linear symbologies are visible in production but never routed as PLUs.
+      const unsupported=item.format!==32;
+      if(unsupported && (!options || ![1,2,4,8,64,128,512,1024].includes(item.format))) continue;
       const barcode = String(item.rawValue || item.value || "").replace(/\s/g, "");
       const box = item.boundingBox;
-      if (!/^\d{13}$/.test(barcode) || !box || !Number.isFinite(box.x) || !Number.isFinite(box.y) || box.width <= 0 || box.height <= 0) continue;
+      if (!box || !Number.isFinite(box.width) || !Number.isFinite(box.height) || !Number.isFinite(box.x) || !Number.isFinite(box.y) || box.width <= 0 || box.height <= 0) continue;
       const bounds = { x: offsetX + box.x * scaleX, y: offsetY + box.y * scaleY, width: box.width * scaleX, height: box.height * scaleY };
-      // Keep every EAN position for crop boundaries, including neighbouring PLUs.
-      // Only the target PLU is returned for training.
-      if (!geometryDetections.some(existing => existing.barcode === barcode && overlapsSameBarcode(existing.bounds, bounds)))
-        geometryDetections.push({ barcode, bounds });
-      if (expectedPrefix && !barcode.startsWith(expectedPrefix)) continue;
-      if (!detections.some(existing => existing.barcode === barcode && overlapsSameBarcode(existing.bounds, bounds)))
-        detections.push({ barcode, bounds });
+      if (unsupported || !/^\d{13}$/.test(barcode) || !validLearningBarcode(barcode)) {
+        if (!uncertain.some(item=>overlapsSameBarcode(item.bounds,bounds)))
+          uncertain.push({barcode,bounds,unsupported,issue:unsupported ? "Outside production barcode format" : "Incomplete or invalid EAN · rescan"});
+        continue;
+      }
+      const prior=geometryDetections.find(item=>overlapsSameBarcode(item.bounds,bounds));
+      if (!prior) geometryDetections.push({barcode,bounds});
+      else if (prior.barcode!==barcode) prior.issue="Conflicting reads · rescan";
     }
   };
-  await addDetections(scanUri, 0, 0, 1, 1);
-  // Re-scan an overlapping 3x3 grid. Full-sheet ML Kit detection can miss
-  // small EANs on dense production sheets; overlapping tiles give the decoder
-  // more pixels around labels near tile edges without losing their coordinates.
-  const tileColumns = 3, tileRows = 3;
-  const overlapX = Math.round(imageWidth * 0.055);
-  const overlapY = Math.round(imageHeight * 0.055);
-  // Decode once for all nine tiles. Keep a single tile in flight on low-memory phones.
-  const source = ImageManipulator.ImageManipulator.manipulate(scanUri);
-  const bitmap = await source.renderAsync().catch(()=>null);
-  source.release();
-  try {
-    for (let row = 0; row < tileRows; row++) for (let column = 0; column < tileColumns; column++) {
-      if(options?.cancelled()) return [];
-      const coreLeft = Math.floor(column * imageWidth / tileColumns);
-      const coreTop = Math.floor(row * imageHeight / tileRows);
-      const coreRight = Math.ceil((column + 1) * imageWidth / tileColumns);
-      const coreBottom = Math.ceil((row + 1) * imageHeight / tileRows);
-      const originX = Math.max(0, coreLeft - overlapX);
-      const originY = Math.max(0, coreTop - overlapY);
-      const right = Math.min(imageWidth, coreRight + overlapX);
-      const bottom = Math.min(imageHeight, coreBottom + overlapY);
-      const width = Math.max(1, right - originX);
-      const height = Math.max(1, bottom - originY);
+  let failed=false;
+  try { await addDetections(scanUri,0,0,1,1); } catch { failed=true; }
+  const source=ImageManipulator.ImageManipulator.manipulate(scanUri);
+  const bitmap=await source.renderAsync().catch(()=>null).finally(()=>source.release());
+  // A new grid shifts the seams. Scale only the recovery crops, with a
+  // bounded longest edge so a dense batch never holds several large tiles.
+  async function scanTile(column:number,row:number,n:number,retry:boolean) {
+    const dx=Math.ceil(imageWidth*(retry?0.10:0.085));
+    const dy=Math.ceil(imageHeight*(retry?0.10:0.085));
+    const originX=Math.max(0,Math.floor(column*imageWidth/n)-dx);
+    const originY=Math.max(0,Math.floor(row*imageHeight/n)-dy);
+    const width=Math.min(imageWidth,Math.ceil((column+1)*imageWidth/n)+dx)-originX;
+    const height=Math.min(imageHeight,Math.ceil((row+1)*imageHeight/n)+dy)-originY;
+    const context=ImageManipulator.ImageManipulator.manipulate(bitmap ?? scanUri);
+    try {
+      context.crop({originX,originY,width,height});
+      if(retry) {
+        const factor=Math.min(2,1800/Math.max(width,height));
+        if(factor>1) context.resize({width:Math.round(width*factor)});
+      }
+      const image=await context.renderAsync();
       try {
-        const context = ImageManipulator.ImageManipulator.manipulate(bitmap ?? scanUri);
-        const renderTile = async () => {
-          try {
-            const image = await context.crop({originX,originY,width,height}).renderAsync();
-            try { return await image.saveAsync({compress:1,format:ImageManipulator.SaveFormat.JPEG}); }
-            finally { image.release(); }
-          } finally { context.release(); }
-        };
-        const tile=await renderTile();
-        await addDetections(tile.uri, originX, originY, width / tile.width, height / tile.height);
-      } catch { /* Continue with every remaining tile. */ }
-      options?.tile(row*tileColumns+column+1);
+        const tile=await image.saveAsync({compress:1,format:ImageManipulator.SaveFormat.JPEG});
+        await addDetections(tile.uri,originX,originY,width/tile.width,height/tile.height);
+      } finally { image.release(); }
+    } finally { context.release(); }
+  }
+  try {
+    for(let i=0;i<9;i++) {
+      if(options?.cancelled()) return [];
+      try { await scanTile(i%3,Math.floor(i/3),3,false); } catch { failed=true; }
+      options?.tile(i+1);
+    }
+    const boxes=geometryDetections.map(d=>d.bounds);
+    // A gap well beyond normal sticker spacing can hide a missing barcode.
+    const gap=boxes.some(a=>boxes.some(b=>{
+      const size=Math.max(a.width,b.width);
+      if(Math.abs(a.x-b.x)>size*0.8 || b.y-a.y<size*3.1) return false;
+      return !boxes.some(c=>c.y>a.y && c.y<b.y && Math.abs(c.x-a.x)<size*0.8);
+    }));
+    if (failed || boxes.length<3 || gap || uncertain.some(u=>!u.unsupported) || boxes.some(b=>Math.max(b.width,b.height)<190)) {
+      for(let i=0;i<4;i++){
+        if(options?.cancelled()) return [];
+        onProgress?.({phase:"recovery",completed:i,total:4});
+        try { await scanTile(i%2,Math.floor(i/2),2,true); } catch { /* Keep earlier reads. */ }
+      }
     }
   } finally { bitmap?.release(); }
+  if (options) for (const partial of uncertain) {
+    if (!geometryDetections.some(d=>overlapsSameBarcode(d.bounds,partial.bounds))) geometryDetections.push(partial);
+  }
+  const detections=geometryDetections.filter(d=>
+    (!expectedPrefix || d.barcode.startsWith(expectedPrefix)) && (!d.issue || options));
   const widths = detections.map(item => item.bounds.width).sort((a, b) => a - b);
   const medianWidth = widths.length ? widths[Math.floor(widths.length / 2)] : imageWidth * 0.03;
   // Allow normal camera perspective/skew within a printed column. The prior
@@ -187,7 +209,7 @@ export async function scanAndCropSheetLabels(
     column.center = column.items.reduce((sum, item) => sum + item.bounds.x + item.bounds.width / 2, 0) / column.items.length;
   }
   columns.sort((a, b) => a.center - b.center);
-  const orderedDetections: Array<{ barcode: string; bounds: Bounds; column: number; row: number; scanOrder: number }> = [];
+  const orderedDetections: Array<Located & { column: number; row: number; scanOrder: number }> = [];
   for (let columnIndex = 0; columnIndex < columns.length; columnIndex++) {
     const orderedInColumn = [...columns[columnIndex].items].sort((a, b) =>
       (a.bounds.y + a.bounds.height / 2) - (b.bounds.y + b.bounds.height / 2)
@@ -204,7 +226,11 @@ export async function scanAndCropSheetLabels(
       compress: 1, format: ImageManipulator.SaveFormat.JPEG
     })
   );
-  onProgress?.({ phase: "detected", detections: orderedDetections.map(item => ({ barcode: item.barcode, bounds: item.bounds })) });
+  onProgress?.({ phase:"detected", detections:orderedDetections, width:imageWidth,height:imageHeight,uri:scanUri });
+  function finish(label:CroppedSheetLabel) {
+    cropped.push(label);
+    onProgress?.({phase:"checked",label});
+  }
   for (let index = 0; index < orderedDetections.length; index++) {
     if(options?.cancelled()) return [];
     const detection = orderedDetections[index];
@@ -216,8 +242,8 @@ export async function scanAndCropSheetLabels(
       bounds: detection.bounds
     });
     // Keep excluded PLUs in spatial ordering and the rejection report.
-    if(options && !options.include(detection.barcode)) {
-      cropped.push({...detection, photoUri:"", ocrText:""});
+    if(detection.issue || (options && !options.include(detection.barcode))) {
+      finish({...detection,rescan:!!detection.issue, photoUri:"", ocrText:""});
       continue;
     }
     // A vertical EAN means the physical label is sideways. Rotate the sheet
@@ -297,7 +323,8 @@ export async function scanAndCropSheetLabels(
         }
       } catch { /* Try the opposite orientation before abandoning this label. */ }
     }
-    if (best) cropped.push({ barcode: detection.barcode, photoUri: previewUri, ocrText: best.text, bounds: detection.bounds, column: detection.column, row: detection.row, scanOrder: detection.scanOrder });
+    if (best) finish({...detection,photoUri:previewUri,ocrText:best.text});
+    else if (options) finish({...detection,photoUri:"",ocrText:"",issue:"Sticker crop failed · check label"});
   }
   return cropped;
 }

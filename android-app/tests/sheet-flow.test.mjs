@@ -22,18 +22,21 @@ const stubs={
   "expo-image-manipulator":`
     export const SaveFormat={JPEG:'jpeg'};
     export const ImageManipulator={manipulate:()=>globalThis.fixture.context()};
-    export const manipulateAsync=async (uri,[action])=>({
+    export const manipulateAsync=async (uri,[action])=>{
+      if(action?.crop && globalThis.fixture.failCrop) throw new Error("crop failed");
+      return ({
       uri:uri+(action?.rotate?"/rotate"+action.rotate:action?.crop?"/crop":""),
       width:2000,height:1200
-    });
+    });}
   `
 };
 const hooks=registerHooks({resolve(spec,ctx,next){
   if(stubs[spec]) return {shortCircuit:true,url:"data:text/javascript,"+encodeURIComponent(stubs[spec])};
-  return next(["./sheet-rotation-cache","./barcode-learning-core"].includes(spec)?spec+".ts":spec,ctx);
+  return next(["./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
 }});
 const {scanAndCropSheetLabels}=await import("../lib/barcode-sheet.ts");
 const {verifiedReading}=await import("../lib/production-core.ts");
+const {inspectRead}=await import("../lib/scan-status.ts");
 hooks.deregister();
 
 const raw="966777"+learningPriceVerifier(3500)+"03500";
@@ -46,15 +49,23 @@ test("barcode alone or contradictory sticker cannot short circuit OCR",()=>{
   assert.equal(verifiedReading(barcode,recipe,good),true);
 });
 
-async function run(text,{include=true,stop=99,vertical=false,skipOcr=false}={}) {
+async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,scan,progress,failCrop=false}={}) {
   let reads=0,tiles=0,releases=0;
   globalThis.fixture={
-    scan:uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : [],
+    failCrop,scan:scan ?? (uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : []),
     read:()=>{reads++;return {text:typeof text==="function"?text(reads):text}},
-    context:()=>({crop(){return this},release(){releases++},async renderAsync(){return {release(){releases++},async saveAsync(){return {uri:"tile",width:500,height:500}}}}})
+    context:()=>{
+      let width=1200,height=1600,scaled=false;
+      return {
+        crop(rect){width=rect.width;height=rect.height;return this},
+        resize(size){height=Math.round(height*size.width/width);width=size.width;scaled=true;return this},
+        release(){releases++},
+        async renderAsync(){return {release(){releases++},async saveAsync(){return {uri:scaled?"zoom":"tile",width,height}}}}
+      };
+    }
   };
   try {
-    const labels=await scanAndCropSheetLabels("sheet",1200,1600,undefined,undefined,1,{
+    const labels=await scanAndCropSheetLabels("sheet",1200,1600,progress,undefined,1,{
       skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
     });
     return {labels,reads,tiles,releases};
@@ -64,7 +75,7 @@ test("three readable stickers use three OCR calls with all nine detection tiles"
   const result=await run(good);
   assert.equal(result.tiles,9);
   assert.equal(result.reads,3);
-  assert.equal(result.releases,20);
+  assert.equal(result.releases,28); // source and bitmap + 13 contexts and their rendered tiles
   assert.deepEqual(result.labels.map(l=>l.row),[1,2,3]);
 });
 test("uncertain readings retain all orientation retries",async()=>{
@@ -104,4 +115,82 @@ test("barcode fast path retains review crops and does zero text recognition",asy
   assert.equal(result.reads,0);
   assert.equal(result.labels.length,3);
   assert.ok(result.labels.every(l=>l.photoUri==="sheet/crop" && l.ocrText===""));
+});
+
+const owners=new Map([["6777",recipe]]);
+const saved=new Set(["6777","6780"]);
+function codeFor(plu){
+  const data="96"+plu+raw.slice(6);
+  return data+(10-[...data].reduce((sum,d,i)=>sum+Number(d)*(i%2?3:1),0)%10)%10;
+}
+function box(y,value=barcode,x=100,width=200,height=40){
+  return {format:32,rawValue:value,boundingBox:{x,y,width,height}};
+}
+test("only completed and verified readings turn green",()=>{
+  const hit={barcode,photoUri:"crop",ocrText:good};
+  assert.equal(inspectRead(hit,owners,saved,false).state,"reading");
+  assert.equal(inspectRead(hit,owners,saved,true).state,"verified");
+  for(const change of [{photoUri:""},{ocrText:"WEIGHT 2.000 KG"},{barcode:"9667"},{issue:"Conflicting reads"}])
+    assert.equal(inspectRead({...hit,...change},owners,saved,true).state,"review");
+  const mixed={...recipe,priceVersions:{"6777":[...recipe.priceVersions["6777"],{...recipe.priceVersions["6777"][0],id:"b",unitPriceFils:1750}]}};
+  const multiple=new Map([["6777",mixed]]);
+  assert.equal(inspectRead({...hit,ocrText:""},multiple,saved,true).state,"review");
+  assert.equal(inspectRead(hit,multiple,saved,true).state,"verified");
+});
+test("red distinguishes other recipes from unknown products",()=>{
+  for(const [plu,reason] of [["6780","Outside selected recipes"],["9999","Not in Products"]]){
+    for(const done of [false,true])
+      assert.deepEqual(inspectRead({barcode:codeFor(plu)},owners,saved,done),{state:"excluded",reason});
+  }
+});
+test("regular sheet avoids extra passes and keeps separate identical sticker positions",async()=>{
+  const result=await run(good,{scan:uri=>uri==="sheet"?[box(100),box(160),box(220)]:[]});
+  assert.equal(result.releases,20);
+  assert.equal(result.labels.length,3);
+});
+test("shifted grid recovers a missing row, scales it back and suppresses overlapping duplicates",async()=>{
+  const events=[];
+  let zoom=0;
+  const result=await run(good,{progress:event=>events.push(event),scan:uri=>{
+    if(uri==="sheet") return [box(100),box(900),box(1200)];
+    if(uri==="zoom" && ++zoom===1) return [box(187.5,barcode,187.5,375,75),box(937.5,barcode,187.5,375,75)];
+    return [];
+  }});
+  assert.equal(zoom,4);
+  assert.deepEqual(result.labels.map(l=>l.bounds.y),[100,500,900,1200]);
+  assert.deepEqual(events.filter(e=>e.phase==="checked").map(e=>e.label.scanOrder),[1,2,3,4]);
+  assert.equal(result.releases,28);
+});
+test("a failed full sheet read can recover from a tile",async()=>{
+  let first=true;
+  const result=await run(good,{scan:uri=>{
+    if(uri==="sheet") throw new Error("decode failed");
+    if(first){first=false;return [box(120)]}
+    return [];
+  }});
+  assert.equal(result.labels.length,1);
+  assert.equal(result.labels[0].barcode,barcode);
+});
+test("partial, conflicting and unsupported labels cannot be counted as verified",async()=>{
+  const result=await run(good,{scan:uri=>uri==="sheet"?[
+    box(100),box(101,codeFor("6780")),box(400,"9667"),{...box(700,"12345678"),format:64}
+  ]:[]});
+  assert.equal(result.reads,0);
+  assert.ok(result.labels.every(l=>l.rescan));
+  assert.deepEqual(result.labels.map(l=>inspectRead(l,owners,saved,true).state),["review","review","excluded"]);
+});
+test("a complete tile read replaces an incomplete value at the same position",async()=>{
+  let first=true;
+  const result=await run(good,{scan:uri=>{
+    if(uri==="sheet") return [box(100,"9667")];
+    if(first){first=false;return [box(100)]}
+    return [];
+  }});
+  assert.equal(result.labels.length,1);
+  assert.equal(inspectRead(result.labels[0],owners,saved,true).state,"verified");
+});
+test("crop failures keep a yellow record for every barcode",async()=>{
+  const result=await run(good,{failCrop:true});
+  assert.equal(result.labels.length,3);
+  assert.ok(result.labels.every(l=>inspectRead(l,owners,saved,true).state==="review"));
 });
