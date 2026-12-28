@@ -1,4 +1,4 @@
-import { inspectRead, scanColors, type ScanMark } from "../../lib/scan-status";
+import { scanEntry, inspectRead, scanColors, type ScanMark } from "../../lib/scan-status";
 import { IssuePanel, ReviewCard } from "../../components/ProductionReview";
 import { reviewTab, numberLabels } from "../../lib/review-display";
 import {workflow,recipeMatches} from "../../lib/appearance-flow";
@@ -20,7 +20,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import {
-  decodeBarcode, formatKg, formatMoney, canSkipPriceOcr, verifiedReading, inferManualValues, inferOcrValues, inferOutputValues, verifyProductionLabel,
+  decodeBarcode, formatKg, formatMoney, canSkipPriceOcr, verifiedReading, inferManualValues, inferOutputValues, verifyProductionLabel,
   type LabelEntry, type ProductionPriceVersion, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import {useAppearance,screenStyles} from "../../providers/appearance";
@@ -124,6 +124,7 @@ export default function ProductionScreen() {
   const [printed, setPrinted] = useState("");
   const [batchId, setBatchId] = useState("Input batch 1");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [emptySheets,setEmptySheets]=useState<string[]>([]);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [allEntries, setEntries] = useState<LabelEntry[]>([]);
   const [labelView, setLabelView] = useState<"review" | "unconfirmed" | "confirmed">("review");
@@ -203,7 +204,7 @@ export default function ProductionScreen() {
     setLoaded(false); setReviewNotes([]);
     if (!supabase || !session?.user) {
       setRecipes([]); setCatalog([]);
-      setEntries([]); setReports([]); setSavedPaperId(null); setSelectedId(""); setSelectedIds([]); setGrnCodes([]); setExcluded([]);
+      setEntries([]); setEmptySheets([]); setReports([]); setSavedPaperId(null); setSelectedId(""); setSelectedIds([]); setGrnCodes([]); setExcluded([]);
       setLoading(false);
       return;
     }
@@ -462,47 +463,22 @@ export default function ProductionScreen() {
         if(stopScan.current) { setMessage("Scan cancelled · No new labels added"); return; }
         const elapsed=((Date.now()-start)/1000).toFixed(1);
         completed.push({...stage,elapsed,activeBounds:null,activeBarcode:""});
-        if(!detected.length) rejected.push(`Sheet ${index+1} · No labels found · rescan`);
-        const decoded = detected.map(item => ({ ...item, result: routeLabel(item.barcode, owners) }));
         imageBarcodeCount += detected.length;
         const sheetId = "Sheet " + scanSessionId + "-" + (index + 1);
-        for (const item of decoded) {
+        for (const item of detected) {
           const mark=stage.detections[item.scanOrder-1];
-          if ("error" in item.result || item.rescan || mark.state==="excluded") {
-            rejected.push(`Sheet ${index+1} · #${item.scanOrder} · ${item.barcode || "Unreadable"} · ${mark.reason}`);
-            continue;
-          }
-          const recipe = item.result.recipe;
-          const isInput = item.result.code === recipe.issue?.code;
-          const detectedValues = inferOcrValues(item.barcode, recipe, item.ocrText || "");
-          const matched = detectedValues.matched && Boolean(detectedValues.weight && detectedValues.unit && detectedValues.printed);
-          const autoConfirmed = mark.state==="verified";
-          const requiresReview = !autoConfirmed;
-          additions.push({
-            id: String(id++), recipeId: recipe.id, fromPhoto: true,
-            barcode: item.barcode,
-            weight: detectedValues.weight,
-            unit: detectedValues.unit,
-            printed: detectedValues.printed,
-            matchedProfileId: detectedValues.profileId || undefined,
-            ocrText: item.ocrText,
-            reviewReason: item.issue || (requiresReview ? (!recipe.issue && matched
-              ? "Check the sticker against the calculated GRN quantity before confirming."
-              : detectedValues.reason || "Please review the barcode-based calculation.") : undefined),
-            autoConfirmed,
-            kind: isInput ? "input" : "normal",
-            sheetId,
-            sheetColumn: item.column,
-            sheetRow: item.row,
-            sheetY: item.bounds.y + item.bounds.height / 2,
-            sheetOrder: item.scanOrder,
-            confirmed: autoConfirmed,
-            photoUri: item.photoUri
+          const entry=scanEntry(item,mark,owners,selectedRecipe,{
+            id:String(id++),sheetId,sheetColumn:item.column,sheetRow:item.row,
+            sheetY:item.bounds.y + item.bounds.height / 2,sheetOrder:item.scanOrder
           });
+          if(entry) additions.push(entry);
+          else rejected.push(`Sheet ${index+1} · #${item.scanOrder} · ${item.barcode || "Unreadable"} · ${mark.reason}`);
         }
       }
       setReports(completed);
       report=completed.find(page=>!page.total || page.detections.some(d=>d.state!=="verified")) ?? completed[completed.length-1];
+      const missing=completed.filter(page=>!page.total).map(page=>"Sheet "+page.photoNumber+" · No labels found · rescan");
+      if(missing.length) setEmptySheets(current=>current.concat(missing));
       if (rejected.length) setExcluded(current => current.concat(rejected));
       if (!additions.length) {
         setMessage(imageBarcodeCount
@@ -574,7 +550,7 @@ export default function ProductionScreen() {
   }
 
   function startProduction() {
-    setEntries([]); setNextId(1); setExcluded([]); setSavedPaperId(null);
+    setEntries([]); setEmptySheets([]); setNextId(1); setExcluded([]); setSavedPaperId(null);
     setReports([]); setMessage(""); resetLabelFields(); setWorkStage("details");
     setRecipeQuery(""); setRatesOpen(false); setGrnOpen(loaded && recipes.length === 0); setGrnSearch(""); setGrnCodes([]);
     setSelectedId(""); setSelectedIds([]);
@@ -670,6 +646,21 @@ export default function ProductionScreen() {
     resetLabelFields();
   }
 
+  function correctBarcode(entry:LabelEntry, raw:string) {
+    const result=routeLabel(raw,owners);
+    if("error" in result) { Alert.alert("Check barcode",result.error); return; }
+    const corrected=scanEntry({barcode:result.barcode,photoUri:entry.photoUri},
+      {state:"review",reason:"Check corrected barcode"},owners,result.recipe,{
+        id:entry.id,sheetId:entry.sheetId,sheetColumn:entry.sheetColumn,sheetRow:entry.sheetRow,
+        sheetOrder:entry.sheetOrder,sheetY:entry.sheetY
+      });
+    if(!corrected) return;
+    setEntries(current=>current.map(item=>item.id===entry.id ? corrected : item));
+    setSelectedId(result.recipe.id);
+    setLabelView("review");
+    setSavedPaperId(null);
+  }
+
   function confirmLabel(entry: LabelEntry) {
     if (!selectedRecipe) return;
     const validation = verifyProductionLabel(entry, selectedRecipe);
@@ -687,7 +678,7 @@ export default function ProductionScreen() {
     Alert.alert("Clear this entire batch?", "This clears labels for every selected recipe. Saved papers stay in your account.", [
       { text: "Cancel", style: "cancel" },
       { text: "Clear", style: "destructive", onPress: () => {
-        setEntries([]); setExcluded([]); setReports([]); setMessage(""); setNextId(1); setSavedPaperId(null);
+        setEntries([]); setEmptySheets([]); setExcluded([]); setReports([]); setMessage(""); setNextId(1); setSavedPaperId(null);
       }}
     ]);
   }
@@ -698,7 +689,7 @@ export default function ProductionScreen() {
     staffName: paperStaff,
     reference: paperReference
   };
-  const canFinalize = available && !excluded.length && papers.length > 0 &&
+  const canFinalize = available && !emptySheets.length && !excluded.length && papers.length > 0 &&
     papers.every(group => group.ready) &&
     papers.reduce((count, group) => count + group.entries.length, 0) === allEntries.length;
 
@@ -806,7 +797,7 @@ export default function ProductionScreen() {
                   <Pressable hitSlop={8} onPress={() => {
                     if (pulse) { router.navigate("/(tabs)"); return; }
                     if (allEntries.length && !savedPaperId) Alert.alert("Discard draft?", "All unsaved labels will be cleared.", [
-                      {text:"Cancel",style:"cancel"}, {text:"Discard",style:"destructive",onPress:() => { setEntries([]); setProductionStep("home"); }}
+                      {text:"Cancel",style:"cancel"}, {text:"Discard",style:"destructive",onPress:() => { setEntries([]); setEmptySheets([]); setProductionStep("home"); }}
                     ]);
                     else setProductionStep("home");
                   }} style={styles.backStep}><Ionicons name="arrow-back" size={18} color={colors.green} /><Text style={styles.historyButtonText}>Back</Text></Pressable>
@@ -926,9 +917,13 @@ export default function ProductionScreen() {
                       </View>
                     </Pressable>
                   ))}
+                  {!!emptySheets.length && <View>
+                    {emptySheets.map((value,i)=><Text style={[styles.body,{color:colors.amber}]} key={i}>{value}</Text>)}
+                    <Pressable style={styles.historyButton} onPress={()=>setEmptySheets([])}><Text style={styles.historyButtonText}>Acknowledge empty sheets</Text></Pressable>
+                  </View>}
                   {!!excluded.length && <View>
-                    <Text style={styles.errorText}>Check skipped labels</Text>
-                    {excluded.map((value,i) => <Text style={styles.body} key={i}>{value}</Text>)}
+                    <Text style={styles.errorText}>Excluded labels</Text>
+                    {excluded.map((value,i) => <Text style={styles.errorText} key={i}>{value}</Text>)}
                     <Pressable style={styles.historyButton} onPress={() => setExcluded([])}><Text style={styles.historyButtonText}>Confirm exclusions</Text></Pressable>
                   </View>}
                   <Pressable style={styles.navRow} onPress={() => setRatesOpen(open => !open)} accessibilityState={{expanded:ratesOpen}}>
@@ -1073,7 +1068,7 @@ export default function ProductionScreen() {
                     visibleLabels.length === 0 ? <Text style={styles.emptyText}>No labels here</Text> :
                     visibleLabels.map(({entry,number}) => (
                       <ReviewCard key={entry.id} entry={entry} number={number} recipe={selectedRecipe}
-                        edit={()=>editLabel(entry)} confirm={()=>confirmLabel(entry)}
+                        correct={raw=>correctBarcode(entry,raw)} edit={()=>editLabel(entry)} confirm={()=>confirmLabel(entry)}
                         remove={()=>{
                           setEntries(current=>current.filter(item=>item.id!==entry.id));
                           setSavedPaperId(null);
@@ -1093,7 +1088,7 @@ export default function ProductionScreen() {
           {!!conflicts.length && <Text style={styles.errorText}>Duplicate PLU {conflicts.join(", ")}</Text>}
                     <Pressable disabled={!available || !chosen.length} style={[styles.primaryButton, styles.continueButton, (!available || !chosen.length) && {backgroundColor:pulse?colors.muted:"#615F58"}]} onPress={() => {
                       const start = () => {
-                        setSelectedId(chosen[0].id); setReports([]); setEntries([]); setExcluded([]); setNextId(1); resetLabelFields();
+                        setSelectedId(chosen[0].id); setReports([]); setEntries([]); setEmptySheets([]); setExcluded([]); setNextId(1); resetLabelFields();
                         setMessage(""); setSavedPaperId(null); setWorkStage(steps[0].key); setProductionStep("work");
                       };
                       if (allEntries.length && !savedPaperId) Alert.alert("Replace draft?", "This clears all labels in this batch.", [

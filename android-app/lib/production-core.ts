@@ -207,7 +207,7 @@ export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrTex
       matched: true,
       reason: ocrAgrees
         ? ""
-        : "This PLU has one active price profile. Weight and total were calculated from the barcode and that profile, then auto-confirmed. OCR could not fully verify the sticker, so please check it visually."
+        : "Printed values differ from the barcode. Check the sticker before confirming."
     };
   }
 

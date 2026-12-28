@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { screenStyles, useAppearance } from "../providers/appearance";
 import { groupIssues, shortIssue } from "../lib/review-display";
-import { formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type ProductionRecipe } from "../lib/production-core";
+import { decodeBarcode, formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type ProductionRecipe } from "../lib/production-core";
 
 export function IssuePanel({errors,open}:{errors:string[];open:()=>void}) {
   const {mode,colors}=useAppearance();
@@ -32,13 +32,16 @@ export function IssuePanel({errors,open}:{errors:string[];open:()=>void}) {
 
 type CardProps = {
   entry:LabelEntry; recipe:ProductionRecipe; number:number;
-  edit:()=>void; confirm:()=>void; remove:()=>void;
+  correct:(raw:string)=>void; edit:()=>void; confirm:()=>void; remove:()=>void;
 };
-export function ReviewCard({entry,recipe,number,edit,confirm,remove}:CardProps) {
+export function ReviewCard({entry,recipe,number,correct,edit,confirm,remove}:CardProps) {
   const {mode,colors}=useAppearance();
   const s=styles(mode);
   const [large,setLarge]=useState(false);
   const [details,setDetails]=useState(false);
+  const [raw,setRaw]=useState(entry.barcode);
+  const invalid="error" in decodeBarcode(entry.barcode,recipe);
+  const conflict=entry.reviewReason?.startsWith("Conflicting reads");
   const check=verifyProductionLabel(entry,recipe);
   const code=entry.barcode.slice(2,6);
   const product=recipe.issue?.code===code ? recipe.issue : recipe.outputs.find(p=>p.code===code);
@@ -76,19 +79,25 @@ export function ReviewCard({entry,recipe,number,edit,confirm,remove}:CardProps) 
       onPress={()=>setDetails(!details)} style={s.warning}>
       <View style={{flexDirection:"row",alignItems:"center",gap:5}}>
         <Ionicons name="alert-circle-outline" color={colors.amber} size={17}/>
-        <Text style={[s.reason,{flex:1}]}>{check.ok?"Check printed values":shortIssue(warning)}</Text>
+        <Text style={[s.reason,{flex:1}]}>{conflict?"Conflicting reads · check barcode":check.ok?"Check printed values":shortIssue(warning)}</Text>
         <Ionicons name={details?"chevron-up":"chevron-down"} color={colors.amber} size={16}/>
       </View>
       {details && <Text style={s.detail}>{warning}</Text>}
     </Pressable>}
+    {(invalid || conflict) && <View style={s.row}>
+      <TextInput accessibilityLabel="Correct barcode" value={raw} onChangeText={setRaw}
+        keyboardType="number-pad" maxLength={13} placeholder="13-digit barcode" placeholderTextColor={colors.muted}
+        style={{flex:1,color:colors.ink,borderBottomWidth:1,borderColor:colors.line,minHeight:44}}/>
+      <Pressable style={s.edit} onPress={()=>correct(raw)}><Text style={s.link}>Apply barcode</Text></Pressable>
+    </View>}
     <View style={[s.row,{flexWrap:"wrap",marginTop:3}]}>
       {entry.confirmed && <Text style={s.done}>{entry.autoConfirmed?"Auto-confirmed":"Confirmed"}</Text>}
       <View style={{flex:1}}/>
-      <Pressable accessibilityRole="button" style={s.edit} onPress={edit}>
+      {!invalid && <Pressable accessibilityRole="button" style={s.edit} onPress={edit}>
         <Ionicons name="pencil-outline" size={16} color={colors.brand}/>
         <Text style={s.link}>{check.ok?"Edit":"Correct label"}</Text>
-      </Pressable>
-      {!entry.confirmed && check.ok && <Pressable accessibilityRole="button" onPress={confirm} style={s.confirm}>
+      </Pressable>}
+      {!entry.confirmed && (!conflict || raw===entry.barcode) && check.ok && <Pressable accessibilityRole="button" onPress={confirm} style={s.confirm}>
         <Ionicons name="checkmark" size={18} color="white"/><Text style={s.confirmText}>Confirm</Text>
       </Pressable>}
     </View>

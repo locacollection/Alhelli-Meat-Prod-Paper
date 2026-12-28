@@ -7,7 +7,7 @@ import { createSheetRotationCache, type SheetQuarterTurn } from "./sheet-rotatio
 type Bounds = { x: number; y: number; width: number; height: number };
 type DetectedBarcode = { format: number; value?: string | null; rawValue?: string | null; boundingBox?: Bounds | null };
 type Located = {barcode:string; bounds:Bounds; issue?:string; unsupported?:boolean};
-export type CroppedSheetLabel = { unsupported?:boolean; rescan?:boolean; issue?:string; barcode: string; photoUri: string; ocrText: string; bounds: Bounds; column: number; row: number; scanOrder: number };
+export type CroppedSheetLabel = { unsupported?:boolean; issue?:string; barcode: string; photoUri: string; ocrText: string; bounds: Bounds; column: number; row: number; scanOrder: number };
 export type SheetBarcodeBounds = Bounds;
 export type SheetScanProgress =
   | { phase: "detected"; detections: Located[]; width:number; height:number; uri:string }
@@ -137,7 +137,11 @@ export async function scanAndCropSheetLabels(
       }
       const prior=geometryDetections.find(item=>overlapsSameBarcode(item.bounds,bounds));
       if (!prior) geometryDetections.push({barcode,bounds});
-      else if (prior.barcode!==barcode) prior.issue="Conflicting reads · rescan";
+      else if (prior.barcode!==barcode) {
+        // Prefer a selected PLU regardless of pass order, but never auto-confirm it.
+        if(options && !options.include(prior.barcode) && options.include(barcode)) prior.barcode=barcode;
+        prior.issue="Conflicting reads · check barcode";
+      }
     }
   };
   let failed=false;
@@ -242,8 +246,8 @@ export async function scanAndCropSheetLabels(
       bounds: detection.bounds
     });
     // Keep excluded PLUs in spatial ordering and the rejection report.
-    if(detection.issue || (options && !options.include(detection.barcode))) {
-      finish({...detection,rescan:!!detection.issue, photoUri:"", ocrText:""});
+    if(detection.unsupported || (options && validLearningBarcode(detection.barcode) && !options.include(detection.barcode))) {
+      finish({...detection,photoUri:"", ocrText:""});
       continue;
     }
     // A vertical EAN means the physical label is sideways. Rotate the sheet
@@ -252,6 +256,7 @@ export async function scanAndCropSheetLabels(
     let best: { score: number; text: string } | null = null;
     // OCR retries may read sideways. Only a geometry-aligned crop can be
     // displayed. Prefer the original sheet direction when evidence is weak.
+    let attemptedOcr = false;
     let previewUri = "";
     let previewEvidence = 0;
     orientations: for (const turn of turns) {
@@ -276,10 +281,11 @@ export async function scanAndCropSheetLabels(
         }], { compress: 0.94, format: ImageManipulator.SaveFormat.JPEG });
         if (!previewUri) previewUri = sticker.uri;
         // Single-rate production still needs a sticker image for review.
-        if (options?.skipOcr?.(detection.barcode)) {
+        if (detection.issue || options?.skipOcr?.(detection.barcode)) {
           best = {score:0,text:""};
           break orientations;
         }
+        attemptedOcr = true;
         // Try all four readable orientations after isolating the sticker.
         for (const stickerTurn of [0, 90, 180, 270]) {
           if(options?.cancelled()) return [];
@@ -323,8 +329,9 @@ export async function scanAndCropSheetLabels(
         }
       } catch { /* Try the opposite orientation before abandoning this label. */ }
     }
-    if (best) finish({...detection,photoUri:previewUri,ocrText:best.text});
-    else if (options) finish({...detection,photoUri:"",ocrText:"",issue:"Sticker crop failed · check label"});
+    if (best) finish({...detection,photoUri:previewUri,ocrText:best.text,
+      issue:detection.issue || (attemptedOcr && !best.text.trim() ? "Text unreadable · check sticker" : undefined)});
+    else if (options) finish({...detection,photoUri:"",ocrText:"",issue:detection.issue || "Sticker crop failed · check label"});
   }
   return cropped;
 }

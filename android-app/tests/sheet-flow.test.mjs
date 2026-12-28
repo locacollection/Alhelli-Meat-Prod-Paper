@@ -36,7 +36,9 @@ const hooks=registerHooks({resolve(spec,ctx,next){
 }});
 const {scanAndCropSheetLabels}=await import("../lib/barcode-sheet.ts");
 const {verifiedReading}=await import("../lib/production-core.ts");
-const {inspectRead}=await import("../lib/scan-status.ts");
+const {groupPapers}=await import("../lib/production-batch.ts");
+const {numberLabels}=await import("../lib/review-display.ts");
+const {inspectRead,scanEntry}=await import("../lib/scan-status.ts");
 hooks.deregister();
 
 const raw="966777"+learningPriceVerifier(3500)+"03500";
@@ -66,7 +68,7 @@ async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,scan,
   };
   try {
     const labels=await scanAndCropSheetLabels("sheet",1200,1600,progress,undefined,1,{
-      skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
+      skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:typeof include==="function"?include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
     });
     return {labels,reads,tiles,releases};
   } finally {delete globalThis.fixture}
@@ -176,7 +178,7 @@ test("partial, conflicting and unsupported labels cannot be counted as verified"
     box(100),box(101,codeFor("6780")),box(400,"9667"),{...box(700,"12345678"),format:64}
   ]:[]});
   assert.equal(result.reads,0);
-  assert.ok(result.labels.every(l=>l.rescan));
+  assert.deepEqual(result.labels.map(l=>l.photoUri),["sheet/crop","sheet/crop",""]);
   assert.deepEqual(result.labels.map(l=>inspectRead(l,owners,saved,true).state),["review","review","excluded"]);
 });
 test("a complete tile read replaces an incomplete value at the same position",async()=>{
@@ -193,4 +195,61 @@ test("crop failures keep a yellow record for every barcode",async()=>{
   const result=await run(good,{failCrop:true});
   assert.equal(result.labels.length,3);
   assert.ok(result.labels.every(l=>inspectRead(l,owners,saved,true).state==="review"));
+});
+
+test("0.735 kg conflicting scan remains one review row in either pass order",async()=>{
+  const minced="9667801033104";
+  const beef={id:"beef",issue:{code:"6777"},outputs:[{code:"6780"}],priceVersions:{
+    "6780":[{id:"minced",unitPriceFils:4500,weightStepGrams:5,roundingFils:5,barcodePrefix:"966780",patternMode:"price5_verified"}]
+  }};
+  const selected=new Map([["6780",beef]]);
+  const other=codeFor("9999");
+  for(const codes of [[other,minced],[minced,other],[minced,codeFor("6780")]]){
+    const result=await run("",{include:code=>selected.has(code.slice(2,6)),
+      scan:uri=>uri==="sheet"?codes.map((code,i)=>box(100+i,code)):[]});
+    assert.equal(result.labels.length,1);
+    const read=result.labels[0];
+    const mark=inspectRead(read,selected,saved,true);
+    assert.equal(mark.state,"review");
+    const entry=scanEntry(read,mark,selected,beef,{id:"1",sheetId:"2",sheetRow:read.row,sheetColumn:read.column});
+    assert.equal(entry.barcode,minced);
+    assert.equal(entry.photoUri,"sheet/crop");
+    assert.equal(entry.weight,"0.735");
+    assert.equal(entry.printed,"3.310");
+    assert.equal(entry.autoConfirmed,false);
+    assert.equal(numberLabels([entry]).review.length,1);
+    const [pending]=groupPapers([beef],[entry]);
+    assert.equal(pending.ready,false);
+    assert.equal(pending.totals.finishedGrams,0);
+    const [done]=groupPapers([beef],[{...entry,confirmed:true}]);
+    assert.ok(done.ready);
+    assert.equal(done.totals.finishedGrams,735);
+    assert.equal(done.totals.issueGrams,735);
+    assert.equal(done.totals.finishedValueFils,3310);
+  }
+});
+test("only red scan markers skip the review and confirmation queues",()=>{
+  const position={id:"1",sheetId:"sheet"};
+  for(const read of [{barcode:"9667"},{barcode,photoUri:""},{barcode,photoUri:"crop",ocrText:"WEIGHT 2.000 KG"}]){
+    const mark=inspectRead(read,owners,saved,true);
+    const row=scanEntry(read,mark,owners,recipe,position);
+    assert.equal(mark.state,"review");
+    assert.equal(numberLabels([row]).review.length,1);
+  }
+  for(const read of [{barcode:codeFor("9999"),issue:"Conflicting reads"},{barcode:codeFor("6780")},{barcode:"123",unsupported:true}]){
+    const mark=inspectRead(read,owners,saved,true);
+    assert.equal(mark.state,"excluded");
+    assert.equal(scanEntry(read,mark,owners,recipe,position),null);
+  }
+});
+test("failed text recognition goes to review while deliberate single-price skips stay fast",async()=>{
+  for(const skipOcr of [false,true]){
+    const {labels}=await run("",{skipOcr});
+    for(const read of labels){
+      const mark=inspectRead(read,owners,saved,true);
+      assert.equal(mark.state,skipOcr?"verified":"review");
+      const entry=scanEntry(read,mark,owners,recipe,{id:"1",sheetId:"sheet"});
+      assert.equal(entry.confirmed,skipOcr);
+    }
+  }
 });

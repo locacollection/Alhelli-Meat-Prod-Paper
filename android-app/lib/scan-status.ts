@@ -1,6 +1,6 @@
 import { validLearningBarcode } from "./barcode-learning-core";
 import { routeLabel } from "./production-batch";
-import { inferOcrValues, type ProductionRecipe } from "./production-core";
+import { inferOcrValues, type LabelEntry, type ProductionRecipe } from "./production-core";
 
 export const scanColors = {
   reading: {label:"Reading",color:"#CFD8E6",icon:"ellipsis-horizontal"},
@@ -14,17 +14,35 @@ type Read = {barcode:string; unsupported?:boolean; issue?:string; photoUri?:stri
 
 export function inspectRead(read:Read,owners:Map<string,ProductionRecipe>,saved:Set<string>,finished:boolean):ScanMark {
   if(read.unsupported) return {state:"excluded",reason:"Outside production barcode format"};
-  if(read.issue) return {state:"review",reason:read.issue};
   if(!validLearningBarcode(read.barcode)) return {state:"review",reason:"Incomplete or invalid EAN · rescan"};
   const result=routeLabel(read.barcode,owners);
   if("error" in result) {
     const known=read.barcode.startsWith("96") && saved.has(read.barcode.slice(2,6));
     return {state:"excluded",reason:known?"Outside selected recipes":"Not in Products"};
   }
+  if(read.issue) return {state:"review",reason:read.issue};
   if(!finished) return {state:"reading",reason:"Reading label"};
   if(!read.photoUri) return {state:"review",reason:"Sticker crop failed · check label"};
   const values=inferOcrValues(read.barcode,result.recipe,read.ocrText || "");
   if(values.matched && values.weight && values.unit && values.printed && !values.reason)
     return {state:"verified",reason:"Verified"};
   return {state:"review",reason:"Check price or weight"};
+}
+
+// Yellow reads always get an editable row. A partial EAN has no trusted
+// owner yet, so keep it on the current paper until its barcode is corrected.
+export function scanEntry(read:Read, mark:ScanMark, owners:Map<string,ProductionRecipe>, current:ProductionRecipe,
+    position:Pick<LabelEntry,"id"|"sheetId"|"sheetColumn"|"sheetRow"|"sheetY"|"sheetOrder">):LabelEntry|null {
+  if(mark.state==="excluded") return null;
+  const result=routeLabel(read.barcode,owners);
+  const recipe="error" in result ? owners.get(read.barcode.slice(2,6)) ?? current : result.recipe;
+  const values=inferOcrValues(read.barcode,recipe,read.ocrText || "");
+  const confirmed=mark.state==="verified" && !("error" in result) && values.matched;
+  return {
+    ...position, recipeId:recipe.id, fromPhoto:true, barcode:read.barcode,
+    weight:values.weight, unit:values.unit, printed:values.printed, matchedProfileId:values.profileId || undefined,
+    ocrText:read.ocrText, photoUri:read.photoUri, confirmed, autoConfirmed:confirmed,
+    reviewReason:confirmed ? undefined : read.issue || values.reason || mark.reason,
+    kind:recipe.issue?.code===read.barcode.slice(2,6) ? "input" : "normal"
+  };
 }
