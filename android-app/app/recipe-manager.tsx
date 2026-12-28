@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../providers/auth-provider";
@@ -43,7 +43,7 @@ export default function RecipeManagerScreen() {
     finally { setLoading(false); }
   }, [session?.user?.id]);
 
-  useEffect(() => { void load(); }, [load]);
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
 
   const productProfiles = useMemo(() => preferredRecipeProfiles(profiles), [profiles]);
   const issue = profiles.find(p => p.id === issueId);
@@ -120,7 +120,7 @@ export default function RecipeManagerScreen() {
         <View style={{flex:1}}><Text style={styles.eyebrow}>ALHELLI  /  RECIPE REGISTER</Text><Text style={styles.title}>Recipe book</Text></View>
         <Pressable onPress={() => void load()}><Ionicons name="refresh" size={19} color={colors.brand}/></Pressable>
       </View>
-      <Text style={styles.description}>Choose verified barcode products for your production recipes. Earlier verified prices remain available while new prices are in training.</Text>
+      <Text style={styles.description}>Choose products with active verified barcode prices. Archived prices stay in Barcode Learning and are excluded from production.</Text>
       {!session?.user ? <View style={styles.panel}><Text style={styles.panelTitle}>Sign in required</Text><Text style={styles.body}>Sign in from the Learning tab with the same account used on the website.</Text></View> : loading ? <ActivityIndicator color={colors.green} /> : (
         <>
           {screen === "list" ? (
@@ -158,12 +158,12 @@ export default function RecipeManagerScreen() {
               </> : null}
               {step === "input" ? <>
                 <Text style={styles.body}>Choose a verified raw product to issue into production.</Text>
-                {trainingOnlyCount > 0 && <Text style={styles.small}>{trainingOnlyCount} product{trainingOnlyCount === 1 ? "" : "s"} still need verified barcode training before they can be used.</Text>}
-                {!productProfiles.length && <Text style={styles.message}>Complete barcode learning first, then return here to create a recipe.</Text>}
+                {trainingOnlyCount > 0 && <Text style={styles.small}>{trainingOnlyCount} product{trainingOnlyCount === 1 ? "" : "s"} need an active verified price. Train or restore one in Barcode Learning.</Text>}
+                {!productProfiles.length && <Text style={styles.message}>Train or restore an active verified price in Barcode Learning, then return here.</Text>}
                 {!!issueId && !productProfiles.some(profile => String(profile.item_code) === String(issue?.item_code)) && <Text style={styles.message}>The saved input is no longer ready. Select a verified replacement.</Text>}
                 {productProfiles.map(profile => (
                   <Pressable key={profile.id} onPress={() => { setIssueId(profile.id); setOutputIds(ids => ids.filter(id => profiles.find(p => p.id === id)?.item_code !== profile.item_code)); }} style={[styles.option, String(issue?.item_code) === String(profile.item_code) && styles.optionSelected]}>
-                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg · {profile.archived_at ? "Previous verified price" : "Verified price"}</Text></View>
+                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg · Active verified price</Text></View>
                     {String(issue?.item_code) === String(profile.item_code) && <Ionicons name="checkmark-circle" size={20} color={colors.green} />}
                   </Pressable>
                 ))}
@@ -173,14 +173,14 @@ export default function RecipeManagerScreen() {
                 <Text style={styles.body}>Select the finished products made from {issue ? cleanProductName(issue.product_name) : "the input product"}. Price variants of the input PLU are excluded.</Text>
                 {unavailableOutputs.map(id => (
                   <View key={id} style={styles.option}>
-                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{profiles.find(profile => profile.id === id)?.product_name ?? "Missing output profile"}</Text><Text style={styles.small}>This output needs a verified profile or must be removed.</Text></View>
+                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{profiles.find(profile => profile.id === id)?.product_name ?? "Missing output profile"}</Text><Text style={styles.small}>Restore or train an active verified price for this output, or remove it from this recipe.</Text></View>
                     <Pressable onPress={() => setOutputIds(ids => ids.filter(saved => saved !== id))}><Text style={styles.deleteText}>Remove</Text></Pressable>
                   </View>
                 ))}
                 {!eligibleOutputs.length && <Text style={styles.message}>No verified outputs are available for this recipe.</Text>}
                 {eligibleOutputs.map(profile => {
                   const checked = selectedOutputCodes.has(profile.item_code);
-                  return <Pressable key={profile.id} onPress={() => toggleOutput(profile.id)} style={styles.option}><Ionicons name={checked ? "checkbox" : "square-outline"} size={21} color={checked ? colors.green : colors.muted} /><View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg · {profile.archived_at ? "Previous verified price" : "Verified price"}</Text></View></Pressable>;
+                  return <Pressable key={profile.id} onPress={() => toggleOutput(profile.id)} style={styles.option}><Ionicons name={checked ? "checkbox" : "square-outline"} size={21} color={checked ? colors.green : colors.muted} /><View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg · Active verified price</Text></View></Pressable>;
                 })}
                 <View style={styles.stepActions}><Pressable onPress={() => setStep("input")} style={styles.secondaryStep}><Text style={styles.secondaryText}>Back</Text></Pressable><Pressable onPress={() => void save()} disabled={saving} style={[styles.nextStep, saving && { opacity: 0.6 }]}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{activeId ? "Update recipe" : "Save recipe"}</Text>}</Pressable></View>
               </> : null}
