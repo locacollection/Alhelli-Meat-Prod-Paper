@@ -35,7 +35,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      - name: Install locked dependencies
+        id: dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload newly generated package lock
+        if: steps.dependencies.outputs.generated == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: alhelli-android-package-lock
+          path: android-app/package-lock.json
+          if-no-files-found: error
+          retention-days: 7
       - run: npm run typecheck
       - run: npm test
 
@@ -49,6 +65,7 @@ jobs:
       EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_yqrAl20jwQlW4J8furYn3Q_kjQFIFrr
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
       EXPO_UPDATES_CHANNEL: production
+      EXPO_PUBLIC_GIT_COMMIT: ${{ github.sha }}
     defaults:
       run:
         working-directory: android-app
@@ -62,7 +79,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       - name: Install JavaScript dependencies
-        run: npm install
+        run: npm ci
       - name: Link existing Expo project and configure OTA
         run: |
           npx eas-cli@latest init --account faizanexpos-team --force --non-interactive
