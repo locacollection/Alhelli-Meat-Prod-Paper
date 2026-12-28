@@ -1005,7 +1005,16 @@ export default function ProductionScreen() {
                   {papers.map(({recipe: selectedRecipe, totals, counts, entries: paperEntries}) => <View style={styles.paperBlock} key={selectedRecipe.id}>
                   <Text style={styles.recipeName}>{selectedRecipe.name}</Text>
 
-                  {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Input</Text><Text style={styles.totalValue}>{formatKg(totals?.issueGrams ?? 0)} kg</Text></View>}
+                  {selectedRecipe.issue && <View style={styles.totalRow}>
+                    <View style={{flex:1}}>
+                      <Text style={styles.totalLabel}>Input · PLU {selectedRecipe.issue.code}</Text>
+                      {totals.standaloneGrams > 0 && <Text style={styles.outputMeta}>
+                        {totals.batches > 0 ? formatKg(totals.issueGrams - totals.standaloneGrams) + " kg paired + " : ""}
+                        {formatKg(totals.standaloneGrams)} kg standalone
+                      </Text>}
+                    </View>
+                    <Text style={styles.totalValue}>{formatKg(totals.issueGrams)} kg</Text>
+                  </View>}
                   {selectedRecipe.outputs.filter(output => selectedRecipe.issue || counts[output.code]).map(output => (
                     <View style={styles.totalRow} key={output.code}>
                       <View style={{flex:1}}>
@@ -1019,8 +1028,7 @@ export default function ProductionScreen() {
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Output</Text><Text style={styles.totalValue}>{formatKg(totals?.finishedGrams ?? 0)} kg</Text></View>
                   {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Output + waste</Text><Text style={styles.totalValue}>{formatKg((totals?.finishedGrams ?? 0) + (totals?.wastageGrams ?? 0))} kg</Text></View>}
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Value</Text><Text style={styles.totalValue}>{formatMoney(totals?.finishedValueFils ?? 0)} BD</Text></View>
-                  <IssuePanel errors={selectedRecipe.issue && !totals.batches && chosen.filter(r => r.issue).length > 1
-                    ? [...totals.errors,"Add the matching input and output pair."] : totals.errors}
+                  <IssuePanel errors={totals.errors}
                     open={()=>{
                       setSelectedId(selectedRecipe.id);
                       setLabelView(reviewTab(paperEntries));

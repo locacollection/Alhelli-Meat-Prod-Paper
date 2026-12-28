@@ -29,7 +29,6 @@ export function groupPapers(recipes: ProductionRecipe[], labels: LabelEntry[]) {
     if (!byRecipe.has(id)) byRecipe.set(id, []);
     byRecipe.get(id)!.push(label);
   }
-  const multipleInputs = recipes.filter(recipe => recipe.issue).length > 1;
   return recipes.map(recipe => {
     const entries = byRecipe.get(recipe.id) ?? [];
     const totals = calculateProduction(entries, recipe);
@@ -40,6 +39,6 @@ export function groupPapers(recipes: ProductionRecipe[], labels: LabelEntry[]) {
       const code = entry.barcode.slice(2, 6);
       counts[code] = (counts[code] ?? 0) + 1;
     }
-    return { recipe, entries, totals, counts, ready: ready && (!recipe.issue || !multipleInputs || totals.batches > 0) };
+    return { recipe, entries, totals, counts, ready };
   });
 }

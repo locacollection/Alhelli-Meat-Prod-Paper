@@ -33,7 +33,7 @@ export function buildProductionPaperPayload(
   if (totals.finishedGrams <= 0) {
     throw new Error("The paper needs at least one confirmed finished-product label.");
   }
-  if (totals.batches > 0 && totals.issueGrams !== totals.finishedGrams + totals.wastageGrams) {
+  if (recipe.issue && totals.issueGrams !== totals.finishedGrams + totals.wastageGrams) {
     throw new Error("Input weight must equal total output weight plus wastage.");
   }
   const mincedOutput = recipe.outputs.find(output => /minced/i.test(output.name));

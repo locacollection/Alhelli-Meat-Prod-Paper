@@ -39,7 +39,7 @@ const papers=groupPapers(recipes,labels).filter(p=>p.entries.length);
 test("mixed sheet yields two independent cloud rows and A4 forms with all cuts accounted for",()=>{
   assert.equal(papers.length,2);
   const rows=papers.map(p=>buildProductionPaperPayload(p.entries,p.recipe,p.totals,details,"test"));
-  assert.deepEqual(rows.map(r=>r.wastage_weight_grams),[6115,745]);
+  assert.deepEqual(rows.map(r=>r.wastage_weight_grams),[18020,6380]);
   assert.deepEqual(rows.map(r=>r.label_details.map(l=>l.product_code)),[["5876","5061","5047"],["6777","6780","6781"]]);
   const html=buildBatchHtml(papers,{...details,staffName:"A < B"});
   const parts=html.split("<section>");
@@ -61,7 +61,7 @@ test("shared PLUs, invalid checksums and intervening labels cannot create false 
   assert.ok(routeLabel(labels[0].barcode.slice(0,12)+"X",owners).error);
   assert.ok(!groupPapers(recipes,[labels[0],labels[2]])[0].ready);
   assert.ok(!groupPapers(recipes,[labels[0],{...labels[1],sheetColumn:2}])[0].ready);
-  assert.ok(!groupPapers(recipes,[...labels,label("6781",1000,7)])[1].ready);
+  assert.ok(!groupPapers(recipes,[labels[3],label("6780",16680,5)])[1].ready);
 });
 export const preview=buildBatchHtml(papers,details);
 
@@ -112,8 +112,8 @@ test("mixed sheet preserves meat pair and adds distinct stickers with identical 
   assert.ok([b,v,c].every(p=>p.ready));
   assert.equal(c.counts["5671"],2);
   assert.equal(c.totals.outputGrams["5671"],7590);
-  assert.equal(b.totals.wastageGrams,745);
-  assert.equal(v.totals.wastageGrams,6115);
+  assert.equal(b.totals.wastageGrams,6380);
+  assert.equal(v.totals.wastageGrams,18020);
   const html=buildBatchHtml([b,v,c],details);
   assert.equal(html.split("<section>").length,4);
   assert.equal(html.split(">5671<").length,2);
@@ -177,4 +177,41 @@ test("removing the GRN mark blocks stale selections and unmarked price variants"
   assert.deepEqual(bundle.priceVersions["2222"].map(p=>p.id),[newProduct.id]);
   assert.equal(grnBundling([{...newProduct,grn_only:false},other],["2222"]),null);
   assert.equal(grnBundling([{...newProduct,archived_at:"2026-12-01"},other],["2222"]),null);
+});
+
+test("two beef sheets add standalone cuts once and retain bone loss in save and PDF",()=>{
+  const pair=[label("6777",4210,1),label("6780",3655,2)];
+  const cuts=[735,2925,2585,3050,3060,3275,1545,1280,1570,1340].map((g,i)=>({
+    ...label(i<6?"6780":"6781",g,i%6+1,i<6?1:2),sheetId:"cuts",id:"cut"+i
+  }));
+  const [paper]=groupPapers([beef],[...pair,...cuts.slice(1)]);
+  assert.ok(paper.ready);
+  assert.equal(paper.totals.standaloneGrams,20630);
+  assert.equal(paper.totals.finishedGrams,24285);
+  const row=buildProductionPaperPayload(paper.entries,beef,paper.totals,details,"test");
+  assert.equal(row.issue_weight_grams,24840);
+  assert.equal(row.wastage_weight_grams,555);
+  assert.equal(row.minced_weight_grams,18550);
+  assert.equal(row.boneless_weight_grams,5735);
+  assert.equal(row.label_count,11);
+  const html=buildBatchHtml([paper],details);
+  assert.match(html,/6777<.*?24\.840</);
+  assert.match(html,/Wastage for Meat.*?0\.555</);
+  const [pending]=groupPapers([beef],[...paper.entries,{...cuts[0],confirmed:false}]);
+  assert.equal(pending.ready,false);
+  assert.equal(pending.totals.issueGrams,24840);
+  const [complete]=groupPapers([beef],[...pair,...cuts]);
+  assert.equal(complete.totals.issueGrams,25575);
+  assert.equal(complete.totals.finishedGrams,25020);
+  assert.equal(complete.totals.wastageGrams,555);
+});
+
+test("standalone cuts work across recipes and manual entries without a pair",()=>{
+  const [a,b]=groupPapers([veal,beef],[labels[1],{...labels[4],sheetId:undefined,fromPhoto:false}]);
+  for(const p of [a,b]){
+    assert.ok(p.ready);
+    assert.equal(p.totals.issueGrams,p.totals.finishedGrams);
+    assert.equal(p.totals.wastageGrams,0);
+    assert.throws(()=>buildProductionPaperPayload(p.entries,p.recipe,{...p.totals,issueGrams:0},details,"test"),/Input weight/);
+  }
 });

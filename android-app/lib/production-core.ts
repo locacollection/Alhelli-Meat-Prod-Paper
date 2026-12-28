@@ -310,6 +310,7 @@ export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecip
 
 export type ProductionTotals = {
   issueGrams: number;
+  standaloneGrams: number;
   outputGrams: Record<string, number>;
   pairedOutputGrams: number;
   wastageGrams: number;
@@ -347,19 +348,25 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
 
   if (!recipe.issue) {
     const finishedGrams = Object.values(outputGrams).reduce((sum, grams) => sum + grams, 0);
-    return { issueGrams: 0, outputGrams, pairedOutputGrams: 0, wastageGrams: 0,
+    return { issueGrams: 0, standaloneGrams: 0, outputGrams, pairedOutputGrams: 0, wastageGrams: 0,
       finishedGrams, finishedValueFils, pending, errors, batches: 0 };
   }
 
   // Pair the recipe input with the first recipe output below it in the same
   // column of the same sheet. Vertical gaps are allowed; labels are not.
+  // Standalone cuts consume their own weight of the issue product.
+  // A cut below an input is covered by that input, even while under review.
+  let standaloneGrams = 0;
   const columns = new Map<string, typeof valid>();
   for (const item of valid) {
     if (item.code === recipe.issue?.code && (!item.entry.sheetId || item.entry.sheetColumn === undefined)) {
       errors.push("Input label " + item.entry.barcode + " needs a sheet and column position so its output can be matched below it.");
       continue;
     }
-    if (!item.entry.sheetId || item.entry.sheetColumn === undefined) continue;
+    if (!item.entry.sheetId || item.entry.sheetColumn === undefined) {
+      if (item.confirmed) standaloneGrams += item.grams;
+      continue;
+    }
     const key = item.entry.sheetId + "::" + item.entry.sheetColumn;
     const group = columns.get(key) ?? [];
     group.push(item);
@@ -379,7 +386,10 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
         waitingInput = item;
         continue;
       }
-      if (!waitingInput) continue;
+      if (!waitingInput) {
+        if (item.confirmed) standaloneGrams += item.grams;
+        continue;
+      }
       // Rows are numbered before splitting a photo into recipes. Never jump
       // over a foreign, excluded or deleted sticker to manufacture a pair.
       const input = waitingInput.entry;
@@ -405,10 +415,6 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
   }
 
   const finishedGrams = Object.values(outputGrams).reduce((sum, grams) => sum + grams, 0);
-  // The form accounts for all GRN lines, including additional cuts.
-  if (batches > 0) {
-    if (finishedGrams > issueGrams) errors.push("Total outputs exceed the input. Check for missing input or duplicate labels.");
-    wastageGrams = Math.max(0, issueGrams - finishedGrams);
-  }
-  return { issueGrams, outputGrams, pairedOutputGrams, wastageGrams, finishedGrams, finishedValueFils, pending, errors, batches };
+  issueGrams += standaloneGrams;
+  return { issueGrams, standaloneGrams, outputGrams, pairedOutputGrams, wastageGrams, finishedGrams, finishedValueFils, pending, errors, batches };
 }
