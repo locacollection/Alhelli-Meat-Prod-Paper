@@ -222,7 +222,11 @@ export async function scanAndCropSheetLabels(
     // A vertical EAN means the physical label is sideways. Rotate the sheet
     // and its barcode geometry together before calculating the sticker crop.
     const turns: SheetQuarterTurn[] = detection.bounds.height > detection.bounds.width * 1.18 ? [1, 3] : [0, 2];
-    let best: { uri: string; score: number; text: string } | null = null;
+    let best: { score: number; text: string } | null = null;
+    // OCR retries may read sideways. Only a geometry-aligned crop can be
+    // displayed. Prefer the original sheet direction when evidence is weak.
+    let previewUri = "";
+    let previewEvidence = 0;
     orientations: for (const turn of turns) {
       try {
         const rotated = await rotatedSheet(turn);
@@ -243,6 +247,7 @@ export async function scanAndCropSheetLabels(
         const sticker = await ImageManipulator.manipulateAsync(rotated.uri, [{
           crop: { originX: crop.originX, originY: crop.originY, width: crop.width, height: crop.height }
         }], { compress: 0.94, format: ImageManipulator.SaveFormat.JPEG });
+        if (!previewUri) previewUri = sticker.uri;
         // Try all four readable orientations after isolating the sticker.
         for (const stickerTurn of [0, 90, 180, 270]) {
           if(options?.cancelled()) return [];
@@ -270,15 +275,23 @@ export async function scanAndCropSheetLabels(
               (/BEEF|PAKISTAN|ALHELLI/.test(text) ? 20 : 0) +
               (candidate.width >= candidate.height ? 3 : 0);
           } catch { score = 0; }
+          if (stickerTurn === 0) {
+            const evidence = [/ALHELLI/i,/WEIGHT|الوزن/i,/PRICE/i,/TOTAL/i,/\bKG\b/i]
+              .filter(pattern => pattern.test(recognizedText)).length;
+            if (turn === turns[0] || (evidence >= 2 && evidence > previewEvidence)) {
+              previewEvidence = evidence;
+              previewUri = sticker.uri;
+            }
+          }
           if (options?.accept(detection.barcode,recognizedText)) {
-            best = {uri:candidate.uri,score,text:recognizedText};
+            best = {score,text:recognizedText};
             break orientations;
           }
-          if (!best || score > best.score) best = { uri: candidate.uri, score, text: recognizedText };
+          if (!best || score > best.score) best = { score, text: recognizedText };
         }
       } catch { /* Try the opposite orientation before abandoning this label. */ }
     }
-    if (best) cropped.push({ barcode: detection.barcode, photoUri: best.uri, ocrText: best.text, bounds: detection.bounds, column: detection.column, row: detection.row, scanOrder: detection.scanOrder });
+    if (best) cropped.push({ barcode: detection.barcode, photoUri: previewUri, ocrText: best.text, bounds: detection.bounds, column: detection.column, row: detection.row, scanOrder: detection.scanOrder });
   }
   return cropped;
 }

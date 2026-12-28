@@ -1,3 +1,5 @@
+import { IssuePanel, ReviewCard } from "../../components/ProductionReview";
+import { reviewTab, numberLabels } from "../../lib/review-display";
 import {workflow,recipeMatches} from "../../lib/appearance-flow";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -147,12 +149,7 @@ export default function ProductionScreen() {
   const selectedRecipe = active?.recipe;
   const entries = active?.entries ?? [];
   const totals = active?.totals;
-  const labelGroups = useMemo(() => {
-    const confirmed = entries.filter(entry => entry.confirmed);
-    const unconfirmed = entries.filter(entry => !entry.confirmed && !entry.reviewReason && !entry.weight && !entry.unit && !entry.printed);
-    const review = entries.filter(entry => !entry.confirmed && Boolean(entry.reviewReason || entry.weight || entry.unit || entry.printed));
-    return { confirmed, unconfirmed, review };
-  }, [entries]);
+  const labelGroups = useMemo(() => numberLabels(entries), [entries]);
   const visibleLabels = labelGroups[labelView];
 
   useEffect(() => {
@@ -903,7 +900,7 @@ export default function ProductionScreen() {
                     </Pressable>
                   </View>
                   {groups.length > 1 && groups.map(group => (
-                    <Pressable key={group.recipe.id} accessibilityRole="radio" accessibilityState={{checked:group.recipe.id === selectedId}} style={[styles.recipeOption, group.recipe.id === selectedId && styles.picked]} onPress={() => { setSelectedId(group.recipe.id); setLabelView(group.entries.some(e => !e.confirmed) ? "review" : "confirmed"); }}>
+                    <Pressable key={group.recipe.id} accessibilityRole="radio" accessibilityState={{checked:group.recipe.id === selectedId}} style={[styles.recipeOption, group.recipe.id === selectedId && styles.picked]} onPress={() => { setSelectedId(group.recipe.id); setLabelView(reviewTab(group.entries)); }}>
                       <Ionicons name={group.recipe.id === selectedId ? "radio-button-on" : "radio-button-off"} size={18} color={colors.green}/>
                       <View style={{flex:1}}>
                         <Text style={styles.recipeName}>{group.recipe.name}</Text>
@@ -974,7 +971,7 @@ export default function ProductionScreen() {
                     <Ionicons name="add" size={18} color="#fff" />
                     <Text style={styles.primaryText}>Add label</Text>
                   </Pressable>
-                  <View style={styles.intakeFooter}><Text style={styles.intakeCount}>{allEntries.length} labels · {papers.length} papers</Text><Pressable style={styles.stageContinue} onPress={() => setWorkStage("review")}><Text style={styles.stageContinueText}>Review</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable></View>
+                  <View style={styles.intakeFooter}><Text style={styles.intakeCount}>{allEntries.length} labels · {papers.length} {papers.length===1?"paper":"papers"}</Text><Pressable style={styles.stageContinue} onPress={() => setWorkStage("review")}><Text style={styles.stageContinueText}>Review</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable></View>
                 </View>
                 )}
 
@@ -982,15 +979,18 @@ export default function ProductionScreen() {
                 <Animated.View style={[styles.panel, { transform: [{ scale: totalsPulse }] }]}>
                   <View style={styles.panelHeader}>
                     <Text style={styles.sectionTitle}>Batch summary</Text>
-                    <Text style={styles.count}>{papers.length} papers</Text>
+                    <Text style={styles.count}>{papers.length} {papers.length===1?"paper":"papers"}</Text>
                   </View>
-                  {papers.map(({recipe: selectedRecipe, totals, counts}) => <View key={selectedRecipe.id}>
+                  {papers.map(({recipe: selectedRecipe, totals, counts, entries: paperEntries}) => <View style={styles.paperBlock} key={selectedRecipe.id}>
                   <Text style={styles.recipeName}>{selectedRecipe.name}</Text>
-                  {selectedRecipe.issue && !totals.batches && chosen.filter(r => r.issue).length > 1 && <Text style={styles.errorText}>Add the matching input and output pair.</Text>}
+
                   {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Input</Text><Text style={styles.totalValue}>{formatKg(totals?.issueGrams ?? 0)} kg</Text></View>}
                   {selectedRecipe.outputs.filter(output => selectedRecipe.issue || counts[output.code]).map(output => (
                     <View style={styles.totalRow} key={output.code}>
-                      <Text style={styles.totalLabel}>{output.name} · PLU {output.code} · {counts[output.code] ?? 0} labels</Text>
+                      <View style={{flex:1}}>
+                        <Text style={styles.outputName}>{output.name}</Text>
+                        <Text style={styles.outputMeta}>PLU {output.code} · {counts[output.code] ?? 0} {counts[output.code]===1?"label":"labels"}</Text>
+                      </View>
                       <Text style={styles.totalValue}>{formatKg(totals?.outputGrams[output.code] ?? 0)} kg</Text>
                     </View>
                   ))}
@@ -998,12 +998,18 @@ export default function ProductionScreen() {
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Output</Text><Text style={styles.totalValue}>{formatKg(totals?.finishedGrams ?? 0)} kg</Text></View>
                   {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Output + waste</Text><Text style={styles.totalValue}>{formatKg((totals?.finishedGrams ?? 0) + (totals?.wastageGrams ?? 0))} kg</Text></View>}
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Value</Text><Text style={styles.totalValue}>{formatMoney(totals?.finishedValueFils ?? 0)} BD</Text></View>
-                  {totals?.errors.map((error, index) => <Text style={styles.errorText} key={index}>{error}</Text>)}
+                  <IssuePanel errors={selectedRecipe.issue && !totals.batches && chosen.filter(r => r.issue).length > 1
+                    ? [...totals.errors,"Add the matching input and output pair."] : totals.errors}
+                    open={()=>{
+                      setSelectedId(selectedRecipe.id);
+                      setLabelView(reviewTab(paperEntries));
+                      setWorkStage("review");
+                    }}/>
                   </View>)}
                   <View style={styles.paperActions}>
                     <Pressable style={[styles.paperActionPrimary, (!canFinalize || savingPaper || !!savedPaperId) && styles.actionDisabled]} onPress={() => void saveProductionPaper()} disabled={!canFinalize || savingPaper || !!savedPaperId}>
                       {savingPaper ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="cloud-upload-outline" size={17} color="#fff" />}
-                      <Text style={styles.paperActionPrimaryText}>{savedPaperId ? "Saved to cloud" : "Save " + papers.length + " paper(s)"}</Text>
+                      <Text style={styles.paperActionPrimaryText}>{savedPaperId ? "Saved to cloud" : "Save " + papers.length + (papers.length===1 ? " paper":" papers")}</Text>
                     </Pressable>
                     <Pressable style={[styles.paperActionSecondary, !canFinalize && styles.actionDisabled]} onPress={() => void exportProductionPdf()} disabled={!canFinalize}>
                       <Ionicons name="document-text-outline" size={17} color={colors.green} />
@@ -1036,71 +1042,14 @@ export default function ProductionScreen() {
                   </View>
                   {entries.length === 0 ? <Text style={styles.emptyText}>No labels</Text> :
                     visibleLabels.length === 0 ? <Text style={styles.emptyText}>No labels here</Text> :
-                    visibleLabels.map((entry, index) => {
-                      const check = verifyProductionLabel(entry, selectedRecipe);
-                      const code = decodeBarcode(entry.barcode, selectedRecipe);
-                      const product = !("error" in code)
-                        ? selectedRecipe.issue?.code === code.code ? selectedRecipe.issue : selectedRecipe.outputs.find(p => p.code === code.code)
-                        : null;
-                      return (
-                        <View style={styles.labelRow} key={entry.id}>
-
-                          <View>
-                            <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
-                              {entry.photoUri && <Pressable accessibilityLabel="Open sticker" onPress={()=>editLabel(entry)}><Image source={{uri:entry.photoUri}} style={styles.labelReferenceImage} resizeMode="contain"/></Pressable>}
-                              <View style={{flex:1}}>
-                            <Text style={styles.labelProduct}>{index+1}. {product?.name ?? "Unrecognized label"}</Text>
-                            <Text style={styles.labelMeta}>{entry.barcode} · {entry.kind === "input" ? "In" : "Out"}{entry.sheetColumn ?  " · C" + entry.sheetColumn + " R" + (entry.sheetRow ?? "—") : ""}</Text>
-                              </View>
-                          <Pressable accessibilityLabel="Remove label" style={{padding:13}} onPress={() => { setEntries(current => current.filter(item => item.id !== entry.id)); setSavedPaperId(null); }} >
-                            <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                          </Pressable>
-                            </View>
-                            <View style={styles.labelWeightPill}>
-                              {[["Weight · kg",entry.weight],["BD / kg",entry.unit],["Total · BD",entry.printed]].map(([title,value])=>(
-                                <View key={title} style={{flex:1,alignItems:"center"}}>
-                                  <Text style={styles.labelMeta}>{title}</Text>
-                                  <Text style={[styles.labelWeightValue,!value && {color:colors.danger}]}>{value || "Check"}</Text>
-                                </View>
-                              ))}
-                            </View>
-                            <Text style={[styles.labelStatus, entry.confirmed ? styles.labelConfirmed : styles.labelPending]}>
-                              {entry.confirmed
-                                ? entry.autoConfirmed
-                                  ? "Auto-confirmed"
-                                  : "Confirmed"
-                                : !check.ok
-                                  ? "Verification failed"
-                                  : entry.reviewReason
-                                    ? "Check sticker"
-                                    : (entry.weight || entry.unit || entry.printed)
-                                      ? "Review"
-                                      : "Pending"}
-                            </Text>
-                            {!check.ok && <Text style={styles.errorText}>{check.reason}</Text>}
-                            {entry.autoConfirmed && entry.reviewReason && <Text style={styles.helper}>Check printed weight</Text>}
-                            <View style={styles.labelActions}>
-                              {!entry.confirmed && (
-                                <Pressable
-                                  style={styles.confirmButton}
-                                  onPress={() => confirmLabel(entry)}
-                                  accessibilityRole="button"
-                                  accessibilityLabel="Confirm label"
-                                  android_ripple={{ color: colors.greenSoft }}
-                                >
-                                  <Ionicons name="checkmark-circle-outline" size={16} color={colors.green} />
-                                  <Text style={styles.confirmButtonText}>Confirm</Text>
-                                </Pressable>
-                              )}
-                              <Pressable style={{minHeight:44,justifyContent:"center",paddingHorizontal:10}} onPress={() => editLabel(entry)} accessibilityRole="button" accessibilityLabel="View or edit label">
-                                <Text style={styles.editText}>View / Edit</Text>
-                              </Pressable>
-                            </View>
-                          </View>
-
-                        </View>
-                      );
-                    })}
+                    visibleLabels.map(({entry,number}) => (
+                      <ReviewCard key={entry.id} entry={entry} number={number} recipe={selectedRecipe}
+                        edit={()=>editLabel(entry)} confirm={()=>confirmLabel(entry)}
+                        remove={()=>{
+                          setEntries(current=>current.filter(item=>item.id!==entry.id));
+                          setSavedPaperId(null);
+                        }}/>
+                    ))}
                   <Pressable style={styles.stageContinue} onPress={() => setWorkStage(pulse ? "details":"summary")}><Text style={styles.stageContinueText}>{pulse?"Batch details":"Totals"}</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
                 </View>
                 )}
@@ -1308,7 +1257,10 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   paperActionSecondary: { flex: 1, minHeight: 46, borderRadius: radius.md, backgroundColor: colors.greenSoft, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 10, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
   paperActionSecondaryText: { color: colors.green, fontSize: 12, fontWeight: "700" },
   actionDisabled: { opacity: 0.45 },
-  totalRow: { flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
+  paperBlock: { marginBottom:18,paddingTop:8,borderTopWidth:1,borderTopColor:colors.line },
+  outputName: { fontSize:13,color:colors.ink,fontWeight:"600",lineHeight:18 },
+  outputMeta: { fontSize:11,color:colors.muted,marginTop:2 },
+  totalRow: { alignItems:"center",flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   totalLabel: { color: colors.muted, fontSize: 12, flex: 1 },
   totalValue: { color: colors.ink, fontSize: 13, fontWeight: "700", fontVariant: ["tabular-nums"], ...(pulse ? {fontSize:15} as const : {}) },
   errorText: { color: colors.danger, fontSize: 11, lineHeight: 16, marginTop: 5 },
@@ -1319,20 +1271,7 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   labelQueueTabActive: { backgroundColor:colors.brand },
   labelQueueTabText: { textAlign:"center", color: colors.muted, fontSize: 11, fontWeight: "700" },
   labelQueueTabTextActive: { color:"#fff" },
-  labelRow: { padding:9,borderWidth:1,borderColor:colors.line,borderRadius:radius.md,backgroundColor:colors.surface,marginBottom:8 },
   queueCount: { color:colors.ink,fontWeight:"800",fontSize:15,fontVariant:["tabular-nums"] },
-  labelProduct: { color: colors.ink, fontSize: 13, fontWeight: "800" },
-  labelMeta: { color: colors.muted, fontSize: 11, marginTop: 3 },
-  labelWeightPill: { flexDirection:"row",backgroundColor:colors.greenSoft,paddingVertical:5,borderRadius:radius.sm,marginTop:6 },
-  labelWeightValue: { color: colors.green, fontSize: 14, lineHeight: 20, fontWeight: "800", fontVariant: ["tabular-nums"], marginTop: 2 },
-  labelStatus: { fontSize:12,fontWeight:"700",marginTop:6 },
-  labelConfirmed: { color: colors.green },
-  labelPending: { color: colors.amber },
-  labelActions: { flexDirection:"row",alignItems:"center",justifyContent:"flex-end",gap:8,flexWrap:"wrap" },
-  labelReferenceImage: { width:48,height:48,borderRadius:radius.sm,backgroundColor:colors.canvas },
-  confirmButton: { minHeight: 44, paddingHorizontal: 10, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.green, backgroundColor: colors.greenSoft, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
-  confirmButtonText: { color: colors.green, fontSize: 12, fontWeight: "900" },
-  editText: { fontSize:13,color:colors.brand,fontWeight:"700" },
   message: { color: colors.green, fontSize: 12, lineHeight: 18, paddingHorizontal: 3, marginBottom: 12 },
   sheetScanScreen: { flex: 1, backgroundColor: "#0c1727", paddingTop: Platform.OS === "android" ? 38 : 54 },
   sheetScanHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingBottom: 16 },

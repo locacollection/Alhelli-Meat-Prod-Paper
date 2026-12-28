@@ -22,7 +22,10 @@ const stubs={
   "expo-image-manipulator":`
     export const SaveFormat={JPEG:'jpeg'};
     export const ImageManipulator={manipulate:()=>globalThis.fixture.context()};
-    export const manipulateAsync=async uri=>({uri,width:2000,height:1200});
+    export const manipulateAsync=async (uri,[action])=>({
+      uri:uri+(action?.rotate?"/rotate"+action.rotate:action?.crop?"/crop":""),
+      width:2000,height:1200
+    });
   `
 };
 const hooks=registerHooks({resolve(spec,ctx,next){
@@ -43,11 +46,11 @@ test("barcode alone or contradictory sticker cannot short circuit OCR",()=>{
   assert.equal(verifiedReading(barcode,recipe,good),true);
 });
 
-async function run(text,{include=true,stop=99}={}) {
+async function run(text,{include=true,stop=99,vertical=false}={}) {
   let reads=0,tiles=0,releases=0;
   globalThis.fixture={
-    scan:uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:150,height:50}})) : [],
-    read:()=>{reads++;return {text}},
+    scan:uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : [],
+    read:()=>{reads++;return {text:typeof text==="function"?text(reads):text}},
     context:()=>({crop(){return this},release(){releases++},async renderAsync(){return {release(){releases++},async saveAsync(){return {uri:"tile",width:500,height:500}}}}})
   };
   try {
@@ -72,4 +75,26 @@ test("exclude without OCR; cancelling releases bitmap and returns no partial set
   assert.equal(excluded.labels.length,3);
   assert.equal(excluded.reads,0);
   assert.deepEqual(await run(good,{stop:2}),{labels:[],reads:0,tiles:2,releases:6});
+});
+
+test("verified retry uses OCR text but never displays the sideways or inverted retry",async()=>{
+  for(const attempt of [2,3,4]){
+    const result=await run(n=>n%attempt===0?good:"");
+    assert.equal(result.reads,attempt*3);
+    for(const label of result.labels){
+      assert.equal(label.ocrText,good);
+      assert.equal(label.photoUri,"sheet/crop");
+    }
+  }
+});
+test("sideways OCR noise cannot rotate an upright sticker when all attempts fail",async()=>{
+  const result=await run(n=>n%8===2?"sideways".repeat(100):"");
+  assert.equal(result.reads,24);
+  assert.ok(result.labels.every(l=>l.photoUri==="sheet/crop"));
+});
+test("vertical geometry and strong opposite-side text select aligned crops",async()=>{
+  const sideways=await run(good,{vertical:true});
+  assert.ok(sideways.labels.every(l=>l.photoUri==="sheet/rotate90/crop"));
+  const reversed=await run(n=>n%5===0?good:"");
+  assert.ok(reversed.labels.every(l=>l.photoUri==="sheet/rotate180/crop"));
 });
