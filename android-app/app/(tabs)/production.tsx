@@ -1,3 +1,4 @@
+import {workflow,recipeMatches} from "../../lib/appearance-flow";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -19,7 +20,7 @@ import {
   decodeBarcode, formatKg, formatMoney, inferManualValues, inferOcrValues, inferOutputValues, verifyProductionLabel,
   type LabelEntry, type ProductionPriceVersion, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
-import { colors, radius, spacing, type } from "../../theme";
+import {useAppearance,screenStyles} from "../../providers/appearance";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
 import { groupPapers, indexRecipes, routeLabel } from "../../lib/production-batch";
 import { buildBatchHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
@@ -59,6 +60,8 @@ const todayDate = () => {
 // Individual sticker crops are produced by the shared geometry-aware scanner.
 
 export default function ProductionScreen() {
+  const {mode,colors,pulse}=useAppearance();
+  const styles=getStyles(mode);
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { configured, session } = useAuth();
@@ -75,7 +78,11 @@ export default function ProductionScreen() {
   const [loaded, setLoaded] = useState(false);
   const scroll = useRef<ScrollView>(null);
   const [selectedId, setSelectedId] = useState("");
-  const [productionStep, setProductionStep] = useState<"home" | "recipe" | "work">("home");
+  const [screen, setProductionStep] = useState<"home" | "recipe" | "work">("home");
+  const productionStep = pulse && screen==="home" ? "recipe" : screen;
+  const steps=useMemo(()=>workflow(pulse),[pulse]);
+  const [recipeQuery,setRecipeQuery]=useState("");
+  const filteredRecipes=useMemo(()=>pulse && recipeQuery.trim() ? recipes.filter(recipe=>recipeMatches(recipe,recipeQuery)) : recipes,[pulse,recipes,recipeQuery]);
   const [workStage, setWorkStage] = useState<"details" | "scan" | "review" | "summary">("details");
   const [message, setMessage] = useState("");
   const [email, setEmail] = useState("");
@@ -599,7 +606,7 @@ export default function ProductionScreen() {
   function startProduction() {
     setEntries([]); setNextId(1); setExcluded([]); setSavedPaperId(null);
     setMessage(""); resetLabelFields(); setWorkStage("details");
-    setRatesOpen(false); setGrnOpen(loaded && recipes.length === 0); setGrnSearch(""); setGrnCodes([]);
+    setRecipeQuery(""); setRatesOpen(false); setGrnOpen(loaded && recipes.length === 0); setGrnSearch(""); setGrnCodes([]);
     setSelectedId(""); setSelectedIds([]);
     setProductionStep("recipe");
     void loadRecipes();
@@ -827,6 +834,7 @@ export default function ProductionScreen() {
               <View>
                 <View style={styles.navRow}>
                   <Pressable hitSlop={8} onPress={() => {
+                    if (pulse) { router.navigate("/(tabs)"); return; }
                     if (allEntries.length && !savedPaperId) Alert.alert("Discard draft?", "All unsaved labels will be cleared.", [
                       {text:"Cancel",style:"cancel"}, {text:"Discard",style:"destructive",onPress:() => { setEntries([]); setProductionStep("home"); }}
                     ]);
@@ -857,7 +865,7 @@ export default function ProductionScreen() {
                       const checked = grnCodes.includes(code);
                       return <Pressable key={code} style={[styles.productLink,{gap:10,padding:8},checked && styles.picked]} accessibilityRole="checkbox" accessibilityState={{checked}}
                         onPress={() => setGrnCodes(current => current.includes(code) ? current.filter(c => c !== code) : [...current, code])}>
-                        <Ionicons name={checked ? "checkbox" : "square-outline"} size={22} color={checked ? colors.green : colors.muted}/>
+                        <Ionicons name={pulse ? (checked ? "checkmark-circle" : "ellipse-outline") : (checked ? "checkbox" : "square-outline")} size={22} color={checked ? colors.green : colors.muted}/>
                         <Text style={[styles.recipeName, styles.headingCopy]}>{cleanRecipeProductName(product.product_name)}</Text>
                         <Text style={styles.historyButtonText}>{code}</Text>
                       </Pressable>;
@@ -882,13 +890,17 @@ export default function ProductionScreen() {
                 {loaded && recipes.length > 0 && <Text style={[styles.groupLabel,{marginBottom:10}]}>RECIPES</Text>}
                 {loading ? <ActivityIndicator color={colors.green} /> : recipes.length ? (
                   <View style={styles.recipeList}>
-                    {recipes.map(recipe => {
+                    {pulse && <>
+                      <TextInput style={[styles.input,{backgroundColor:colors.surface,marginTop:0}]} accessibilityLabel="Search recipes" value={recipeQuery} onChangeText={setRecipeQuery} placeholder="Recipe or PLU" placeholderTextColor={colors.muted}/>
+                      {!filteredRecipes.length && <Text style={styles.body}>No matching recipes</Text>}
+                    </>}
+                    {filteredRecipes.map(recipe => {
                       const checked = selectedIds.includes(recipe.id);
                       const products = recipe.outputs.map(product => product.code);
                       return <Pressable key={recipe.id} accessibilityRole="checkbox" accessibilityState={{checked}}
                         onPress={() => setSelectedIds(ids => ids.includes(recipe.id) ? ids.filter(id => id !== recipe.id) : [...ids, recipe.id])}
                         style={[styles.menuRow, checked && styles.picked]}>
-                        <Ionicons name={checked ? "checkbox" : "square-outline"} size={24} color={checked ? colors.green : colors.muted}/>
+                        <Ionicons name={pulse ? (checked ? "checkmark-circle" : "ellipse-outline") : (checked ? "checkbox" : "square-outline")} size={24} color={checked ? colors.green : colors.muted}/>
                         <View style={styles.headingCopy}>
                           <Text style={styles.recipeName}>{recipe.name}</Text>
                           <Text style={styles.recipeMeta}>IN {recipe.issue?.code}   /   OUT {products.join(" · ")}</Text>
@@ -961,13 +973,8 @@ export default function ProductionScreen() {
                   </>}
                 </View>
                 <View style={styles.workflowRail}>
-                  {([
-                    { key: "details" as const, number: "01", label: "Batch" },
-                    { key: "scan" as const, number: "02", label: "Labels" },
-                    { key: "review" as const, number: "03", label: "Check" },
-                    { key: "summary" as const, number: "04", label: "Finish" }
-                  ]).map((step, index) => (
-                    <Pressable key={step.key} disabled={!!savedPaperId && step.key !== "summary"} onPress={() => setWorkStage(step.key)} style={[styles.workflowStep, workStage === step.key && styles.workflowStepActive, index < 3 && styles.workflowStepDivider]}>
+                  {steps.map((step, index) => (
+                    <Pressable key={step.key} accessibilityRole="tab" accessibilityState={{selected:workStage===step.key}} disabled={!!savedPaperId && step.key !== "summary"} onPress={() => setWorkStage(step.key)} style={[styles.workflowStep, workStage === step.key && styles.workflowStepActive, index < 3 && styles.workflowStepDivider]}>
                       <Text style={[styles.workflowNumber, workStage === step.key && styles.workflowTextActive]}>{step.number}</Text>
                       <Text style={[styles.workflowLabel, workStage === step.key && styles.workflowTextActive]}>{step.label}</Text>
                     </Pressable>
@@ -981,7 +988,7 @@ export default function ProductionScreen() {
                   <TextInput style={styles.input} value={paperPlant} onChangeText={value => { setPaperPlant(value); setSavedPaperId(null); }} placeholder="Plant / Section" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperStaff} onChangeText={value => { setPaperStaff(value); setSavedPaperId(null); }} placeholder="Staff name" placeholderTextColor={colors.muted} />
                   <TextInput style={styles.input} value={paperReference} onChangeText={value => { setPaperReference(value); setSavedPaperId(null); }} placeholder="Document reference (optional)" placeholderTextColor={colors.muted} />
-                  <Pressable style={styles.stageContinue} onPress={() => setWorkStage("scan")}><Text style={styles.stageContinueText}>Next</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
+                  <Pressable style={styles.stageContinue} onPress={() => setWorkStage(pulse ? "summary":"scan")}><Text style={styles.stageContinueText}>{pulse?"Totals":"Next"}</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
                 </View>
                 )}
 
@@ -990,11 +997,11 @@ export default function ProductionScreen() {
                   <Text style={styles.sectionTitle}>Scan sheets</Text>
                   <View style={styles.photoRow}>
                     <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("camera")} disabled={sheetScanning}>
-                      {sheetScanning ? <ActivityIndicator color={colors.green} size="small" /> : <Ionicons name="camera-outline" size={18} color={colors.green} />}
+                      {sheetScanning ? <ActivityIndicator color={colors.green} size="small" /> : <Ionicons name="camera-outline" size={pulse?28:18} color={colors.green} />}
                       <Text style={styles.photoButtonText}>{sheetScanning ? "Scanning photo…" : "Camera"}</Text>
                     </Pressable>
                     <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("library")} disabled={sheetScanning}>
-                      <Ionicons name="images-outline" size={18} color={colors.green} />
+                      <Ionicons name="images-outline" size={pulse?28:18} color={colors.green} />
                       <Text style={styles.photoButtonText}>Gallery</Text>
                     </Pressable>
                   </View>
@@ -1047,8 +1054,8 @@ export default function ProductionScreen() {
                       <Text style={styles.paperActionSecondaryText}>Export PDF</Text>
                     </Pressable>
                   </View>
-                  {savedPaperId ? <Pressable style={styles.stageBack} onPress={() => setProductionStep("home")}><Text style={styles.stageBackText}>Start a new batch</Text></Pressable> :
-                  <Pressable style={styles.stageBack} onPress={() => setWorkStage("review")}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.stageBackText}>Labels</Text></Pressable>}
+                  {savedPaperId ? <Pressable style={styles.stageBack} onPress={() => pulse ? startProduction() : setProductionStep("home")}><Text style={styles.stageBackText}>Start a new batch</Text></Pressable> :
+                  <Pressable style={styles.stageBack} onPress={() => setWorkStage(pulse ? "details":"review")}><Ionicons name="arrow-back" size={16} color={colors.brand}/><Text style={styles.stageBackText}>{pulse?"Batch details":"Labels"}</Text></Pressable>}
                 </Animated.View>
                 )}
 
@@ -1130,7 +1137,7 @@ export default function ProductionScreen() {
                         </View>
                       );
                     })}
-                  <Pressable style={styles.stageContinue} onPress={() => setWorkStage("summary")}><Text style={styles.stageContinueText}>Totals</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
+                  <Pressable style={styles.stageContinue} onPress={() => setWorkStage(pulse ? "details":"summary")}><Text style={styles.stageContinueText}>{pulse?"Batch details":"Totals"}</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
                 </View>
                 )}
               </>
@@ -1142,16 +1149,16 @@ export default function ProductionScreen() {
       {session && productionStep === "recipe" && loaded && (
         <View style={styles.actionDock}>
           {!!conflicts.length && <Text style={styles.errorText}>Duplicate PLU {conflicts.join(", ")}</Text>}
-                    <Pressable disabled={!available || !chosen.length} style={[styles.primaryButton, styles.continueButton, (!available || !chosen.length) && {backgroundColor:"#615F58"}]} onPress={() => {
+                    <Pressable disabled={!available || !chosen.length} style={[styles.primaryButton, styles.continueButton, (!available || !chosen.length) && {backgroundColor:pulse?colors.muted:"#615F58"}]} onPress={() => {
                       const start = () => {
                         setSelectedId(chosen[0].id); setEntries([]); setExcluded([]); setNextId(1); resetLabelFields();
-                        setMessage(""); setSavedPaperId(null); setWorkStage("details"); setProductionStep("work");
+                        setMessage(""); setSavedPaperId(null); setWorkStage(steps[0].key); setProductionStep("work");
                       };
                       if (allEntries.length && !savedPaperId) Alert.alert("Replace draft?", "This clears all labels in this batch.", [
                         {text:"Cancel",style:"cancel"}, {text:"Replace",style:"destructive",onPress:start}
                       ]);
                       else start();
-                    }}><Text style={styles.primaryText}>{chosen.length ? "Continue (" + chosen.length + ")" : "Select products or recipes"}</Text></Pressable>
+                    }}><Text style={styles.primaryText}>{chosen.length ? (pulse?"Scan labels (":"Continue (") + chosen.length + ")" : "Select products or recipes"}</Text></Pressable>
         </View>
       )}
 
@@ -1359,47 +1366,47 @@ export default function ProductionScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  reloadButton: { width:44, height:44, alignItems:"center", justifyContent:"center" },
+  reloadButton: { width:44, height:44, alignItems:"center", justifyContent:"center", ...(pulse ? {backgroundColor:colors.blueSoft,width:42,height:42,borderRadius:14,alignItems:'center',justifyContent:'center'} as const : {}) },
   launch: { flexDirection:"row", alignItems:"center", gap:12, padding:16, borderRadius:12, backgroundColor:colors.brand },
   launchTitle: { color:"#fff", fontSize:16, fontWeight:"800" },
-  menuRow: { flexDirection:"row", alignItems:"center", gap:12, minHeight:58, padding:14, borderRadius:10, borderWidth:1, borderColor:colors.line, backgroundColor:colors.surface },
-  picked: { borderColor:colors.green, backgroundColor:colors.greenSoft },
+  menuRow: { flexDirection:"row", alignItems:"center", gap:12, minHeight:58, padding:14, borderRadius:10, borderWidth:1, borderColor:colors.line, backgroundColor:colors.surface, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },
+  picked: { borderColor:colors.green, backgroundColor:colors.greenSoft, ...(pulse ? {backgroundColor:colors.greenSoft,borderWidth:1.5} as const : {}) },
   groupLabel: { color:colors.muted, fontSize:11, fontWeight:"800", letterSpacing:1.3, marginTop:16, marginBottom:2 },
-  setupBox: { marginTop:4, paddingHorizontal:14, paddingVertical:6, borderRadius:10, borderColor:colors.line, borderWidth:1, backgroundColor:colors.surface },
+  setupBox: { marginTop:4, paddingHorizontal:14, paddingVertical:6, borderRadius:10, borderColor:colors.line, borderWidth:1, backgroundColor:colors.surface, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },
   navRow: { flexDirection:"row", justifyContent:"space-between", alignItems:"center", minHeight:44, gap:8 },
-  productLink: { flexDirection:"row", alignItems:"center", minHeight:48, borderTopWidth:1, borderTopColor:colors.line, marginTop:5 },
-  actionDock: { paddingHorizontal:16, paddingVertical:10, backgroundColor:colors.surface, borderTopColor:colors.line, borderTopWidth:1 },
-  continueButton: { marginTop:0, borderRadius:9, paddingHorizontal:10, paddingVertical:10 },
-  workflowRail: { flexDirection: "row", borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.ink, marginBottom: 16, backgroundColor: colors.surface },
-  workflowStep: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 10, gap: 3 },
+  productLink: { flexDirection:"row", alignItems:"center", minHeight:48, borderTopWidth:1, borderTopColor:colors.line, marginTop:5, ...(pulse ? {borderRadius:12} as const : {}) },
+  actionDock: { paddingHorizontal:16, paddingVertical:10, backgroundColor:colors.surface, borderTopColor:colors.line, borderTopWidth:1, ...(pulse ? {borderTopLeftRadius:20,borderTopRightRadius:20} as const : {}) },
+  continueButton: { marginTop:0, borderRadius:9, paddingHorizontal:10, paddingVertical:10, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
+  workflowRail: { flexDirection: "row", borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.ink, marginBottom: 16, backgroundColor: colors.surface, ...(pulse ? {backgroundColor:colors.blueSoft,borderTopWidth:0,borderBottomWidth:0,borderRadius:18,padding:4,gap:3} as const : {}) },
+  workflowStep: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 10, gap: 3, ...(pulse ? {borderRadius:14,minHeight:52} as const : {}) },
   workflowStepActive: { backgroundColor: colors.brand },
-  workflowStepDivider: { borderRightWidth: 1, borderRightColor: colors.line },
-  workflowNumber: { color: colors.muted, fontFamily: type.mono, fontSize: 9 },
-  workflowLabel: { color: colors.ink, fontSize: 10, fontWeight: "800" },
+  workflowStepDivider: { borderRightWidth: 1, borderRightColor: colors.line, ...(pulse ? {borderRightWidth:0} as const : {}) },
+  workflowNumber: { color: colors.muted, fontFamily: type.mono, fontSize: 9, ...(pulse ? {fontSize:10} as const : {}) },
+  workflowLabel: { color: colors.ink, fontSize: 10, fontWeight: "800", ...(pulse ? {fontSize:12} as const : {}) },
   workflowTextActive: { color: "#FFFFFF" },
-  stageContinue: { minHeight: 47, backgroundColor: colors.brand, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 14, marginTop: 16 },
-  stageContinueText: { color: "#FFFFFF", fontSize: 12, fontWeight: "800" },
+  stageContinue: { minHeight: 47, backgroundColor: colors.brand, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 14, marginTop: 16, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
+  stageContinueText: { color: "#FFFFFF", fontSize: 12, fontWeight: "800", ...(pulse ? {fontSize:15} as const : {}) },
   stageBack: { flexDirection: "row", alignItems: "center", gap: 7, paddingVertical: 12, marginTop: 5 },
   stageBackText: { color: colors.brand, fontSize: 11, fontWeight: "800" },
   intakeFooter: { borderTopWidth: 1, borderTopColor: colors.line, marginTop: 15, paddingTop: 12 },
   intakeCount: { color: colors.muted, fontSize: 10, fontWeight: "800" },
-  masthead: { flexDirection: "row", alignItems: "center", gap: 11, marginBottom: 12 },
-  mastheadRule: { height: 2, backgroundColor: colors.ink, marginBottom: 12 },
+  masthead: { flexDirection: "row", alignItems: "center", gap: 11, marginBottom: 12, ...(pulse ? {borderBottomWidth:0,paddingBottom:16} as const : {}) },
+  mastheadRule: { height: 2, backgroundColor: colors.ink, marginBottom: 12, ...(pulse ? {display:'none'} as const : {}) },
   content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 44 },
-  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.2, marginBottom: 3 },
+  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.2, marginBottom: 3, ...(pulse ? {fontSize:10,letterSpacing:1.6} as const : {}) },
   headingCopy: { flex: 1 },
-  title: { color: colors.ink, fontFamily: type.display, fontSize: 25, lineHeight: 30, fontWeight: "700" },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 15 },
+  title: { color: colors.ink, fontFamily: type.display, fontSize: 25, lineHeight: 30, fontWeight: "700", ...(pulse ? {fontWeight:'800',letterSpacing:-0.7,fontSize:25,lineHeight:31} as const : {}) },
+  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 15, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },
   panelHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 13 },
   sectionTitle: { color: colors.ink, fontFamily: type.display, fontSize: 18, fontWeight: "700" },
   body: { color: colors.muted, fontSize: 12, lineHeight: 19, marginTop: 7, marginBottom: 12 },
-  notice: { backgroundColor: colors.amberSoft, padding: 16, borderRadius: radius.lg },
+  notice: { backgroundColor: colors.amberSoft, padding: 16, borderRadius: radius.lg, ...(pulse ? {borderRadius:12} as const : {}) },
   noticeTitle: { color: colors.ink, fontWeight: "700", fontSize: 14 },
-  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 12, color: colors.ink, fontSize: 14, marginTop: 9, backgroundColor: "#FFFDF7" },
-  primaryButton: { minHeight: 48, borderRadius: 9, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, marginTop: 12 },
-  primaryText: { flexShrink:1, textAlign:"center", color: "#fff", fontWeight: "700", fontSize: 14 },
+  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 12, color: colors.ink, fontSize: 14, marginTop: 9, backgroundColor: pulse ? colors.surface : "#FFFDF7", ...(pulse ? {borderRadius:14,minHeight:50,backgroundColor:colors.canvas,borderColor:colors.line} as const : {}) },
+  primaryButton: { minHeight: 48, borderRadius: 9, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, marginTop: 12, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
+  primaryText: { flexShrink:1, textAlign:"center", color: "#fff", fontWeight: "700", fontSize: 14, ...(pulse ? {fontSize:15} as const : {}) },
   recipeList: { gap: 10 },
   historyButton: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 8, borderRadius: radius.md, backgroundColor: colors.greenSoft },
   historyButtonText: { flexShrink:1, color: colors.green, fontSize: 12, fontWeight: "800" },
@@ -1408,40 +1415,40 @@ const styles = StyleSheet.create({
   manualEntryTitle: { color: colors.ink, fontSize: 12, fontWeight: "800", marginTop: 16, marginBottom: 4 },
   recipeOption: { flexDirection: "row", alignItems: "center", padding: 13, borderRadius: 0, borderWidth: 0, borderBottomWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },
   recipeName: { color: colors.ink, fontSize: 15, fontWeight: "700" },
-  recipeMeta: { color: "#58574F", fontSize: 12, lineHeight: 17, marginTop: 4 },
+  recipeMeta: { color: pulse ? colors.muted : "#58574F", fontSize: 12, lineHeight: 17, marginTop: 4 },
   barcodeRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   barcodeInput: { flex: 1 },
   photoRow: { flexDirection: "row", gap: 8, marginTop: 10 },
-  photoButton: { flex: 1, minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 8 },
+  photoButton: { flex: 1, minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 8, ...(pulse ? {minHeight:88,flexDirection:'column',borderRadius:18,borderWidth:0} as const : {}) },
   photoButtonDisabled: { opacity: 0.6 },
-  photoButtonText: { color: colors.green, fontSize: 11, fontWeight: "700" },
+  photoButtonText: { color: colors.green, fontSize: 11, fontWeight: "700", ...(pulse ? {fontSize:14} as const : {}) },
   cameraButton: { marginTop: 9, backgroundColor: colors.brand, minHeight: 48, paddingHorizontal: 14, borderRadius: radius.md, flexDirection: "row", alignItems: "center", gap: 6 },
   cameraText: { color: "#fff", fontSize: 12, fontWeight: "700" },
   helper: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 10 },
   count: { color: colors.muted, fontSize: 11, fontWeight: "600" },
   paperActions: { flexDirection: "row", gap: 8, marginTop: 15 },
-  paperActionPrimary: { flex: 1, minHeight: 46, borderRadius: radius.md, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 10 },
+  paperActionPrimary: { flex: 1, minHeight: 46, borderRadius: radius.md, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 10, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
   paperActionPrimaryText: { color: "#fff", fontSize: 12, fontWeight: "700" },
-  paperActionSecondary: { flex: 1, minHeight: 46, borderRadius: radius.md, backgroundColor: colors.greenSoft, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 10 },
+  paperActionSecondary: { flex: 1, minHeight: 46, borderRadius: radius.md, backgroundColor: colors.greenSoft, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7, paddingHorizontal: 10, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
   paperActionSecondaryText: { color: colors.green, fontSize: 12, fontWeight: "700" },
   actionDisabled: { opacity: 0.45 },
   totalRow: { flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
   totalLabel: { color: colors.muted, fontSize: 12, flex: 1 },
-  totalValue: { color: colors.ink, fontSize: 13, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  totalValue: { color: colors.ink, fontSize: 13, fontWeight: "700", fontVariant: ["tabular-nums"], ...(pulse ? {fontSize:15} as const : {}) },
   errorText: { color: colors.danger, fontSize: 11, lineHeight: 16, marginTop: 5 },
   emptyText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
   clearText: { color: colors.danger, fontSize: 12, fontWeight: "700" },
   labelQueueTabs: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 10 },
-  labelQueueTab: { flexGrow:1, minHeight:42, justifyContent:"center", borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: colors.surface },
+  labelQueueTab: { flexGrow:1, minHeight:42, justifyContent:"center", borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: colors.surface, ...(pulse ? {borderRadius:24,minHeight:42} as const : {}) },
   labelQueueTabActive: { borderColor: colors.green, backgroundColor: colors.greenSoft },
   labelQueueTabText: { textAlign:"center", color: colors.muted, fontSize: 11, fontWeight: "700" },
   labelQueueTabTextActive: { color: colors.green },
-  labelRow: { flexDirection: "row", gap: 10, alignItems: "flex-start", paddingVertical: 13, borderTopWidth: 1, borderTopColor: colors.line },
+  labelRow: { flexDirection: "row", gap: 10, alignItems: "flex-start", paddingVertical: 13, borderTopWidth: 1, borderTopColor: colors.line, ...(pulse ? {paddingHorizontal:10,backgroundColor:colors.canvas,borderRadius:14,marginVertical:5,borderBottomWidth:0} as const : {}) },
   labelNumber: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
   labelNumberText: { color: colors.green, fontSize: 11, fontWeight: "700" },
   labelProduct: { color: colors.ink, fontSize: 13, fontWeight: "800" },
   labelMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
-  labelWeightPill: { alignSelf: "stretch", backgroundColor: colors.greenSoft, borderRadius: radius.md, paddingVertical: 9, paddingHorizontal: 11, marginTop: 8, borderWidth: 1, borderColor: colors.line },
+  labelWeightPill: { alignSelf: "stretch", backgroundColor: colors.greenSoft, borderRadius: radius.md, paddingVertical: 9, paddingHorizontal: 11, marginTop: 8, borderWidth: 1, borderColor: colors.line, ...(pulse ? {borderRadius:12} as const : {}) },
   labelWeightValue: { color: colors.green, fontSize: 14, lineHeight: 20, fontWeight: "800", fontVariant: ["tabular-nums"], marginTop: 2 },
   labelStatus: { fontSize: 10, fontWeight: "700", marginTop: 5 },
   labelConfirmed: { color: colors.green },
@@ -1511,4 +1518,4 @@ const styles = StyleSheet.create({
   cameraFooter: { padding: 22, alignItems: "center" },
   cancelCamera: { paddingHorizontal: 20, paddingVertical: 12, borderRadius: 14, backgroundColor: "#263C31", marginTop: 16 },
   cancelText: { color: "#fff", fontWeight: "700" },
-});
+}));

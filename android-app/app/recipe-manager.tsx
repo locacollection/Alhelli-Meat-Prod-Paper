@@ -5,7 +5,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../providers/auth-provider";
-import { colors, radius, spacing, type } from "../theme";
+import {useAppearance,screenStyles} from "../providers/appearance";
 import { AlhelliSeal } from "../components/AlhelliSeal";
 import { cleanRecipeProductName as cleanProductName, preferredRecipeProfiles, resolveRecipeProfiles, type RecipeProfile } from "../lib/recipe-profiles";
 
@@ -14,6 +14,8 @@ type Recipe = { id: string; name: string; issue_profile_id: string; output_profi
 const price = (fils: number) => (Number(fils || 0) / 1000).toFixed(3) + " BD";
 
 export default function RecipeManagerScreen() {
+  const {mode,colors,pulse}=useAppearance();
+  const styles=getStyles(mode);
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { session } = useAuth();
@@ -197,37 +199,37 @@ export default function RecipeManagerScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
   content: { padding: spacing.lg, paddingTop: 20, paddingBottom: 40 },
   top: { flexDirection: "row", alignItems: "center", gap: 12 },
   back: { width: 30, height: 30, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
-  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1 },
-  title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700", marginTop: 3 },
-  panel: { backgroundColor: colors.surface, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderColor: colors.line, borderRadius: 0, padding: 14, marginBottom: 13 },
+  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1, ...(pulse ? {fontSize:10,letterSpacing:1.6} as const : {}) },
+  title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700", marginTop: 3, ...(pulse ? {fontWeight:'800',letterSpacing:-0.7,fontSize:25,lineHeight:31} as const : {}) },
+  panel: { backgroundColor: colors.surface, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderColor: colors.line, borderRadius: 0, padding: 14, marginBottom: 13, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },
   panelHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
   emptyState: { alignItems: "center", paddingVertical: 26 },
-  recipeIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginRight: 11 },
-  newRecipeButton: { minHeight: 50, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 8, marginTop: 16 },
+  recipeIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", marginRight: 11, ...(pulse ? {backgroundColor:colors.blueSoft,width:42,height:42,borderRadius:14,alignItems:'center',justifyContent:'center'} as const : {}) },
+  newRecipeButton: { minHeight: 50, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 8, marginTop: 16, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
   stepIndicator: { color: colors.green, fontSize: 10, fontWeight: "800", letterSpacing: 1, marginTop: 14 },
   backStep: { flexDirection: "row", alignItems: "center", gap: 6 },
   stepActions: { flexDirection: "row", gap: 9, marginTop: 18 },
   secondaryStep: { flex: 1, minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
   secondaryText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
-  nextStep: { flex: 1.5, minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
+  nextStep: { flex: 1.5, minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
   panelTitle: { color: colors.ink, fontSize: 15, fontWeight: "800" },
   body: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 6, marginBottom: 8 },
   link: { color: colors.green, fontSize: 12, fontWeight: "800" },
-  recipeRow: { flexDirection: "row", alignItems: "center", paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.line },
+  recipeRow: { flexDirection: "row", alignItems: "center", paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.line, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line,paddingHorizontal:14,marginBottom:8,minHeight:60} as const : {}) },
   recipeName: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   small: { color: colors.muted, fontSize: 10, marginTop: 3 },
   fieldLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 15, marginBottom: 7 },
-  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 12, color: colors.ink, fontSize: 13, backgroundColor: "#FFFDF7" },
-  option: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 11, borderTopWidth: 1, borderTopColor: colors.line },
+  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 12, color: colors.ink, fontSize: 13, backgroundColor: pulse ? colors.surface : "#FFFDF7", ...(pulse ? {borderRadius:14,minHeight:50,backgroundColor:colors.canvas,borderColor:colors.line} as const : {}) },
+  option: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 11, borderTopWidth: 1, borderTopColor: colors.line, ...(pulse ? {borderRadius:12} as const : {}) },
   optionSelected: { backgroundColor: colors.greenSoft, marginHorizontal: -6, paddingHorizontal: 6, borderRadius: 9 },
   optionName: { color: colors.ink, fontSize: 12, fontWeight: "700" },
-  save: { minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", marginTop: 18 },
+  save: { minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", marginTop: 18, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
   saveText: { color: "#fff", fontSize: 13, fontWeight: "800" },
   deleteText: { color: colors.danger, fontSize: 12, fontWeight: "700" },
   message: { color: colors.green, fontSize: 11, lineHeight: 17, marginTop: 10 }
-});
+}));

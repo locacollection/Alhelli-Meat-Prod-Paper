@@ -12,7 +12,7 @@ import * as ImageManipulator from "expo-image-manipulator";
 import { scanAndCropSheetLabels } from "../../lib/barcode-sheet";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
-import { colors, radius, spacing, type } from "../../theme";
+import {useAppearance,screenStyles} from "../../providers/appearance";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
 import { analyzeLearning, checkLearningSample, decodeLearningBarcodePrice, inferLearningWeightGrams, learningBarcodePrefix, prepareSingleLearningScan, type LearningSample } from "../../lib/barcode-learning-core";
 import { readAllLearningPages } from "../../lib/learning-history";
@@ -73,6 +73,8 @@ const statusNames: Record<string, string> = {
 const statusLabel = (status: string) => statusNames[status] ?? status;
 
 export default function LearningScreen() {
+  const {mode,colors,pulse}=useAppearance();
+  const styles=getStyles(mode);
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const { fromGrn, requestKey } = useLocalSearchParams<{ fromGrn?: string; requestKey?: string }>();
@@ -1181,36 +1183,36 @@ export default function LearningScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
-  masthead: { flexDirection: "row", alignItems: "center", gap: 11, paddingBottom: 13 },
+  masthead: { flexDirection: "row", alignItems: "center", gap: 11, paddingBottom: 13, ...(pulse ? {borderBottomWidth:0,paddingBottom:16} as const : {}) },
   headingCopy: { flex: 1 },
-  mastheadRule: { height: 2, backgroundColor: colors.ink, marginBottom: 18 },
+  mastheadRule: { height: 2, backgroundColor: colors.ink, marginBottom: 18, ...(pulse ? {display:'none'} as const : {}) },
   content: { paddingHorizontal: 18, paddingTop: 20, paddingBottom: 36 },
-  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.2, marginBottom: 4 },
-  refresh: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, marginBottom: 18 },
-  searchBar: { flexDirection:"row",alignItems:"center",paddingHorizontal:12,gap:9,borderRadius:10,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line },
+  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.2, marginBottom: 4, ...(pulse ? {fontSize:10,letterSpacing:1.6} as const : {}) },
+  refresh: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, marginBottom: 18, ...(pulse ? {backgroundColor:colors.blueSoft,width:42,height:42,borderRadius:14,alignItems:'center',justifyContent:'center'} as const : {}) },
+  searchBar: { flexDirection:"row",alignItems:"center",paddingHorizontal:12,gap:9,borderRadius:10,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line, ...(pulse ? {borderRadius:14,minHeight:50,backgroundColor:colors.canvas,borderColor:colors.line,backgroundColor:colors.surface} as const : {}) },
   searchText: {flex:1,minHeight:46,fontSize:15,color:colors.ink},
   filters: {flexDirection:"row",gap:6,flexWrap:"wrap",marginVertical:12},
-  filter: {flexGrow:1,paddingHorizontal:8,minHeight:40,borderRadius:9,alignItems:"center",justifyContent:"center",backgroundColor:colors.surface,borderColor:colors.line,borderWidth:1},
-  filterOn: {backgroundColor:colors.green,borderColor:colors.green},
+  filter: {flexGrow:1,paddingHorizontal:8,minHeight:40,borderRadius:9,alignItems:"center",justifyContent:"center",backgroundColor:colors.surface,borderColor:colors.line,borderWidth:1, ...(pulse ? {borderRadius:24,minHeight:42} as const : {}) },
+  filterOn: {backgroundColor:colors.green,borderColor:colors.green, ...(pulse ? {backgroundColor:colors.brand,borderColor:colors.brand} as const : {}) },
   filterLabel: {fontSize:12,fontWeight:"700",color:colors.ink},
   priceToggle: {flexDirection:"row",gap:10,alignItems:"center",minHeight:48,marginTop:14,borderTopWidth:1,borderColor:colors.line},
   createHeader: { flexDirection:"row", alignItems:"center", marginBottom:10 },
   trainingSectionToggle: { flexDirection: "row", alignItems: "center", paddingVertical: 9 },
   backToProfiles: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 5, marginBottom: 8, minHeight: 42, paddingRight: 10 },
   backToProfilesText: { color: colors.green, fontSize: 12, fontWeight: "800" },
-  addButton: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: colors.brand, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10 },
+  addButton: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: colors.brand, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
   addButtonText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
   formLabel: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 14, marginBottom: 7 },
   choiceRow: { flexDirection: "row", gap: 8 },
-  choice: { flex: 1, alignItems: "center", paddingVertical: 10, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, backgroundColor: colors.canvas },
+  choice: { flex: 1, alignItems: "center", paddingVertical: 10, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, backgroundColor: colors.canvas, ...(pulse ? {borderRadius:24,minHeight:42} as const : {}) },
   choiceActive: { backgroundColor: colors.greenSoft, borderColor: colors.green },
   choiceText: { color: colors.muted, fontSize: 12, fontWeight: "700" },
   choiceTextActive: { color: colors.green },
-  title: { color: colors.ink, fontFamily: type.display, fontSize: 25, lineHeight: 30, fontWeight: "700" },
+  title: { color: colors.ink, fontFamily: type.display, fontSize: 25, lineHeight: 30, fontWeight: "700", ...(pulse ? {fontWeight:'800',letterSpacing:-0.7,fontSize:25,lineHeight:31} as const : {}) },
   sectionTitle: { color: colors.ink, fontFamily: type.display, fontSize: 18, fontWeight: "700" },
-  profileCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 11, padding: 13, marginBottom: 9, borderLeftWidth: 1, borderLeftColor: colors.green },
+  profileCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 11, padding: 13, marginBottom: 9, borderLeftWidth: 1, borderLeftColor: colors.green, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },
   singleCameraScreen: { flex: 1, backgroundColor: "#101713", paddingTop: 38, paddingHorizontal: 18, paddingBottom: 28 },
   singleCameraHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 18 },
   singleCameraTitle: { color: "#fff", fontSize: 22, fontWeight: "800" },
@@ -1222,7 +1224,7 @@ const styles = StyleSheet.create({
   singleCameraCancel: { alignItems: "center", paddingVertical: 10 },
   archivePanel: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, padding: 12, marginTop: 12, borderRadius: radius.md },
   priceVersionList: { marginTop: 12, gap: 6 },
-  priceVersionOption: { flexDirection: "row", alignItems: "center", paddingHorizontal: 11, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
+  priceVersionOption: { flexDirection: "row", alignItems: "center", paddingHorizontal: 11, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, ...(pulse ? {borderRadius:12} as const : {}) },
   priceVersionOptionSelected: { borderColor: colors.green, backgroundColor: colors.greenSoft },
   priceVersionName: { color: colors.ink, fontSize: 12, fontWeight: "700" },
   priceVersionNameSelected: { color: colors.green },
@@ -1232,15 +1234,15 @@ const styles = StyleSheet.create({
   newPricePanel: { padding: 12, borderRadius: radius.md, backgroundColor: colors.canvas, marginTop: 10 },
   profileSelected: { borderColor: colors.green, borderWidth: 1.5 },
   profileTop: { flexDirection: "row", alignItems: "center", gap: 11 },
-  productIcon: { width: 39, height: 39, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center" },
+  productIcon: { width: 39, height: 39, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", ...(pulse ? {backgroundColor:colors.blueSoft,width:42,height:42,borderRadius:14,alignItems:'center',justifyContent:'center'} as const : {}) },
   profileNameWrap: { flex: 1 },
-  productName: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+  productName: { color: colors.ink, fontSize: 14, fontWeight: "700", ...(pulse ? {fontSize:15} as const : {}) },
   productCode: { color: colors.muted, fontSize: 11, marginTop: 4 },
   expanded: { borderTopWidth: 1, borderTopColor: colors.line, marginTop: 14, paddingTop: 14 },
   deleteProfileButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1, borderColor: colors.danger, borderRadius: radius.md, minHeight: 44, marginTop: 18 },
   deleteProfileText: { color: colors.danger, fontSize: 12, fontWeight: "800" },
   detailGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: 13 },
-  detailCell: { width: "50%" },
+  detailCell: { width: "50%", ...(pulse ? {borderRadius:12} as const : {}) },
   detailLabel: { color: colors.muted, fontSize: 9, fontWeight: "800", letterSpacing: 0.7 },
   detailValue: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 4, textTransform: "capitalize" },
   exampleRow: { flexDirection: "row", alignItems: "center", paddingVertical: 9, borderTopWidth: 1, borderTopColor: colors.line, gap: 10 },
@@ -1248,11 +1250,11 @@ const styles = StyleSheet.create({
   exampleMain: { flex: 1 },
   exampleBarcode: { color: colors.ink, fontSize: 12, fontWeight: "700", letterSpacing: 0.5 },
   exampleMeta: { color: colors.muted, fontSize: 10, marginTop: 3 },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14 },
+  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },
   panelTitle: { color: colors.ink, fontFamily: type.display, fontSize: 17, fontWeight: "700", marginBottom: 8 },
   panelText: { color: colors.muted, fontSize: 12, lineHeight: 19 },
-  input: { backgroundColor: "#FFFDF7", borderWidth: 1, borderColor: colors.line, borderRadius: 0, color: colors.ink, fontSize: 14, paddingHorizontal: 12, paddingVertical: 12, marginTop: 12 },
-  primaryButton: { backgroundColor: colors.brand, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingVertical: 13, marginTop: 14, minHeight: 46 },
+  input: { backgroundColor: pulse ? colors.surface : "#FFFDF7", borderWidth: 1, borderColor: colors.line, borderRadius: 0, color: colors.ink, fontSize: 14, paddingHorizontal: 12, paddingVertical: 12, marginTop: 12, ...(pulse ? {borderRadius:14,minHeight:50,backgroundColor:colors.canvas,borderColor:colors.line} as const : {}) },
+  primaryButton: { backgroundColor: colors.brand, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingVertical: 13, marginTop: 14, minHeight: 46, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
   primaryButtonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
   disabled: { opacity: 0.5 },
   error: { color: colors.danger, fontSize: 12, lineHeight: 18, marginTop: 10 },
@@ -1276,4 +1278,4 @@ const styles = StyleSheet.create({
   photoEditorCancelText: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   photoEditorApply: { flex: 1.7, minHeight: 48, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
   photoEditorApplyText: { color: "#fff", fontSize: 13, fontWeight: "800" },
-});
+}));

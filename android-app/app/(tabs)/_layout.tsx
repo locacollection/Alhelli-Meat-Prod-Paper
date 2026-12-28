@@ -1,6 +1,7 @@
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { colors, type } from "../../theme";
+import { useAppearance } from "../../providers/appearance";
+import {View} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const items = [
@@ -11,6 +12,7 @@ const items = [
 ] as const;
 
 export default function TabLayout() {
+  const {colors,type,pulse}=useAppearance();
   const insets = useSafeAreaInsets();
   return (
     <Tabs
@@ -23,7 +25,7 @@ export default function TabLayout() {
           paddingTop: 9,
           paddingBottom: Math.max(insets.bottom, 8),
           backgroundColor: colors.surface,
-          borderTopColor: colors.ink,
+          borderTopColor: pulse ? colors.line : colors.ink,
           borderTopWidth: 1,
           elevation: 0,
           shadowOpacity: 0
@@ -38,8 +40,12 @@ export default function TabLayout() {
           key={item.name}
           name={item.name}
           options={{
-            title: item.title,
-            tabBarIcon: ({ color, size, focused }) => (
+            title: pulse ? ({index:"Home",production:"Batch",learning:"Products",tools:"Tools"})[item.name] : item.title,
+            tabBarIcon: ({ color, size, focused }) => pulse ? (
+              <View style={{backgroundColor:focused ? colors.blueSoft : "transparent",width:54,height:31,borderRadius:16,alignItems:"center",justifyContent:"center"}}>
+                <Ionicons name={item.name==="production" ? "scan-outline" : focused ? item.active : item.icon} size={21} color={color}/>
+              </View>
+            ) : (
               <Ionicons name={(focused ? item.active : item.icon) as any} size={focused ? 21 : size - 1} color={color} />
             )
           }}

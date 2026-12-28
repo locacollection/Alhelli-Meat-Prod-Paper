@@ -1,9 +1,10 @@
+import {PulseDesk} from "../../components/PulseDesk";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScrollView, StyleSheet, Text, View, Pressable } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Updates from "expo-updates";
-import { colors, spacing, type } from "../../theme";
+import {useAppearance,screenStyles} from "../../providers/appearance";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
 
 const appCommit = process.env.EXPO_PUBLIC_GIT_COMMIT?.slice(0, 7) ?? "LOCAL BUILD";
@@ -11,9 +12,12 @@ const releaseSource = appCommit === "LOCAL BUILD" ? "LOCAL APP BUILD"
   : Updates.isEnabled && !Updates.isEmbeddedLaunch ? "PRODUCTION UPDATE LIVE" : "APK BUILD";
 
 export default function HomeScreen() {
+  const {mode,colors,pulse}=useAppearance();
+  const styles=getStyles(mode);
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const open = (route: string) => router.push(route as any);
+  if(pulse) return <PulseDesk version={releaseSource+" · "+appCommit+" · "+(Updates.runtimeVersion ?? "Local")}/>;
   return (
     <ScrollView style={[styles.page, {marginTop:insets.top}]} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <View style={styles.topLine}>
@@ -65,16 +69,16 @@ export default function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.create({
   page:{flex:1,backgroundColor:colors.canvas},
   content:{paddingHorizontal:20,paddingTop:21,paddingBottom:30},
   topLine:{flexDirection:"row",alignItems:"center",gap:10},
-  masthead:{flex:1,flexDirection:"row",alignItems:"center",gap:12,paddingBottom:14},
+  masthead:{flex:1,flexDirection:"row",alignItems:"center",gap:12,paddingBottom:14, ...(pulse ? {borderBottomWidth:0,paddingBottom:16} as const : {}) },
   brandCopy:{flex:1},
   brandOverline:{color:colors.muted,fontSize:8,fontWeight:"900",letterSpacing:1.6},
   brandName:{color:colors.ink,fontFamily:type.display,fontSize:22,fontWeight:"700",marginTop:3},
   settingsButton:{width:38,height:38,borderWidth:1,borderColor:colors.line,alignItems:"center",justifyContent:"center",marginBottom:12,backgroundColor:colors.surface},
-  mastheadRule:{height:3,flexDirection:"row",marginBottom:25},
+  mastheadRule:{height:3,flexDirection:"row",marginBottom:25, ...(pulse ? {display:'none'} as const : {}) },
   ruleRed:{width:54,backgroundColor:colors.brand},
   ruleDark:{flex:1,backgroundColor:colors.ink},
   productionEntry:{borderRadius:12,minHeight:78,flexDirection:"row",alignItems:"center",gap:12,backgroundColor:colors.brand,padding:15,marginBottom:16},
@@ -90,4 +94,4 @@ const styles = StyleSheet.create({
   versionTitle:{color:colors.green,fontSize:8,fontWeight:"900",letterSpacing:1},
   versionHash:{color:colors.muted,fontSize:8,fontFamily:type.mono,marginTop:3},
   pressed:{opacity:0.72}
-});
+}));

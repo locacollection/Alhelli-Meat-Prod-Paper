@@ -8,7 +8,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../providers/auth-provider";
 import { supabase } from "../lib/supabase";
-import { colors, radius, spacing, type } from "../theme";
+import {useAppearance,screenStyles} from "../providers/appearance";
 import { AlhelliSeal } from "../components/AlhelliSeal";
 
 type Profile = {
@@ -68,6 +68,8 @@ function decodeProfile(barcode: string, profile: Profile): { weight: number | nu
 }
 
 export default function BarcodeTesterScreen() {
+  const {mode,colors,pulse}=useAppearance();
+  const styles=getStyles(mode);
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const [permission, requestPermission] = useCameraPermissions();
@@ -295,29 +297,29 @@ export default function BarcodeTesterScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
   content: { padding: spacing.lg, paddingTop: 20, paddingBottom: 42 },
-  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1, marginBottom: 3 },
+  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1, marginBottom: 3, ...(pulse ? {fontSize:10,letterSpacing:1.6} as const : {}) },
   heading: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 22 },
-  title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700" },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 13 },
+  title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700", ...(pulse ? {fontWeight:'800',letterSpacing:-0.7,fontSize:25,lineHeight:31} as const : {}) },
+  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 13, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },
   panelTitle: { color: colors.ink, fontSize: 16, fontWeight: "700" },
   body: { color: colors.muted, fontSize: 12, lineHeight: 18 },
-  input: { minHeight: 49, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 13, color: colors.ink, fontSize: 16, backgroundColor: "#FFFDF7", marginTop: 12 },
+  input: { minHeight: 49, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 13, color: colors.ink, fontSize: 16, backgroundColor: pulse ? colors.surface : "#FFFDF7", marginTop: 12, ...(pulse ? {borderRadius:14,minHeight:50,backgroundColor:colors.canvas,borderColor:colors.line} as const : {}) },
   actions: { flexDirection: "row", gap: 9, marginTop: 12 },
-  primaryButton: { flex: 1, minHeight: 46, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
-  primaryText: { color: "#fff", fontSize: 12, fontWeight: "700" },
-  secondaryButton: { flex: 1, minHeight: 46, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.greenSoft, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center" },
+  primaryButton: { flex: 1, minHeight: 46, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
+  primaryText: { color: "#fff", fontSize: 12, fontWeight: "700", ...(pulse ? {fontSize:15} as const : {}) },
+  secondaryButton: { flex: 1, minHeight: 46, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.greenSoft, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
   secondaryText: { color: colors.green, fontSize: 12, fontWeight: "700" },
   disabled: { opacity: .5 },
   helper: { color: colors.muted, fontSize: 10, lineHeight: 16, marginTop: 8 },
-  notice: { backgroundColor: colors.amberSoft, borderRadius: radius.md, padding: 12, marginBottom: 12 },
+  notice: { backgroundColor: colors.amberSoft, borderRadius: radius.md, padding: 12, marginBottom: 12, ...(pulse ? {borderRadius:12} as const : {}) },
   error: { color: colors.danger, fontSize: 12, lineHeight: 18 },
   warning: { color: "#80551F", backgroundColor: colors.amberSoft, padding: 10, borderRadius: radius.md, marginTop: 8, fontSize: 11, lineHeight: 16 },
   resultHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   barcode: { color: colors.ink, fontSize: 22, fontWeight: "800", letterSpacing: 1, marginTop: 10 },
-  match: { borderTopWidth: 1, borderTopColor: colors.line, marginTop: 13, paddingTop: 12 },
+  match: { borderTopWidth: 1, borderTopColor: colors.line, marginTop: 13, paddingTop: 12, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },
   matchHead: { flexDirection: "row", alignItems: "center", gap: 8 },
   matchTitle: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   matchSource: { color: colors.green, fontSize: 10, fontWeight: "700", marginTop: 4 },
@@ -332,4 +334,4 @@ const styles = StyleSheet.create({
   cameraHelp: { color: "#fff", fontSize: 12, textAlign: "center", marginTop: 20 },
   cancel: { minHeight: 46, alignItems: "center", justifyContent: "center", marginTop: 16, borderRadius: radius.md, borderWidth: 1, borderColor: "#38574B" },
   cancelText: { color: "#fff", fontSize: 12, fontWeight: "700" }
-});
+}));

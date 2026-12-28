@@ -4,7 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, Text
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../providers/auth-provider";
 import { supabase } from "../lib/supabase";
-import { colors, radius, spacing, type } from "../theme";
+import {useAppearance,screenStyles} from "../providers/appearance";
 import { AlhelliSeal } from "../components/AlhelliSeal";
 
 type Product = { id: string; item_code: string; product_name: string; unit_price_fils: number; weight_step_grams: number; review_status: string; archived_at: string | null; price_version: number; created_at: string };
@@ -22,6 +22,8 @@ const cleanProductName = (name: string) => name.replace(/\s+\(\d+\.\d{3} BD\)$/,
 const kg = (grams: number) => (Number(grams) / 1000).toFixed(3) + " kg";
 
 export default function BarcodeCatalogScreen() {
+  const {mode,colors,pulse}=useAppearance();
+  const styles=getStyles(mode);
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
@@ -174,34 +176,34 @@ export default function BarcodeCatalogScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.canvas },
   directory: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, padding: 14 },
   directoryHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
   directoryCount: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1 },
-  directoryRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 68, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
+  directoryRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 68, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line,paddingHorizontal:14,marginBottom:8,minHeight:60} as const : {}) },
   directoryPressed: { backgroundColor: colors.greenSoft },
   productCode: { width: 45, height: 38, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", backgroundColor: colors.canvas },
   productCodeText: { color: colors.brand, fontFamily: type.mono, fontSize: 11, fontWeight: "800" },
   backRow: { flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 18 },
   backText: { color: colors.brand, fontSize: 10, fontWeight: "900" },
   content: { padding: spacing.lg, paddingTop: 20, paddingBottom: 40 },
-  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1, marginBottom: 3 },
+  eyebrow: { color: colors.brand, fontSize: 8, fontWeight: "900", letterSpacing: 1.1, marginBottom: 3, ...(pulse ? {fontSize:10,letterSpacing:1.6} as const : {}) },
   heading: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 22 },
-  title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700" },
-  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 13 },
+  title: { color: colors.ink, fontFamily: type.display, fontSize: 24, fontWeight: "700", ...(pulse ? {fontWeight:'800',letterSpacing:-0.7,fontSize:25,lineHeight:31} as const : {}) },
+  panel: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 1, borderLeftWidth: 3, borderLeftColor: colors.brand, borderRadius: 0, padding: 14, marginBottom: 13, ...(pulse ? {borderRadius:18,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,borderLeftWidth:1,borderLeftColor:colors.line} as const : {}) },
   panelTitle: { color: colors.ink, fontSize: 16, fontWeight: "700", marginBottom: 12 },
   body: { color: colors.muted, fontSize: 12, lineHeight: 18 },
   label: { color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 10, marginBottom: 6 },
   selectorTextWrap: { flex: 1 },
   selectorName: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   selectorMeta: { color: colors.muted, fontSize: 10, marginTop: 4 },
-  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 13, color: colors.ink, fontSize: 15, backgroundColor: "#FFFDF7" },
+  input: { minHeight: 46, borderWidth: 1, borderColor: colors.line, borderRadius: 0, paddingHorizontal: 13, color: colors.ink, fontSize: 15, backgroundColor: pulse ? colors.surface : "#FFFDF7", ...(pulse ? {borderRadius:14,minHeight:50,backgroundColor:colors.canvas,borderColor:colors.line} as const : {}) },
   helper: { color: colors.muted, fontSize: 10, lineHeight: 16, marginTop: 8 },
-  primaryButton: { minHeight: 47, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", marginTop: 14 },
-  primaryText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+  primaryButton: { minHeight: 47, borderRadius: 0, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", marginTop: 14, ...(pulse ? {borderRadius:15,minHeight:49} as const : {}) },
+  primaryText: { color: "#fff", fontWeight: "700", fontSize: 13, ...(pulse ? {fontSize:15} as const : {}) },
   disabled: { opacity: .5 },
-  notice: { padding: 12, borderRadius: radius.md, backgroundColor: colors.amberSoft, marginBottom: 12 },
+  notice: { padding: 12, borderRadius: radius.md, backgroundColor: colors.amberSoft, marginBottom: 12, ...(pulse ? {borderRadius:12} as const : {}) },
   error: { color: colors.danger, fontSize: 12, lineHeight: 18 },
   resultHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   status: { fontSize: 10, fontWeight: "800", paddingHorizontal: 9, paddingVertical: 5, borderRadius: radius.pill },
@@ -213,4 +215,4 @@ const styles = StyleSheet.create({
   resultValue: { color: colors.ink, fontSize: 14, fontWeight: "700" },
   copyButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, minHeight: 42, borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, marginTop: 10 },
   copyText: { color: colors.green, fontSize: 12, fontWeight: "700" }
-});
+}));

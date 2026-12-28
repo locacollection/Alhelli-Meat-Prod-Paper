@@ -1,6 +1,11 @@
+import {useAppearance} from "../providers/appearance";
 import { StyleSheet, Text, View } from "react-native";
 type Props = { size?: "small" | "large"; inverted?: boolean };
 export function AlhelliSeal({ size = "small", inverted = false }: Props) {
+  const {pulse,colors}=useAppearance();
+  if(pulse) return <View style={{width:42,height:42,borderRadius:15,alignItems:"center",justifyContent:"center",backgroundColor:colors.ink}}>
+    <Text style={{color:"#8BF4D8",fontSize:17,fontWeight:"900",letterSpacing:-1}}>AH</Text>
+  </View>;
   return <View style={[styles.seal,size==="large"&&styles.large,inverted&&styles.inverted]}>
     <View style={[styles.inner,inverted&&styles.innerInverted]}>
       <Text style={[styles.initials,size==="large"&&styles.largeInitials,inverted&&styles.invertedText]}>AH</Text>
