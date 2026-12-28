@@ -46,7 +46,7 @@ test("barcode alone or contradictory sticker cannot short circuit OCR",()=>{
   assert.equal(verifiedReading(barcode,recipe,good),true);
 });
 
-async function run(text,{include=true,stop=99,vertical=false}={}) {
+async function run(text,{include=true,stop=99,vertical=false,skipOcr=false}={}) {
   let reads=0,tiles=0,releases=0;
   globalThis.fixture={
     scan:uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : [],
@@ -55,7 +55,7 @@ async function run(text,{include=true,stop=99,vertical=false}={}) {
   };
   try {
     const labels=await scanAndCropSheetLabels("sheet",1200,1600,undefined,undefined,1,{
-      accept:(code,t)=>verifiedReading(code,recipe,t),include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
+      skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
     });
     return {labels,reads,tiles,releases};
   } finally {delete globalThis.fixture}
@@ -97,4 +97,11 @@ test("vertical geometry and strong opposite-side text select aligned crops",asyn
   assert.ok(sideways.labels.every(l=>l.photoUri==="sheet/rotate90/crop"));
   const reversed=await run(n=>n%5===0?good:"");
   assert.ok(reversed.labels.every(l=>l.photoUri==="sheet/rotate180/crop"));
+});
+
+test("barcode fast path retains review crops and does zero text recognition",async()=>{
+  const result=await run("",{skipOcr:true});
+  assert.equal(result.reads,0);
+  assert.equal(result.labels.length,3);
+  assert.ok(result.labels.every(l=>l.photoUri==="sheet/crop" && l.ocrText===""));
 });

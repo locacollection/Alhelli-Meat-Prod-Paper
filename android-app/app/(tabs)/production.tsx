@@ -19,7 +19,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import {
-  decodeBarcode, formatKg, formatMoney, verifiedReading, inferManualValues, inferOcrValues, inferOutputValues, verifyProductionLabel,
+  decodeBarcode, formatKg, formatMoney, canSkipPriceOcr, verifiedReading, inferManualValues, inferOcrValues, inferOutputValues, verifyProductionLabel,
   type LabelEntry, type ProductionPriceVersion, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import {useAppearance,screenStyles} from "../../providers/appearance";
@@ -436,6 +436,10 @@ export default function ProductionScreen() {
             cancelled:()=>stopScan.current,
             tile:tile=>setScanStage(current=>current ? {...current,tile} : null),
             include:barcode=>!("error" in routeLabel(barcode,owners)),
+            skipOcr:barcode=>{
+              const result=routeLabel(barcode,owners);
+              return !("error" in result) && canSkipPriceOcr(barcode,result.recipe);
+            },
             accept:(barcode,text)=>{
               const result=routeLabel(barcode,owners);
               return !("error" in result) && verifiedReading(barcode,result.recipe,text);
@@ -454,10 +458,9 @@ export default function ProductionScreen() {
           }
           const recipe = item.result.recipe;
           const isInput = item.result.code === recipe.issue?.code;
-          const singleSavedVersion = (recipe.priceVersions[item.result.code] ?? []).length === 1;
           const detectedValues = inferOcrValues(item.barcode, recipe, item.ocrText || "");
           const matched = detectedValues.matched && Boolean(detectedValues.weight && detectedValues.unit && detectedValues.printed);
-          const autoConfirmed = singleSavedVersion && matched && (recipe.issue !== null || !detectedValues.reason);
+          const autoConfirmed = matched && !detectedValues.reason;
           const requiresReview = !matched || Boolean(detectedValues.reason);
           additions.push({
             id: String(id++), recipeId: recipe.id, fromPhoto: true,
@@ -477,7 +480,7 @@ export default function ProductionScreen() {
             sheetRow: item.row,
             sheetY: item.bounds.y + item.bounds.height / 2,
             sheetOrder: item.scanOrder,
-            confirmed: matched && (autoConfirmed || !requiresReview),
+            confirmed: autoConfirmed,
             photoUri: item.photoUri
           });
         }
@@ -571,14 +574,14 @@ export default function ProductionScreen() {
     const recipe = decoded.recipe;
     setSelectedId(recipe.id);
     const isInput = decoded.code === recipe.issue?.code;
-    const singleSavedVersion = (recipe.priceVersions[decoded.code] ?? []).length === 1;
     const inferred = inferOutputValues(decoded.barcode, recipe);
     const matched = Boolean(inferred.weight && inferred.unit && inferred.printed);
-    const autoConfirmed = singleSavedVersion && matched;
+    const autoConfirmed = matched;
     const entry: LabelEntry = {
       id: String(nextId), recipeId: recipe.id,
       barcode: decoded.barcode,
       ...inferred,
+      matchedProfileId: inferred.profileId || undefined,
       kind: isInput ? "input" : "normal",
       sheetId: (batchId.trim() || "Manual entry") + "-" + (recipe.issue?.code ?? recipe.id),
       sheetColumn: 1,
@@ -587,9 +590,7 @@ export default function ProductionScreen() {
       sheetOrder: nextId,
       confirmed: matched,
       autoConfirmed,
-      reviewReason: matched && autoConfirmed
-        ? "Auto-confirmed using the only saved price profile. Please visually check the sticker when convenient."
-        : matched ? undefined : "Barcode alone does not identify exactly one saved price version and weight. This individual scan remains under review."
+      reviewReason: matched ? undefined : "Check the active price and printed weight."
     };
     setSavedPaperId(null);
     setEntries(current => [...current, entry]);
@@ -728,6 +729,8 @@ export default function ProductionScreen() {
   }
 
   const editingEntry = entries.find(item => item.id === editingId) ?? null;
+  const editingCode = editingEntry?.barcode.slice(2,6) ?? "";
+  const editingRates = selectedRecipe?.priceVersions[editingCode] ?? [];
 
 
   return (
@@ -914,7 +917,7 @@ export default function ProductionScreen() {
                     <Pressable style={styles.historyButton} onPress={() => setExcluded([])}><Text style={styles.historyButtonText}>Confirm exclusions</Text></Pressable>
                   </View>}
                   <Pressable style={styles.navRow} onPress={() => setRatesOpen(open => !open)} accessibilityState={{expanded:ratesOpen}}>
-                    <Text style={[styles.recipeName,styles.headingCopy]}>{groups.length > 1 ? "Prices" : selectedRecipe.name}</Text>
+                    <Text style={[styles.recipeName,styles.headingCopy]}>Active prices</Text>
                     <Ionicons name={ratesOpen ? "chevron-up" : "chevron-down"} size={18} color={colors.green}/>
                   </Pressable>
                   {ratesOpen && <>
@@ -1152,6 +1155,27 @@ export default function ProductionScreen() {
               <Text style={styles.editInstructionsText}>{editingEntry?.barcode}</Text>
             </View>
             {editingEntry && <>
+              {selectedRecipe && editingRates.length > 1 && <>
+                <Text style={styles.editFieldLabel}>Printed price · BD/kg</Text>
+                <View style={{flexDirection:"row",flexWrap:"wrap",gap:8}}>
+                  {editingRates.map(rate=>{
+                    const value=formatMoney(rate.unitPriceFils);
+                    const picked=parseLabelAmount(unit)===rate.unitPriceFils;
+                    return <Pressable key={rate.id} accessibilityRole="radio" accessibilityState={{checked:picked}}
+                      style={[styles.confirmRate,picked && {backgroundColor:colors.greenSoft,borderColor:colors.green}]}
+                      onPress={()=>{
+                        const values=inferOutputValues(editingEntry.barcode,{
+                          ...selectedRecipe,priceVersions:{[editingCode]:[rate]}
+                        });
+                        setUnit(value);
+                        setWeight(values.weight);
+                        setMessage(values.weight ? "" : "Check the printed weight for this price.");
+                      }}>
+                      <Text style={{color:picked?colors.green:colors.ink,fontWeight:"700"}}>{value}</Text>
+                    </Pressable>;
+                  })}
+                </View>
+              </>}
               <Text style={styles.editFieldLabel}>Label weight (kg)</Text>
               <TextInput style={styles.input} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder="Weight" placeholderTextColor={colors.muted} />
               <Text style={styles.editFieldLabel}>Unit price (BD/kg)</Text>
@@ -1286,6 +1310,7 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   sheetScanStatus: { color: "#fff", fontSize: 14, fontWeight: "700", textAlign: "center", marginTop: 20 },
   sheetScanProgressTrack: { width: "100%", height: 6, borderRadius: 6, backgroundColor: "#34443A", marginTop: 18, overflow: "hidden" },
   sheetScanProgressFill: { height: 6, borderRadius: 6, backgroundColor: "#35E68B" },
+  confirmRate: {minHeight:44,paddingHorizontal:14,justifyContent:"center",borderWidth:1,borderColor:colors.line,borderRadius:radius.sm,backgroundColor:colors.surface},
   editScreen: { flex: 1, backgroundColor: colors.canvas, paddingTop: Platform.OS === "android" ? 36 : 54 },
   editHeader: { flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 20, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: colors.line },
   editTitle: { color: colors.ink, fontFamily: type.display, fontSize: 21, fontWeight: "700" },

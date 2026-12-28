@@ -3,7 +3,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { chickenItems, chickenSamples } from "../../lib/recipe-profiles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View
+  ActivityIndicator, Alert, Switch, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -16,7 +16,7 @@ import {useAppearance,screenStyles} from "../../providers/appearance";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
 import { analyzeLearning, checkLearningSample, decodeLearningBarcodePrice, inferLearningWeightGrams, learningBarcodePrefix, prepareSingleLearningScan, type LearningSample } from "../../lib/barcode-learning-core";
 import { readAllLearningPages } from "../../lib/learning-history";
-import { activePriceSeriesPeer, isProductionProfile } from "../../lib/recipe-profiles";
+import { isProductionProfile } from "../../lib/recipe-profiles";
 
 type Profile = {
   grn_only: boolean;
@@ -188,6 +188,7 @@ export default function LearningScreen() {
     singleReadLocked.current = true;
     setSingleCameraOpen(false);
     setShowManualEdit(false);
+    setTrainingCodes([]); setTrainingPhotos([]); setEditingTrainingIndex(null);
     setSampleBarcode("");
     setSampleWeight("");
     setSampleTotal("");
@@ -286,7 +287,7 @@ export default function LearningScreen() {
     if (!supabase || !session?.user || addingPrice) return;
     const unitPriceFils = parseMilliAmount(newVersionRate);
     if (unitPriceFils === null || unitPriceFils < 1 || unitPriceFils > 999999) {
-      setSampleMessage("Enter a unit price between 0.001 and 999.999 BD/kg.");
+      setArchiveMessage("Enter a unit price between 0.001 and 999.999 BD/kg.");
       return;
     }
     const duplicate = group.profiles.find(profile => Number(profile.unit_price_fils) === unitPriceFils);
@@ -294,7 +295,7 @@ export default function LearningScreen() {
       setSelectedId(duplicate.id);
       setShowNewPrice(false);
       setNewVersionRate("");
-      setSampleMessage("That price version already exists. Select it to review or add training labels.");
+      setArchiveMessage(duplicate.archived_at ? "Already saved. Turn on this price." : "This price is already active.");
       return;
     }
 
@@ -306,7 +307,7 @@ export default function LearningScreen() {
     }
 
     setAddingPrice(true);
-    setSampleMessage("Creating the new price version…");
+    setArchiveMessage(""); setSampleMessage("Creating the new price version…");
     try {
       const { data, error: createError } = await supabase.rpc("create_barcode_learning_price_version", {
         p_profile_id: sourceProfile.id,
@@ -343,7 +344,8 @@ export default function LearningScreen() {
       setSelectedId(data);
       setSampleMessage("New price created · Training required");
     } catch (e) {
-      setSampleMessage(e instanceof Error ? e.message : "Could not create the new price version.");
+      setSampleMessage("");
+      setArchiveMessage(e && typeof e==="object" && "message" in e ? String(e.message) : "Could not create the new price version.");
     } finally {
       setAddingPrice(false);
     }
@@ -354,33 +356,16 @@ export default function LearningScreen() {
     const db = supabase;
     const ownerId = session.user.id;
     const archiving = profile.archived_at === null;
-    const peer = archiving ? undefined : activePriceSeriesPeer(profile, profiles);
-    if (peer) {
-      Alert.alert("Another price is active", "This price series already uses " + money(peer.unit_price_fils) + "/kg. Archive that price before restoring " + money(profile.unit_price_fils) + "/kg.", [
-        { text: "Cancel", style: "cancel" },
-        { text: "Open active price", onPress: () => {
-          setSelectedId(peer.id);
-          setShowSavedExamples(false);
-          setShowNewPrice(false);
-          setTrainingCodes([]);
-          setTrainingPhotos([]);
-          setEditingTrainingIndex(null);
-          setArchiveMessage("");
-          setSampleMessage("");
-        } }
-      ]);
-      return;
-    }
     const anotherReady = profiles.some(item => item.id !== profile.id &&
       String(item.item_code) === String(profile.item_code) && isProductionProfile(item));
     const detail = archiving
-      ? "This price will be excluded from Production scanning. Its training examples, recipes and saved papers will be kept." +
+      ? "Exclude " + money(profile.unit_price_fils) + "/kg from scanning? Other prices stay active." +
         (!anotherReady ? " PLU " + profile.item_code + " will have no active verified price until you restore or train one." : "")
-      : "Restore " + money(profile.unit_price_fils) + "/kg as the active price. " +
+      : "Activate " + money(profile.unit_price_fils) + "/kg alongside existing prices? " +
         (isProductionProfile({ ...profile, archived_at: null }) ? "Production can use it immediately." : "It will need verified barcode training before Production can use it.");
-    Alert.alert(archiving ? "Archive this price?" : "Restore this price?", detail, [
+    Alert.alert(archiving ? "Archive this price?" : "Activate this price?", detail, [
       { text: "Cancel", style: "cancel" },
-      { text: archiving ? "Archive price" : "Restore price", onPress: async () => {
+      { text: archiving ? "Archive price" : "Activate price", onPress: async () => {
         setChangingArchiveId(profile.id);
         setArchiveMessage("");
         try {
@@ -395,11 +380,13 @@ export default function LearningScreen() {
           if (!data || (data.archived_at !== null) !== archiving) throw new Error("The price status could not be verified. Refresh the profiles and try again.");
           setProfiles(current => current.map(item => item.id === profile.id
             ? { ...item, archived_at: data.archived_at, updated_at: data.updated_at } : item));
+          setTrainingCodes([]); setTrainingPhotos([]); setEditingTrainingIndex(null);
+          setShowManualEdit(false); setSampleMessage("");
           setArchiveMessage(archiving ? "Price archived. Production will ignore it." : "Price restored. Verified prices are available to Production.");
         } catch (e) {
           const conflict = typeof e === "object" && e !== null && "code" in e && e.code === "23505";
           const reason = typeof e === "object" && e !== null && "message" in e ? String(e.message) : "Could not change this price.";
-          setArchiveMessage(conflict ? "Another price is active. Refresh the profiles, archive that price, then restore this one." : reason);
+          setArchiveMessage(conflict ? "This exact rate is already active for this PLU." : reason);
           await loadProfiles(true);
         } finally {
           setChangingArchiveId(null);
@@ -455,7 +442,7 @@ export default function LearningScreen() {
 
   function validateAgainstSavedPriceVersions(sample: LearningSample) {
     if (!selected) return { ok: false as const, reason: "Select a price profile first." };
-    const versions = profiles.filter(profile => String(profile.item_code) === String(selected.item_code));
+    const versions = profiles.filter(profile => !profile.archived_at && String(profile.item_code) === String(selected.item_code));
     const expectedPrefix = learningBarcodePrefix(selected);
     const matches: Array<{
       profile: Profile;
@@ -471,12 +458,12 @@ export default function LearningScreen() {
       ).find(result => !result.ok);
       return { ok: false as const, reason: firstFailure && !firstFailure.ok
         ? firstFailure.reason
-        : "The entered weight does not match the barcode total at any saved unit price for this PLU." };
+        : "The entered weight does not match the barcode total at any active unit price for this PLU." };
     }
     const selectedMatch = matches.find(item => item.profile.id === selected.id);
     if (selectedMatch) return { ok: true as const, profile: selectedMatch.profile, checked: selectedMatch.checked };
     if (matches.length === 1) return { ok: true as const, profile: matches[0].profile, checked: matches[0].checked };
-    return { ok: false as const, reason: "This weight matches more than one saved price version for this PLU. The barcode total cannot identify which price version was used, so this label cannot be assigned safely." };
+    return { ok: false as const, reason: "This weight matches more than one active price version for this PLU. The barcode total cannot identify which price version was used, so this label cannot be assigned safely." };
   }
 
   async function processTrainingAssets(assets: ImagePicker.ImagePickerAsset[]) {
@@ -495,7 +482,7 @@ export default function LearningScreen() {
       const reviewed: Array<{ barcode: string; photoUri: string; weight_grams: number | null; total_price_fils: number | null; status: string }> = [];
       let skippedOtherPrice = 0;
       let skippedUnverified = 0;
-      const priceVersions = profiles.filter(profile => String(profile.item_code) === String(selected.item_code));
+      const priceVersions = profiles.filter(profile => !profile.archived_at && String(profile.item_code) === String(selected.item_code));
       for (let i=0;i<detectedLabels.length;i++) {
         const item = detectedLabels[i];
         setSampleMessage("Checking barcode total for PLU " + selected.item_code + " label " + (i+1) + " of " + detectedLabels.length + "…");
@@ -512,12 +499,12 @@ export default function LearningScreen() {
         const possibleWeights = [...new Set(candidates.map(candidate => candidate.grams as number))];
         if (!possibleWeights.length) {
           skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: total, status: "Barcode total does not match any saved unit price for this PLU." });
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: total, status: "Barcode total does not match any active unit price for this PLU." });
           continue;
         }
         if (possibleWeights.length > 1) {
           skippedOtherPrice++;
-          reviewed.push({ ...item, weight_grams: null, total_price_fils: total, status: "Saved price versions produce different weights. Enter the printed weight manually; confirmation will check it against every saved price." });
+          reviewed.push({ ...item, weight_grams: null, total_price_fils: total, status: "Active prices produce different weights. Enter the printed weight manually; confirmation will check it against every active price." });
           continue;
         }
         const inferredGrams = possibleWeights[0];
@@ -847,6 +834,7 @@ export default function LearningScreen() {
                   ?? [...group.profiles].reverse().find(item => item.archived_at === null)
                   ?? [...group.profiles].reverse().find(item => item.review_status === "validated")
                   ?? group.profiles[group.profiles.length - 1];
+                const readyRates = group.profiles.filter(isProductionProfile);
                 const active = group.profiles.some(item => item.id === selectedId);
                 return (
                   <View key={group.key} style={[styles.profileCard, active && styles.profileSelected]}>
@@ -854,7 +842,7 @@ export default function LearningScreen() {
                       <View style={styles.productIcon}><Ionicons name="pricetag-outline" size={19} color={colors.green} /></View>
                       <View style={styles.profileNameWrap}>
                         <Text style={styles.productName}>{group.name}</Text>
-                        <Text style={styles.productCode}>PLU {group.item_code}{group.profiles.some(p=>p.grn_only) ? " · GRN" : ""} · {money(profile.unit_price_fils)}/kg</Text>
+                        <Text style={styles.productCode}>PLU {group.item_code}{group.profiles.some(p=>p.grn_only) ? " · GRN" : ""} · {readyRates.length} scan-ready</Text>
                       </View>
                       {!active && <Ionicons name={isProductionProfile(profile) ? "checkmark-circle" : profile.archived_at ? "archive-outline" : "time-outline"}
                         accessibilityLabel={isProductionProfile(profile) ? "Verified" : profile.archived_at ? "Archived" : "Training"}
@@ -863,19 +851,27 @@ export default function LearningScreen() {
                     {active && <View style={styles.priceVersionList}>
                       {grnOption(group.profiles.some(p => p.grn_only), value => void saveGrnFlag(group.profiles, value),
                         savingGrn || addingPrice || !!changingArchiveId || refreshing || !/^\d{4}$/.test(group.item_code), true)}
-                      {group.profiles.length > 1 && group.profiles.map(version => {
+                      <Text style={styles.panelTitle}>Active prices · {group.profiles.filter(v=>!v.archived_at).length} / {group.profiles.length}</Text>
+                      {group.profiles.map(version => {
                         const selectedVersion = selectedId === version.id;
                         const versionCount = examples.filter(example => example.profile_id === version.id).length;
                         return (
-                          <Pressable key={version.id} onPress={() => { setSelectedId(version.id); setSampleMessage(""); setPriceOpen(false); setShowNewPrice(false); setShowSavedExamples(false); setArchiveMessage(""); }} accessibilityRole="radio" accessibilityState={{checked:selectedVersion}} style={[styles.priceVersionOption, selectedVersion && styles.priceVersionOptionSelected]}>
+                          <View key={version.id} style={[styles.priceVersionOption, selectedVersion && styles.priceVersionOptionSelected]}>
+                          <Pressable disabled={trainingScanBusy || savingSample || addingPrice || !!changingArchiveId} onPress={() => { setSelectedId(version.id); setSampleMessage(""); setPriceOpen(false); setShowNewPrice(false); setShowSavedExamples(false); setArchiveMessage(""); }} accessibilityRole="button" accessibilityState={{selected:selectedVersion}} style={{flex:1,flexDirection:"row",alignItems:"center",minHeight:44}}>
                             <View style={{ flex: 1 }}>
                               <Text style={[styles.priceVersionName, selectedVersion && styles.priceVersionNameSelected]}>{money(version.unit_price_fils)}/kg</Text>
                               <Text style={[styles.priceVersionMeta, selectedVersion && styles.priceVersionNameSelected]}>{versionCount} samples · {version.archived_at ? "Archived" : isProductionProfile(version) ? "Verified" : statusLabel(version.review_status)}</Text>
                             </View>
-                            {selectedVersion && <Ionicons name="checkmark-circle" size={19} color={colors.green} />}
+                            {selectedVersion && <Ionicons name="chevron-forward" size={18} color={colors.green} />}
                           </Pressable>
+                          <Switch accessibilityLabel={"Active "+money(version.unit_price_fils)+" per kg"}
+                            disabled={!!changingArchiveId || savingSample || addingPrice || trainingScanBusy || savingGrn || refreshing}
+                            value={!version.archived_at} onValueChange={()=>changeArchiveState(version)}
+                            trackColor={{true:colors.green,false:colors.line}} />
+                          </View>
                         );
                       })}
+                      {!!archiveMessage && <Text style={archiveMessage.startsWith("Price ") ? styles.success:styles.error}>{archiveMessage}</Text>}
                     </View>}
                     {active && (
                       <View style={styles.expanded}>
@@ -883,6 +879,7 @@ export default function LearningScreen() {
                           <Text style={[styles.productName,{flex:1}]}>{profile.archived_at ? "Archived" : isProductionProfile(profile) ? "Verified" : "Training"}</Text>
                           <Text style={styles.productCode}>{selectedExamples.length} samples</Text>
                         </View>
+                        {!profile.archived_at && <>
                         {chickenSample && <Pressable style={styles.addPriceButton} disabled={savingSample || trainingScanBusy} onPress={() => {
                           setSampleBarcode(chickenSample.barcode);
                           setSampleWeight((chickenSample.weight_grams / 1000).toFixed(3));
@@ -953,6 +950,7 @@ export default function LearningScreen() {
                           </View>
                         )}
                         {!!sampleMessage && !!trainingCodes.length && !showManualEdit && !sampleMessage.startsWith("Label saved") && !sampleMessage.startsWith("Barcode scanned") && <Text style={sampleMessage.startsWith("Label ") && sampleMessage.includes("confirmed and saved") ? styles.success : styles.error}>{sampleMessage}</Text>}
+                        </>}
                         <Pressable onPress={() => setShowSavedExamples(value => !value)} style={[styles.addPriceButton, { marginTop: 16 }]}>
                           <Ionicons name={showSavedExamples ? "chevron-up" : "eye-outline"} size={18} color={colors.green} />
                           <Text style={styles.addPriceButtonText}>{showSavedExamples ? "Hide samples" : "Samples (" + selectedExamples.length + ")"}</Text>
@@ -984,26 +982,14 @@ export default function LearningScreen() {
                           <View style={styles.detailCell}><Text style={styles.detailLabel}>BARCODE PREFIX</Text><Text style={styles.detailValue}>{profile.barcode_prefix || "Not set"}</Text></View>
                           <View style={styles.detailCell}><Text style={styles.detailLabel}>PATTERN</Text><Text style={styles.detailValue}>{profile.pattern_mode.replace(/_/g, " ")}</Text></View>
                         </View>
-                        <View style={styles.archivePanel}>
-                          <Text style={styles.panelTitle}>{profile.archived_at ? "Archived price" : "Active price"}</Text>
-                          <Pressable accessibilityRole="button" onPress={() => changeArchiveState(profile)}
-                            disabled={changingArchiveId !== null || savingSample || addingPrice || trainingScanBusy}
-                            style={[styles.addPriceButton, (changingArchiveId !== null || savingSample || addingPrice || trainingScanBusy) && styles.disabled]}>
-                            {changingArchiveId === profile.id ? <ActivityIndicator color={colors.green} /> : <>
-                              <Ionicons name={profile.archived_at ? "refresh-outline" : "archive-outline"} size={18} color={colors.green} />
-                              <Text style={styles.addPriceButtonText}>{profile.archived_at ? "Restore price" : "Archive price"}</Text>
-                            </>}
-                          </Pressable>
-                          {!!archiveMessage && <Text style={archiveMessage.startsWith("Price archived") || archiveMessage.startsWith("Price restored") ? styles.success : styles.error}>{archiveMessage}</Text>}
-                        </View>
-                        <Pressable onPress={() => { setShowNewPrice(value => !value); setNewVersionRate(""); setSampleMessage(""); }} style={styles.addPriceButton}>
+                        <Pressable onPress={() => { setShowNewPrice(value => !value); setNewVersionRate(""); setArchiveMessage(""); setSampleMessage(""); }} style={styles.addPriceButton}>
                           <Ionicons name={showNewPrice ? "close" : "add-circle-outline"} size={18} color={colors.green} />
                           <Text style={styles.addPriceButtonText}>{showNewPrice ? "Cancel" : "Add New Price"}</Text>
                         </Pressable>
                         {showNewPrice && (
                           <View style={styles.newPricePanel}>
                             <Text style={styles.panelTitle}>Add price version for {group.name}</Text>
-                            <Text style={styles.panelText}>Archives the current price. New price requires verification.</Text>
+                            <Text style={styles.panelText}>Other prices stay active. Verify the new price before scanning.</Text>
                             <TextInput value={newVersionRate} onChangeText={setNewVersionRate} placeholder="New unit price (BD/kg), e.g. 2.800" placeholderTextColor={colors.muted} keyboardType="decimal-pad" style={styles.input} />
                             <Pressable onPress={() => void addPriceVersion(group)} disabled={addingPrice || savingGrn} style={[styles.primaryButton, addingPrice && styles.disabled]}>
                               {addingPrice ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Create price version</Text>}
@@ -1100,7 +1086,6 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   singleCameraLine: { height: 2, backgroundColor: "#65d69a", opacity: 0.85 },
   singleCameraStatus: { color: "#fff", fontSize: 14, fontWeight: "700", textAlign: "center", marginTop: 12 },
   singleCameraCancel: { alignItems: "center", paddingVertical: 10 },
-  archivePanel: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, padding: 12, marginTop: 12, borderRadius: radius.md },
   priceVersionList: { marginTop: 12, gap: 6 },
   priceVersionOption: { flexDirection: "row", alignItems: "center", paddingHorizontal: 11, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas, ...(pulse ? {borderRadius:12} as const : {}) },
   priceVersionOptionSelected: { borderColor: colors.green, backgroundColor: colors.greenSoft },

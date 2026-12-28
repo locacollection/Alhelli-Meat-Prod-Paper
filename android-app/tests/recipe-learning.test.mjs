@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   cleanRecipeProductName, isProductionProfile, preferredRecipeProfiles,
-  resolveRecipeProfiles, recipePriceVersions, activePriceSeriesPeer
+  resolveRecipeProfiles, recipePriceVersions
 } from "../lib/recipe-profiles.ts";
 import { readAllLearningPages } from "../lib/learning-history.ts";
 
@@ -133,13 +133,59 @@ const loader = registerHooks({
       ? "./barcode-learning-core.ts" : specifier, context);
   }
 });
-const { inferOutputValues, inferOcrValues, inferManualValues, verifyProductionLabel } = await import("../lib/production-core.ts");
+const { canSkipPriceOcr, inferOutputValues, inferOcrValues, inferManualValues, verifyProductionLabel } = await import("../lib/production-core.ts");
 loader.deregister();
 
-test("restore identifies another active price in the same series", () => {
-  assert.equal(activePriceSeriesPeer(oldInput, [oldInput, newInput, output]).id, newInput.id);
-  assert.equal(activePriceSeriesPeer(oldInput, [oldInput, { ...newInput, archived_at: "2026-12-28" }, output]), undefined);
-  assert.equal(activePriceSeriesPeer(oldInput, [oldInput, { ...newInput, price_series_id: "other-series" }]), undefined);
+function pricedLabel(fils) {
+  const payload="966777"+learningPriceVerifier(fils)+String(fils).padStart(5,"0");
+  const sum=[...payload].reduce((s,d,i)=>s+Number(d)*(i%2?3:1),0);
+  return payload+(10-sum%10)%10;
+}
+const rates=[5200,5500,5600,5800,5900,6100].map((unit_price_fils,i)=>
+  profile("rate"+i,"6777",{unit_price_fils,price_version:i+1,archived_at:i<2?null:"2026-12-01"}));
+function makeRecipe(list) {
+  return {issue:{code:"6777"},outputs:[],priceVersions:{"6777":recipePriceVersions(list,"6777")}};
+}
+test("two active out of six: same total resolved by sticker, never by archived rates",()=>{
+  const recipe=makeRecipe(rates);
+  const barcode=pricedLabel(28600);
+  assert.equal(recipe.priceVersions["6777"].length,2);
+  assert.equal(canSkipPriceOcr(barcode,recipe),false);
+  assert.equal(inferOcrValues(barcode,recipe,"").matched,false);
+  for(const [unit,weight,id] of [["5.200","5.500","rate0"],["5.500","5.200","rate1"]]){
+    const ocrText="UNIT PRICE "+unit;
+    const result=inferOcrValues(barcode,recipe,ocrText);
+    assert.equal(result.reason,"");
+    assert.equal(result.profileId,id);
+    assert.equal(result.weight,weight);
+    assert.equal(result.printed,"28.600");
+    assert.equal(verifyProductionLabel({...result,barcode,ocrText},recipe).ok,true);
+  }
+  assert.equal(inferOcrValues(barcode,recipe,"UNIT PRICE 5.600").matched,false);
+  assert.equal(inferOcrValues(barcode,recipe,"UNIT PRICE 5.500 WEIGHT 5.500 KG").matched,false);
+});
+test("one active price uses barcode only, archived and untrained prices do not block it",()=>{
+  const recipe=makeRecipe([rates[0],newInput,...rates.slice(2)]);
+  const barcode=pricedLabel(5200);
+  assert.equal(canSkipPriceOcr(barcode,recipe),true);
+  assert.deepEqual(inferOutputValues(barcode,recipe),{weight:"1.000",unit:"5.200",printed:"5.200",profileId:"rate0"});
+  assert.equal(canSkipPriceOcr(pricedLabel(5201),recipe),false);
+  assert.equal(canSkipPriceOcr(barcode,makeRecipe([])),false);
+});
+test("all six prices can be active and identified independently",()=>{
+  const recipe=makeRecipe(rates.map(p=>({...p,archived_at:null})));
+  for(const rate of rates){
+    const result=inferOcrValues(pricedLabel(rate.unit_price_fils),recipe,"UNIT PRICE "+(rate.unit_price_fils/1000).toFixed(3)+" WEIGHT 1.000 KG");
+    assert.equal(result.profileId,rate.id);
+    assert.equal(result.reason,"");
+  }
+});
+test("rounded interval includes lower boundary and excludes upper boundary",()=>{
+  const recipe=makeRecipe([profile("low","6777",{unit_price_fils:500,rounding_fils:1})]);
+  const barcode=pricedLabel(500);
+  for(const [weight,ok] of [["0.998",false],["0.999",true],["1.000",true],["1.001",false]]){
+    assert.equal(inferManualValues(barcode,recipe,weight,"0.500").matched,ok);
+  }
 });
 
 test("production decoding uses only the active price even with hundreds of archived prices", () => {

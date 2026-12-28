@@ -7,7 +7,7 @@ import { supabase } from "../lib/supabase";
 import { useAuth } from "../providers/auth-provider";
 import {useAppearance,screenStyles} from "../providers/appearance";
 import { AlhelliSeal } from "../components/AlhelliSeal";
-import { cleanRecipeProductName as cleanProductName, preferredRecipeProfiles, resolveRecipeProfiles, type RecipeProfile } from "../lib/recipe-profiles";
+import { cleanRecipeProductName as cleanProductName, preferredRecipeProfiles, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../lib/recipe-profiles";
 
 type Profile = RecipeProfile;
 type Recipe = { id: string; name: string; issue_profile_id: string; output_profile_ids: string[]; updated_at?: string };
@@ -169,7 +169,7 @@ export default function RecipeManagerScreen() {
                 {!!query && !productProfiles.some(matchProduct) && <Text style={styles.small}>No matches</Text>}
                 {productProfiles.filter(matchProduct).map(profile => (
                   <Pressable key={profile.id} onPress={() => { setIssueId(profile.id); setOutputIds(ids => ids.filter(id => profiles.find(p => p.id === id)?.item_code !== profile.item_code)); }} style={[styles.option, String(issue?.item_code) === String(profile.item_code) && styles.optionSelected]}>
-                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg</Text></View>
+                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {recipePriceVersions(profiles, String(profile.item_code)).map(v=>price(v.unitPriceFils)+"/kg").join(" · ")}</Text></View>
                     <Ionicons name={String(issue?.item_code) === String(profile.item_code) ? "radio-button-on" : "radio-button-off"} size={21} color={colors.green} />
                   </Pressable>
                 ))}
@@ -187,7 +187,7 @@ export default function RecipeManagerScreen() {
                 {!!query && !eligibleOutputs.some(matchProduct) && <Text style={styles.small}>No matches</Text>}
                 {eligibleOutputs.filter(matchProduct).map(profile => {
                   const checked = selectedOutputCodes.has(profile.item_code);
-                  return <Pressable key={profile.id} onPress={() => toggleOutput(profile.id)} accessibilityRole="checkbox" accessibilityState={{checked}} style={[styles.option, checked && styles.optionSelected]}><Ionicons name={checked ? "checkbox" : "square-outline"} size={21} color={checked ? colors.green : colors.muted} /><View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg</Text></View></Pressable>;
+                  return <Pressable key={profile.id} onPress={() => toggleOutput(profile.id)} accessibilityRole="checkbox" accessibilityState={{checked}} style={[styles.option, checked && styles.optionSelected]}><Ionicons name={checked ? "checkbox" : "square-outline"} size={21} color={checked ? colors.green : colors.muted} /><View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {recipePriceVersions(profiles, String(profile.item_code)).map(v=>price(v.unitPriceFils)+"/kg").join(" · ")}</Text></View></Pressable>;
                 })}
                 <View style={styles.stepActions}><Pressable onPress={() => setStep("input")} style={styles.secondaryStep}><Text style={styles.secondaryText}>Back</Text></Pressable><Pressable onPress={() => void save()} disabled={saving} style={[styles.nextStep, saving && { opacity: 0.6 }]}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{activeId ? "Update recipe" : "Save recipe"}</Text>}</Pressable></View>
               </> : null}

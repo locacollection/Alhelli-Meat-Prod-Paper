@@ -117,6 +117,7 @@ export default function BarcodeTesterScreen() {
       for (const row of exampleResult.data ?? []) {
         const profile = byId.get(String(row.profile_id));
         if (!profile) { warnings.push("A saved training example has no accessible learning profile."); continue; }
+        if (profile.archived_at) continue;
         if (wrongAssignment(profile.item_code)) { warnings.push("A training example is assigned to the wrong meat product and was excluded."); continue; }
         const grams = Number(row.weight_grams), total = Number(row.total_price_fils);
         const rate = Number(profile.unit_price_fils);
@@ -166,6 +167,7 @@ export default function BarcodeTesterScreen() {
 
       const exactProfiles = new Set(next.filter(item => item.key.startsWith("training:")).map(item => item.key.split(":")[1]));
       for (const profile of profiles) {
+        if (profile.archived_at) continue;
         if (wrongAssignment(profile.item_code)) continue;
         if (exactProfiles.has(profile.id)) continue;
         const decoded = decodeProfile(value, profile);

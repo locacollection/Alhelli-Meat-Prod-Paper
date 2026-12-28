@@ -79,8 +79,8 @@ export function decodeBarcode(raw: string, recipe: ProductionRecipe): DecodedBar
   return { code, barcode };
 }
 
-/** Enumerate every allowed weight for every saved price version.
- * A result is usable only when the entire PLU history yields one version/weight pair. */
+/** Invert the integer rounding interval for each active price. The upper
+ * bound is exclusive. This avoids scanning up to 100,000 grams per rate. */
 function enumerateBarcodeCandidates(barcode: string, recipe: ProductionRecipe) {
   const decoded = decodeBarcode(barcode, recipe);
   if ("error" in decoded) return [];
@@ -96,10 +96,13 @@ function enumerateBarcodeCandidates(barcode: string, recipe: ProductionRecipe) {
     if (!decoded.barcode.startsWith(expectedPrefix)) continue;
     const total = decodeLearningBarcodePrice(decoded.barcode, version.patternMode);
     if (total === null) continue;
-    for (let grams = version.weightStepGrams; grams <= 100000; grams += version.weightStepGrams) {
+    const step = version.weightStepGrams;
+    const half = version.roundingFils * 500;
+    const first = Math.max(1, Math.ceil((total * 1000 - half) / (version.unitPriceFils * step)));
+    const end = Math.ceil((total * 1000 + half) / (version.unitPriceFils * step));
+    for (let grams = first * step; grams < end * step && grams <= 100000; grams += step) {
       if (roundedLearningPrice(grams, version.unitPriceFils, version.roundingFils) === total) {
         matches.push({ grams, version, total });
-        if (matches.length > 100) return matches;
       }
     }
   }
@@ -136,6 +139,10 @@ function nearestSingleVersionMatch(barcode: string, recipe: ProductionRecipe) {
   );
   return grams === null ? null : { grams, version, total };
 }
+export function canSkipPriceOcr(barcode:string,recipe:ProductionRecipe) {
+  return nearestSingleVersionMatch(barcode,recipe) !== null;
+}
+
 export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
   const decoded = decodeBarcode(barcode, recipe);
   if ("error" in decoded) return { weight: "", unit: "", printed: "", profileId: "" };
@@ -200,7 +207,7 @@ export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrTex
       matched: true,
       reason: ocrAgrees
         ? ""
-        : "This PLU has one saved price profile. Weight and total were calculated from the barcode and that profile, then auto-confirmed. OCR could not fully verify the sticker, so please check it visually."
+        : "This PLU has one active price profile. Weight and total were calculated from the barcode and that profile, then auto-confirmed. OCR could not fully verify the sticker, so please check it visually."
     };
   }
 
@@ -266,7 +273,7 @@ export function inferManualValues(barcode: string, recipe: ProductionRecipe, wei
     return {
       weight: weightText, unit: unitText, printed: "", profileId: "", matched: false,
       reason: matches.length
-        ? "These values still match more than one saved price profile. This label remains Under Review."
+        ? "These values still match more than one active price profile. This label remains Under Review."
         : "The entered weight and unit price do not match the barcode's encoded total and any saved price profile. Check the printed label and barcode."
     };
   }

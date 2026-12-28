@@ -37,8 +37,12 @@ test("wrong PLU and invalid EAN checksums are rejected while the camera stays op
   assert.equal(prepareSingleLearningScan("123", selected, [selected]).ok, false);
 });
 
-test("historical price versions are considered in Learning and ambiguous weight stays blank", () => {
-  const result = prepareSingleLearningScan(label("6777", 3500), selected, [selected, previous]);
+test("archived prices cannot create learning ambiguity",()=>{
+  assert.equal(prepareSingleLearningScan(label("6777",3500),selected,[selected,previous]).weightGrams,1000);
+  assert.equal(prepareSingleLearningScan(label("6777",3500),previous,[selected,previous]).ok,false);
+});
+test("different active rates keep ambiguous training weights blank", () => {
+  const result = prepareSingleLearningScan(label("6777", 3500), selected, [selected, {...previous,archived_at:null}]);
   assert.equal(result.ok, true);
   assert.equal(result.totalPriceFils, 3500);
   assert.equal(result.weightGrams, null);

@@ -1,4 +1,5 @@
 export type LearningProfileConfig = {
+  archived_at?: string | null;
   item_code: string;
   product_name: string;
   weight_step_grams: number;
@@ -120,6 +121,7 @@ export function prepareSingleLearningScan(
   selected: LearningProfileConfig,
   profiles: readonly LearningProfileConfig[]
 ): SingleLearningScan {
+  if (selected.archived_at) return { ok:false, reason:"Activate this price before scanning." };
   const barcode = cleanBarcode(raw);
   if (!validLearningBarcode(barcode)) return { ok: false, reason: "Point the camera at a valid 13-digit EAN barcode." };
   const prefix = learningBarcodePrefix(selected);
@@ -128,7 +130,7 @@ export function prepareSingleLearningScan(
 
   const totals = new Set<number>();
   const weights = new Set<number>();
-  for (const profile of [selected, ...profiles.filter(item => String(item.item_code) === String(selected.item_code))]) {
+  for (const profile of [selected, ...profiles.filter(item => !item.archived_at && item !== selected && String(item.item_code) === String(selected.item_code))]) {
     const total = decodeLearningBarcodePrice(barcode, profile.pattern_mode || "unknown");
     if (total === null) continue;
     totals.add(total);

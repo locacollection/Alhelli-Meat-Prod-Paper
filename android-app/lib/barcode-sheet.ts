@@ -89,6 +89,7 @@ export async function scanAndCropSheetLabels(
   expectedPrefix?: string,
   exifOrientation = 1,
   options?: {
+    skipOcr?: (barcode:string)=>boolean;
     accept: (barcode:string,text:string)=>boolean;
     include: (barcode:string)=>boolean;
     cancelled: ()=>boolean;
@@ -248,6 +249,11 @@ export async function scanAndCropSheetLabels(
           crop: { originX: crop.originX, originY: crop.originY, width: crop.width, height: crop.height }
         }], { compress: 0.94, format: ImageManipulator.SaveFormat.JPEG });
         if (!previewUri) previewUri = sticker.uri;
+        // Single-rate production still needs a sticker image for review.
+        if (options?.skipOcr?.(detection.barcode)) {
+          best = {score:0,text:""};
+          break orientations;
+        }
         // Try all four readable orientations after isolating the sticker.
         for (const stickerTurn of [0, 90, 180, 270]) {
           if(options?.cancelled()) return [];

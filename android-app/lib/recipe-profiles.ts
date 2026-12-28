@@ -103,18 +103,6 @@ export function recipePriceVersions(profiles: readonly RecipeProfile[], code: st
     }));
 }
 
-/** The database permits one active price per owner and price series. */
-export function activePriceSeriesPeer<T extends Pick<RecipeProfile, "id" | "price_series_id" | "archived_at">>(
-  profile: T, profiles: readonly T[]
-): T | undefined {
-  if (!profile.price_series_id) return undefined;
-  return profiles.find(candidate =>
-    candidate.id !== profile.id &&
-    candidate.price_series_id === profile.price_series_id &&
-    candidate.archived_at === null
-  );
-}
-
 // Sticker values prefill training only. Production always resolves active prices.
 export const chickenItems = [
   { code: "5671", name: "AlHelli Chicken Shawarma" },
