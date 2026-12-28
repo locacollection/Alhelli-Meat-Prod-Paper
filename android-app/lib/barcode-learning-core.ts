@@ -102,6 +102,51 @@ export function inferLearningWeightGrams(
   return best;
 }
 
+/** The standard Alhelli label prefix is 96 followed by the four-digit PLU.
+ * For other configured PLUs, use the already learned six-digit prefix. */
+export function learningBarcodePrefix(profile: Pick<LearningProfileConfig, "item_code" | "barcode_prefix">): string {
+  const code = String(profile.item_code);
+  return /^\d{4}$/.test(code) ? "96" + code : String(profile.barcode_prefix || "").replace(/\D/g, "").slice(0, 6);
+}
+
+export type SingleLearningScan =
+  | { ok: false; reason: string }
+  | { ok: true; barcode: string; weightGrams: number | null; totalPriceFils: number | null; reason: string };
+
+/** Review a live scan without saving it. The same learning-sample checker
+ * still validates printed values when the operator explicitly confirms. */
+export function prepareSingleLearningScan(
+  raw: string,
+  selected: LearningProfileConfig,
+  profiles: readonly LearningProfileConfig[]
+): SingleLearningScan {
+  const barcode = cleanBarcode(raw);
+  if (!validLearningBarcode(barcode)) return { ok: false, reason: "Point the camera at a valid 13-digit EAN barcode." };
+  const prefix = learningBarcodePrefix(selected);
+  if (!prefix) return { ok: false, reason: "This profile needs a barcode prefix. Add a confirmed label manually first." };
+  if (!barcode.startsWith(prefix)) return { ok: false, reason: "Wrong PLU. Scan a label for PLU " + selected.item_code + "." };
+
+  const totals = new Set<number>();
+  const weights = new Set<number>();
+  for (const profile of [selected, ...profiles.filter(item => String(item.item_code) === String(selected.item_code))]) {
+    const total = decodeLearningBarcodePrice(barcode, profile.pattern_mode || "unknown");
+    if (total === null) continue;
+    totals.add(total);
+    const grams = inferLearningWeightGrams(total, profile.unit_price_fils, profile.weight_step_grams, profile.rounding_fils);
+    if (grams !== null) weights.add(grams);
+  }
+
+  if (totals.size !== 1) return { ok: true, barcode, weightGrams: null, totalPriceFils: null,
+    reason: totals.size ? "Saved barcode formats give different totals. Enter the printed weight and total."
+      : "The encoded total could not be verified. Enter the printed weight and total for review." };
+  const totalPriceFils = [...totals][0];
+  if (weights.size !== 1) return { ok: true, barcode, weightGrams: null, totalPriceFils,
+    reason: weights.size ? "Saved price versions give different weights. Enter the printed weight."
+      : "The encoded price does not match a configured weight. Enter and check the printed weight." };
+  return { ok: true, barcode, weightGrams: [...weights][0], totalPriceFils,
+    reason: "Check the calculated weight and encoded total against the physical sticker, then confirm." };
+}
+
 export function checkLearningSample(sample: LearningSample, profile: LearningProfileConfig):
   { ok: true; barcode: string; weight: number; price: number; prefix: string } |
   { ok: false; reason: string } {

@@ -1,17 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../providers/auth-provider";
 import { colors, radius, spacing, type } from "../theme";
 import { AlhelliSeal } from "../components/AlhelliSeal";
+import { cleanRecipeProductName as cleanProductName, preferredRecipeProfiles, resolveRecipeProfiles, type RecipeProfile } from "../lib/recipe-profiles";
 
-type Profile = { id: string; item_code: string; product_name: string; unit_price_fils: number; review_status: string; sample_count: number; archived_at: string | null; price_version: number; created_at: string };
+type Profile = RecipeProfile;
 type Recipe = { id: string; name: string; issue_profile_id: string; output_profile_ids: string[]; updated_at?: string };
 const price = (fils: number) => (Number(fils || 0) / 1000).toFixed(3) + " BD";
-const cleanProductName = (name: string) => name.replace(/\s+\(\d+\.\d{3} BD\)$/, "").trim();
-const productKey = (profile: Profile) => String(profile.item_code) + "::" + cleanProductName(profile.product_name).toLocaleLowerCase();
 
 export default function RecipeManagerScreen() {
   const router = useRouter();
@@ -33,8 +32,8 @@ export default function RecipeManagerScreen() {
     setLoading(true); setMessage("");
     try {
       const [p, r] = await Promise.all([
-        supabase.from("barcode_learning_profiles").select("id,item_code,product_name,unit_price_fils,review_status,sample_count,archived_at,price_version,created_at").eq("owner_id", session.user.id).order("created_at", { ascending: true }),
-        supabase.from("meat_production_recipes").select("id,name,issue_profile_id,output_profile_ids,updated_at").order("updated_at", { ascending: false })
+        supabase.from("barcode_learning_profiles").select("id,item_code,product_name,unit_price_fils,weight_step_grams,rounding_fils,barcode_prefix,pattern_mode,review_status,archived_at,price_version,created_at").eq("owner_id", session.user.id).order("created_at", { ascending: true }),
+        supabase.from("meat_production_recipes").select("id,name,issue_profile_id,output_profile_ids,updated_at").eq("owner_id", session.user.id).order("updated_at", { ascending: false })
       ]);
       if (p.error) throw p.error;
       if (r.error) throw r.error;
@@ -44,34 +43,35 @@ export default function RecipeManagerScreen() {
     finally { setLoading(false); }
   }, [session?.user?.id]);
 
-  useEffect(() => { void load(); }, [load]);
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
 
-  const productProfiles = useMemo(() => {
-    const grouped = new Map<string, Profile>();
-    for (const profile of profiles) {
-      const key = productKey(profile);
-      const current = grouped.get(key);
-      if (!current || Number(profile.price_version || 1) > Number(current.price_version || 1) ||
-        (Number(profile.price_version || 1) === Number(current.price_version || 1) && profile.created_at > current.created_at)) {
-        grouped.set(key, profile);
-      }
-    }
-    return [...grouped.values()].sort((a, b) => cleanProductName(a.product_name).localeCompare(cleanProductName(b.product_name)));
-  }, [profiles]);
+  const productProfiles = useMemo(() => preferredRecipeProfiles(profiles), [profiles]);
   const issue = profiles.find(p => p.id === issueId);
   const eligibleOutputs = productProfiles.filter(p => !issue || String(p.item_code) !== String(issue.item_code));
+  const trainingOnlyCount = new Set(profiles.filter(profile =>
+    !productProfiles.some(ready => String(ready.item_code) === String(profile.item_code))
+  ).map(profile => String(profile.item_code))).size;
+  const unavailableOutputs = outputIds.filter(id => {
+    const saved = profiles.find(profile => profile.id === id);
+    return !saved || !eligibleOutputs.some(profile => String(profile.item_code) === String(saved.item_code));
+  });
+  const selectedOutputCodes = new Set(outputIds.map(id => profiles.find(profile => profile.id === id)?.item_code));
   function startNew() { setActiveId(""); setName(""); setIssueId(""); setOutputIds([]); setMessage(""); setStep("details"); setScreen("editor"); }
   function chooseRecipe(recipe: Recipe) {
     const resolveLatest = (id: string) => {
       const saved = profiles.find(profile => profile.id === id);
       if (!saved) return id;
-      return productProfiles.find(profile => productKey(profile) === productKey(saved))?.id ?? id;
+      return productProfiles.find(profile => String(profile.item_code) === String(saved.item_code))?.id ?? id;
     };
     setActiveId(recipe.id); setName(recipe.name); setIssueId(resolveLatest(recipe.issue_profile_id));
-    setOutputIds((recipe.output_profile_ids ?? []).map(resolveLatest)); setMessage(""); setStep("details"); setScreen("editor");
+    setOutputIds([...new Set((recipe.output_profile_ids ?? []).map(resolveLatest))]); setMessage(resolveRecipeProfiles(recipe, profiles).errors.join(" ")); setStep("details"); setScreen("editor");
   }
   function toggleOutput(id: string) {
-    setOutputIds(current => current.includes(id) ? current.filter(x => x !== id) : [...current, id]);
+    const code = profiles.find(profile => profile.id === id)?.item_code;
+    setOutputIds(current => {
+      const matches = (saved: string) => saved === id || (code !== undefined && profiles.find(profile => profile.id === saved)?.item_code === code);
+      return current.some(matches) ? current.filter(saved => !matches(saved)) : [...current, id];
+    });
   }
   async function save() {
     if (!supabase || !session?.user || saving) return;
@@ -79,14 +79,16 @@ export default function RecipeManagerScreen() {
     if (!recipeName) { setMessage("Enter a recipe name."); return; }
     if (!issueId) { setMessage("Choose the Recipe Issue input product."); return; }
     if (!outputIds.length) { setMessage("Select at least one Recipe GRN output product."); return; }
-    if (outputIds.includes(issueId) || outputIds.some(id => profiles.find(p => p.id === id)?.item_code === issue?.item_code)) {
-      setMessage("A price variant of the Recipe Issue PLU cannot also be a GRN output."); return;
+    const resolved = resolveRecipeProfiles({ issue_profile_id: issueId, output_profile_ids: outputIds }, profiles);
+    if (resolved.errors.length || !resolved.issue) {
+      setMessage(resolved.errors.join(" ") || "Choose a verified input product.");
+      return;
     }
     setSaving(true); setMessage("");
-    const payload = { name: recipeName, issue_profile_id: issueId, output_profile_ids: outputIds, owner_id: session.user.id, updated_at: new Date().toISOString() };
+    const payload = { name: recipeName, issue_profile_id: resolved.issue.id, output_profile_ids: resolved.outputs.map(output => output.id), owner_id: session.user.id, updated_at: new Date().toISOString() };
     try {
       const result = activeId
-        ? await supabase.from("meat_production_recipes").update(payload).eq("id", activeId).select("id").single()
+        ? await supabase.from("meat_production_recipes").update(payload).eq("id", activeId).eq("owner_id", session.user.id).select("id").single()
         : await supabase.from("meat_production_recipes").insert(payload).select("id").single();
       if (result.error) throw result.error;
       await load();
@@ -98,11 +100,12 @@ export default function RecipeManagerScreen() {
   }
   function remove() {
     const db = supabase;
-    if (!db || !activeId) return;
+    if (!db || !activeId || !session?.user?.id) return;
+    const ownerId = session.user.id;
     Alert.alert("Delete recipe?", "This removes the recipe configuration. Saved production papers are not deleted.", [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: async () => {
-        const { error } = await db.from("meat_production_recipes").delete().eq("id", activeId);
+        const { error } = await db.from("meat_production_recipes").delete().eq("id", activeId).eq("owner_id", ownerId);
         if (error) { setMessage(error.message); return; }
         await load(); setActiveId(""); setScreen("list"); setMessage("Recipe deleted.");
       }}
@@ -117,7 +120,7 @@ export default function RecipeManagerScreen() {
         <View style={{flex:1}}><Text style={styles.eyebrow}>ALHELLI  /  RECIPE REGISTER</Text><Text style={styles.title}>Recipe book</Text></View>
         <Pressable onPress={() => void load()}><Ionicons name="refresh" size={19} color={colors.brand}/></Pressable>
       </View>
-      <Text style={styles.description}>Create and manage production recipes using your saved barcode learning profiles, just like the website.</Text>
+      <Text style={styles.description}>Choose products with active verified barcode prices. Archived prices stay in Barcode Learning and are excluded from production.</Text>
       {!session?.user ? <View style={styles.panel}><Text style={styles.panelTitle}>Sign in required</Text><Text style={styles.body}>Sign in from the Learning tab with the same account used on the website.</Text></View> : loading ? <ActivityIndicator color={colors.green} /> : (
         <>
           {screen === "list" ? (
@@ -128,13 +131,14 @@ export default function RecipeManagerScreen() {
               </View>
               {recipes.length === 0 ? (
                 <View style={styles.emptyState}><Ionicons name="book-outline" size={34} color={colors.muted} /><Text style={styles.recipeName}>No recipes yet</Text><Text style={styles.body}>Create your first recipe to use it in Production Paper.</Text></View>
-              ) : recipes.map(recipe => (
-                <Pressable key={recipe.id} onPress={() => chooseRecipe(recipe)} style={styles.recipeRow}>
+              ) : recipes.map(recipe => {
+                const ready = resolveRecipeProfiles(recipe, profiles);
+                return <Pressable key={recipe.id} onPress={() => chooseRecipe(recipe)} style={styles.recipeRow}>
                   <View style={styles.recipeIcon}><Ionicons name="restaurant-outline" size={18} color={colors.green} /></View>
-                  <View style={{ flex: 1 }}><Text style={styles.recipeName}>{recipe.name}</Text><Text style={styles.small}>{profiles.find(p => p.id === recipe.issue_profile_id)?.product_name ?? "Input product"} · {(recipe.output_profile_ids ?? []).length} output products</Text></View>
+                  <View style={{ flex: 1 }}><Text style={styles.recipeName}>{recipe.name}</Text><Text style={styles.small}>{ready.issue ? cleanProductName(ready.issue.product_name) : "Input needs review"} · {ready.outputs.length} verified output product{ready.outputs.length === 1 ? "" : "s"}</Text><Text style={[styles.small, { color: ready.errors.length ? colors.muted : colors.green }]}>{ready.errors.length ? "Needs review · " + ready.errors[0] : "Ready for production"}</Text></View>
                   <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-                </Pressable>
-              ))}
+                </Pressable>;
+              })}
               <Pressable onPress={startNew} style={styles.newRecipeButton}><Ionicons name="add-circle" size={20} color="#fff" /><Text style={styles.saveText}>New recipe</Text></Pressable>
               {!!message && <Text style={styles.message}>{message}</Text>}
             </View>
@@ -153,20 +157,30 @@ export default function RecipeManagerScreen() {
                 <Pressable onPress={() => name.trim() ? setStep("input") : setMessage("Enter a recipe name first.")} style={styles.save}><Text style={styles.saveText}>Continue to input product</Text></Pressable>
               </> : null}
               {step === "input" ? <>
-                <Text style={styles.body}>Choose the raw product that will be issued into production.</Text>
+                <Text style={styles.body}>Choose a verified raw product to issue into production.</Text>
+                {trainingOnlyCount > 0 && <Text style={styles.small}>{trainingOnlyCount} product{trainingOnlyCount === 1 ? "" : "s"} need an active verified price. Train or restore one in Barcode Learning.</Text>}
+                {!productProfiles.length && <Text style={styles.message}>Train or restore an active verified price in Barcode Learning, then return here.</Text>}
+                {!!issueId && !productProfiles.some(profile => String(profile.item_code) === String(issue?.item_code)) && <Text style={styles.message}>The saved input is no longer ready. Select a verified replacement.</Text>}
                 {productProfiles.map(profile => (
-                  <Pressable key={profile.id} onPress={() => { setIssueId(profile.id); setOutputIds(ids => ids.filter(id => profiles.find(p => p.id === id)?.item_code !== profile.item_code)); }} style={[styles.option, issueId === profile.id && styles.optionSelected]}>
-                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg</Text></View>
-                    {issueId === profile.id && <Ionicons name="checkmark-circle" size={20} color={colors.green} />}
+                  <Pressable key={profile.id} onPress={() => { setIssueId(profile.id); setOutputIds(ids => ids.filter(id => profiles.find(p => p.id === id)?.item_code !== profile.item_code)); }} style={[styles.option, String(issue?.item_code) === String(profile.item_code) && styles.optionSelected]}>
+                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg · Active verified price</Text></View>
+                    {String(issue?.item_code) === String(profile.item_code) && <Ionicons name="checkmark-circle" size={20} color={colors.green} />}
                   </Pressable>
                 ))}
-                <View style={styles.stepActions}><Pressable onPress={() => setStep("details")} style={styles.secondaryStep}><Text style={styles.secondaryText}>Back</Text></Pressable><Pressable onPress={() => issueId ? setStep("outputs") : setMessage("Select an input product.")} style={styles.nextStep}><Text style={styles.saveText}>Choose outputs</Text></Pressable></View>
+                <View style={styles.stepActions}><Pressable onPress={() => setStep("details")} style={styles.secondaryStep}><Text style={styles.secondaryText}>Back</Text></Pressable><Pressable onPress={() => productProfiles.some(profile => String(profile.item_code) === String(issue?.item_code)) ? setStep("outputs") : setMessage("Select a verified input product.")} style={styles.nextStep}><Text style={styles.saveText}>Choose outputs</Text></Pressable></View>
               </> : null}
               {step === "outputs" ? <>
                 <Text style={styles.body}>Select the finished products made from {issue ? cleanProductName(issue.product_name) : "the input product"}. Price variants of the input PLU are excluded.</Text>
+                {unavailableOutputs.map(id => (
+                  <View key={id} style={styles.option}>
+                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{profiles.find(profile => profile.id === id)?.product_name ?? "Missing output profile"}</Text><Text style={styles.small}>Restore or train an active verified price for this output, or remove it from this recipe.</Text></View>
+                    <Pressable onPress={() => setOutputIds(ids => ids.filter(saved => saved !== id))}><Text style={styles.deleteText}>Remove</Text></Pressable>
+                  </View>
+                ))}
+                {!eligibleOutputs.length && <Text style={styles.message}>No verified outputs are available for this recipe.</Text>}
                 {eligibleOutputs.map(profile => {
-                  const checked = outputIds.includes(profile.id);
-                  return <Pressable key={profile.id} onPress={() => toggleOutput(profile.id)} style={styles.option}><Ionicons name={checked ? "checkbox" : "square-outline"} size={21} color={checked ? colors.green : colors.muted} /><View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg · {profile.review_status}</Text></View></Pressable>;
+                  const checked = selectedOutputCodes.has(profile.item_code);
+                  return <Pressable key={profile.id} onPress={() => toggleOutput(profile.id)} style={styles.option}><Ionicons name={checked ? "checkbox" : "square-outline"} size={21} color={checked ? colors.green : colors.muted} /><View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {price(profile.unit_price_fils)}/kg · Active verified price</Text></View></Pressable>;
                 })}
                 <View style={styles.stepActions}><Pressable onPress={() => setStep("input")} style={styles.secondaryStep}><Text style={styles.secondaryText}>Back</Text></Pressable><Pressable onPress={() => void save()} disabled={saving} style={[styles.nextStep, saving && { opacity: 0.6 }]}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{activeId ? "Update recipe" : "Save recipe"}</Text>}</Pressable></View>
               </> : null}

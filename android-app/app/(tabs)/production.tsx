@@ -7,7 +7,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import { scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanProgress } from "../../lib/barcode-sheet";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
@@ -21,22 +21,11 @@ import {
 import { colors, radius, spacing, type } from "../../theme";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
 import { buildProductionPaperHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
+import { cleanRecipeProductName, isProductionProfile, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../../lib/recipe-profiles";
 
-type ProfileRow = {
-  id: string;
-  item_code: string;
-  product_name: string;
-  unit_price_fils: number;
-  weight_step_grams: number;
-  rounding_fils: number;
-  barcode_prefix: string | null;
-  pattern_mode: string | null;
-  review_status: string;
-  archived_at: string | null;
-  price_version: number;
-};
+type ProfileRow = RecipeProfile;
 type RecipeRow = {
-  id: string; name: string; issue_profile_id: string; output_profile_ids: string[];
+  id: string; name: string; issue_profile_id: string; output_profile_ids: string[] | null;
 };
 type SheetScanStage = {
   uri: string;
@@ -72,6 +61,7 @@ export default function ProductionScreen() {
   const { configured, session } = useAuth();
   const [permission, requestPermission] = useCameraPermissions();
   const [loading, setLoading] = useState(false);
+  const recipeLoadRequest = useRef(0);
   const [recipes, setRecipes] = useState<ProductionRecipe[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [productionStep, setProductionStep] = useState<"home" | "recipe" | "work">("home");
@@ -148,10 +138,11 @@ export default function ProductionScreen() {
     const sweep = Animated.loop(Animated.sequence([
       Animated.timing(sheetLaserY, {
         toValue: Math.max(0, Math.min(430, scanImageLayout.height - 3)),
-        duration: 1700,
+        duration: 1200,
+        isInteraction: false,
         useNativeDriver: true
       }),
-      Animated.timing(sheetLaserY, { toValue: 0, duration: 0, useNativeDriver: true })
+      Animated.timing(sheetLaserY, { toValue: 0, duration: 0, isInteraction: false, useNativeDriver: true })
     ]));
     sweep.start();
     return () => sweep.stop();
@@ -163,14 +154,15 @@ export default function ProductionScreen() {
       return;
     }
     const pulse = Animated.loop(Animated.sequence([
-      Animated.timing(sheetMaskAnim, { toValue: 1, duration: 420, useNativeDriver: true }),
-      Animated.timing(sheetMaskAnim, { toValue: 0.42, duration: 420, useNativeDriver: true })
+      Animated.timing(sheetMaskAnim, { toValue: 1, duration: 300, isInteraction: false, useNativeDriver: true }),
+      Animated.timing(sheetMaskAnim, { toValue: 0.42, duration: 300, isInteraction: false, useNativeDriver: true })
     ]));
     pulse.start();
     return () => pulse.stop();
   }, [scanStage?.activeBounds, sheetMaskAnim]);
 
   const loadRecipes = useCallback(async () => {
+    const request = ++recipeLoadRequest.current;
     if (!supabase || !session?.user) {
       setRecipes([]);
       setSelectedId("");
@@ -182,7 +174,7 @@ export default function ProductionScreen() {
     try {
       const [profileResult, recipeResult] = await Promise.all([
         supabase.from("barcode_learning_profiles")
-          .select("id,item_code,product_name,unit_price_fils,weight_step_grams,rounding_fils,barcode_prefix,pattern_mode,review_status,archived_at,price_version")
+          .select("id,item_code,product_name,unit_price_fils,weight_step_grams,rounding_fils,barcode_prefix,pattern_mode,review_status,archived_at,price_version,created_at")
           .eq("owner_id", session.user.id)
           .order("product_name"),
         supabase.from("meat_production_recipes")
@@ -190,51 +182,31 @@ export default function ProductionScreen() {
           .eq("owner_id", session.user.id)
           .order("updated_at", { ascending: false })
       ]);
+      if (request !== recipeLoadRequest.current) return;
       if (profileResult.error) throw profileResult.error;
       if (recipeResult.error) throw recipeResult.error;
       const profiles = (profileResult.data ?? []) as ProfileRow[];
-      const profileById = new Map(profiles.map(p => [p.id, p]));
-      const built: ProductionRecipe[] = ((recipeResult.data ?? []) as RecipeRow[])
-        .map(row => {
-          const issueProfile = profileById.get(row.issue_profile_id);
-          const outputProfiles = (row.output_profile_ids ?? [])
-            .map(id => profileById.get(id)).filter((p): p is ProfileRow => Boolean(p));
-          if (!issueProfile || outputProfiles.length === 0) return null;
-          const issue: RecipeProduct = {
-            code: String(issueProfile.item_code),
-            name: issueProfile.product_name,
-            rate: Number(issueProfile.unit_price_fils)
-          };
-          // A PLU is the production grouping key. Collapse historical price
-          // profiles for the same PLU, while keeping every saved rate for decoding.
-          const outputByPlu = new Map<string, RecipeProduct>();
-          for (const profile of outputProfiles) {
-            const code = String(profile.item_code);
-            if (!outputByPlu.has(code)) {
-              outputByPlu.set(code, {
-                code,
-                name: profile.product_name,
-                rate: Number(profile.unit_price_fils)
-              });
-            }
-          }
-          const outputs = [...outputByPlu.values()];
-          const products = [issue, ...outputs];
-          const priceVersions: Record<string, ProductionPriceVersion[]> = {};
-          for (const product of products) {
-            priceVersions[product.code] = profiles
-              .filter(item => String(item.item_code) === product.code && item.review_status === "validated" && Boolean(item.pattern_mode) && item.pattern_mode !== "unknown")
-              .map(item => ({
-                id: item.id,
-                unitPriceFils: Number(item.unit_price_fils),
-                weightStepGrams: Number(item.weight_step_grams),
-                roundingFils: Number(item.rounding_fils),
-                barcodePrefix: String(item.barcode_prefix || ""),
-                patternMode: String(item.pattern_mode || "unknown")
-              }));
-          }
-          return { id: row.id, name: row.name, issue, outputs, priceVersions };
-        }).filter((r): r is ProductionRecipe => Boolean(r));
+      const unavailableRecipes: string[] = [];
+      const built: ProductionRecipe[] = [];
+      for (const row of (recipeResult.data ?? []) as RecipeRow[]) {
+        const resolved = resolveRecipeProfiles(row, profiles);
+        if (!resolved.issue || resolved.errors.length) {
+          unavailableRecipes.push(row.name);
+          continue;
+        }
+        const toProduct = (profile: ProfileRow): RecipeProduct => ({
+          code: String(profile.item_code),
+          name: cleanRecipeProductName(profile.product_name),
+          rate: Number(profile.unit_price_fils)
+        });
+        const issue = toProduct(resolved.issue);
+        const outputs = resolved.outputs.map(toProduct);
+        const priceVersions: Record<string, ProductionPriceVersion[]> = {};
+        for (const product of [issue, ...outputs]) {
+          priceVersions[product.code] = recipePriceVersions(profiles, product.code);
+        }
+        built.push({ id: row.id, name: row.name, issue, outputs, priceVersions });
+      }
       // Keep explicitly saved recipes as the source of truth. When a validated
       // input profile has verified output profiles with the same product family,
       // expose any missing input/output combination as a derived recipe option.
@@ -245,9 +217,7 @@ export default function ProductionScreen() {
         .replace(/\s+minced$/i, "")
         .trim()
         .toLocaleLowerCase();
-      const verifiedProfiles = profiles.filter(profile =>
-        profile.review_status === "validated" && Boolean(profile.pattern_mode) && profile.pattern_mode !== "unknown"
-      );
+      const verifiedProfiles = profiles.filter(isProductionProfile);
       const outputProfilesByCode = new Map<string, ProfileRow[]>();
       for (const profile of verifiedProfiles) {
         if (!/(?:without\s+bone|minced)$/i.test(cleanProductName(profile.product_name))) continue;
@@ -268,7 +238,6 @@ export default function ProductionScreen() {
       }
       for (const [issueCode, issueRows] of inputProfilesByCode) {
         const issueProfile = [...issueRows].sort((a, b) =>
-          Number(Boolean(a.archived_at)) - Number(Boolean(b.archived_at)) ||
           Number(b.price_version || 0) - Number(a.price_version || 0)
         )[0];
         const family = productFamily(issueProfile.product_name);
@@ -276,7 +245,7 @@ export default function ProductionScreen() {
           if (outputCode === issueCode || coveredPairs.has(issueCode + ":" + outputCode)) continue;
           const outputProfile = [...outputRows]
             .filter(profile => productFamily(profile.product_name) === family)
-            .sort((a, b) => Number(Boolean(a.archived_at)) - Number(Boolean(b.archived_at)) || Number(b.price_version || 0) - Number(a.price_version || 0))[0];
+            .sort((a, b) => Number(b.price_version || 0) - Number(a.price_version || 0))[0];
           if (!outputProfile) continue;
           const issue: RecipeProduct = {
             code: issueCode,
@@ -285,24 +254,15 @@ export default function ProductionScreen() {
           };
           const output: RecipeProduct = {
             code: outputCode,
-            name: cleanProductName(outputProfile.product_name) + (outputProfile.archived_at ? " · Archived profile" : ""),
+            name: cleanProductName(outputProfile.product_name),
             rate: Number(outputProfile.unit_price_fils)
           };
           const priceVersions: Record<string, ProductionPriceVersion[]> = {};
           for (const code of [issueCode, outputCode]) {
-            priceVersions[code] = profiles
-              .filter(item => String(item.item_code) === code && item.review_status === "validated" && Boolean(item.pattern_mode) && item.pattern_mode !== "unknown")
-              .map(item => ({
-                id: item.id,
-                unitPriceFils: Number(item.unit_price_fils),
-                weightStepGrams: Number(item.weight_step_grams),
-                roundingFils: Number(item.rounding_fils),
-                barcodePrefix: String(item.barcode_prefix || ""),
-                patternMode: String(item.pattern_mode || "unknown")
-              }));
+            priceVersions[code] = recipePriceVersions(profiles, code);
           }
           derived.push({
-            id: "profile-derived:" + issueProfile.id + ":" + outputProfile.id,
+            id: "profile-derived:" + issueCode + ":" + outputCode,
             name: cleanProductName(outputProfile.product_name),
             issue,
             outputs: [output],
@@ -312,23 +272,54 @@ export default function ProductionScreen() {
       }
       const allRecipes = [...built, ...derived];
       setRecipes(allRecipes);
-      setSelectedId(current => allRecipes.some(r => r.id === current) ? current : "");
-      if (!allRecipes.length) setMessage("No verified production recipes found. Validate the input and output barcode profiles in Barcode Learning first.");
-      else if (derived.length) setMessage("Additional production options were loaded from verified Barcode Learning profiles. Your saved recipes and profiles were not changed.");
+      // Keep the draft's selection even if archiving makes it temporarily unavailable.
+      // It can resume after an active verified price is restored.
+      const notice = !allRecipes.length
+        ? "No usable production recipes. Every input and output needs an active verified price. Train or restore a price in Barcode Learning."
+        : derived.length ? "Additional production options were loaded from verified Barcode Learning profiles." : "";
+      const unavailable = unavailableRecipes.length
+        ? unavailableRecipes.length + (unavailableRecipes.length === 1 ? " saved recipe needs" : " saved recipes need") + " review in Recipe Book before production: " + unavailableRecipes.join(", ") + "."
+        : "";
+      setMessage([notice, unavailable].filter(Boolean).join(" "));
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not load production recipes.");
+      if (request !== recipeLoadRequest.current) return;
+      // A failed refresh must not leave an old price active in the scanner.
+      setRecipes([]);
+      setMessage(error instanceof Error ? error.message : "Could not refresh active production prices. Try again before scanning.");
     } finally {
-      setLoading(false);
+      if (request === recipeLoadRequest.current) setLoading(false);
     }
   }, [session?.user?.id]);
 
-  useEffect(() => { void loadRecipes(); }, [loadRecipes]);
+  useFocusEffect(useCallback(() => {
+    void loadRecipes();
+    return () => { recipeLoadRequest.current++; };
+  }, [loadRecipes]));
+
+  // A price can be archived while the user is visiting Barcode Learning.
+  // Keep all draft labels but move stale confirmations back to review.
+  useEffect(() => {
+    if (loading || !selectedRecipe || savedPaperId) return;
+    const activeIds = new Set(Object.values(selectedRecipe.priceVersions).flat().map(version => version.id));
+    setEntries(current => {
+      let changed = false;
+      const next = current.map(entry => {
+        if (!entry.confirmed) return entry;
+        const verified = verifyProductionLabel(entry, selectedRecipe);
+        const archivedMatch = Boolean(entry.matchedProfileId && !activeIds.has(entry.matchedProfileId));
+        if (verified.ok && !archivedMatch) return entry;
+        changed = true;
+        return { ...entry, confirmed: false, autoConfirmed: false, reviewReason: "Active prices changed. Check the printed label and confirm it against the active price." };
+      });
+      return changed ? next : current;
+    });
+  }, [loading, selectedRecipe, savedPaperId]);
 
   useEffect(() => {
     if (!cameraOpen) { scanLineY.stopAnimation(); scanLineY.setValue(0); return; }
     const loop = Animated.loop(Animated.sequence([
-      Animated.timing(scanLineY, { toValue: 154, duration: 1450, useNativeDriver: true }),
-      Animated.timing(scanLineY, { toValue: 0, duration: 1450, useNativeDriver: true })
+      Animated.timing(scanLineY, { toValue: 154, duration: 1050, isInteraction: false, useNativeDriver: true }),
+      Animated.timing(scanLineY, { toValue: 0, duration: 1050, isInteraction: false, useNativeDriver: true })
     ]));
     loop.start();
     return () => loop.stop();
@@ -795,7 +786,7 @@ export default function ProductionScreen() {
                 <Text style={styles.sectionTitle}>Ready to start production?</Text>
                 <Text style={styles.body}>Create a new paper, choose the recipe, then scan a sheet or enter barcodes. Nothing is preselected.</Text>
                 <Pressable style={styles.primaryButton} onPress={() => {
-                  setEntries([]); setNextId(1); setSelectedId(""); setSavedPaperId(null); setMessage(""); setProductionStep("recipe");
+                  setEntries([]); setNextId(1); setSelectedId(""); setSavedPaperId(null); setMessage(""); setProductionStep("recipe"); void loadRecipes();
                 }}>
                   <Ionicons name="add-circle-outline" size={19} color="#fff" /><Text style={styles.primaryText}>Create production paper</Text>
                 </Pressable>
@@ -839,7 +830,21 @@ export default function ProductionScreen() {
                 )}
               </View>
             )}
-            {productionStep === "work" && selectedRecipe && (
+            {productionStep === "work" && loading && (
+              <View style={styles.panel}>
+                <ActivityIndicator color={colors.green} />
+                <Text style={styles.body}>Refreshing active barcode prices…</Text>
+              </View>
+            )}
+            {productionStep === "work" && !loading && !selectedRecipe && (
+              <View style={styles.panel}>
+                <Text style={styles.sectionTitle}>Active recipe prices unavailable</Text>
+                <Text style={styles.body}>Restore or train an active verified price for each product in Barcode Learning, then refresh. Your current draft labels are kept.</Text>
+                <Pressable onPress={() => void loadRecipes()} style={styles.primaryButton}><Ionicons name="refresh" size={18} color="#fff" /><Text style={styles.primaryText}>Refresh active prices</Text></Pressable>
+                <Pressable onPress={() => setProductionStep("recipe")} style={styles.historyButton}><Text style={styles.historyButtonText}>Choose another recipe</Text></Pressable>
+              </View>
+            )}
+            {productionStep === "work" && !loading && selectedRecipe && (
               <>
                 <View style={styles.panel}>
                   <View style={styles.panelHeader}>
@@ -849,10 +854,12 @@ export default function ProductionScreen() {
                     </Pressable>
                   </View>
                   <Text style={styles.recipeName}>{selectedRecipe.name}</Text>
-                  <Text style={styles.recipeMeta}>Input: {selectedRecipe.issue.name} · PLU {selectedRecipe.issue.code}</Text>
+                  <Text style={styles.recipeMeta}>Input: {selectedRecipe.issue.name} · PLU {selectedRecipe.issue.code} · {(selectedRecipe.priceVersions[selectedRecipe.issue.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>
                   {selectedRecipe.outputs.map(output => (
-                    <Text key={output.code} style={styles.recipeMeta}>Output: {output.name} · PLU {output.code}</Text>
+                    <Text key={output.code} style={styles.recipeMeta}>Output: {output.name} · PLU {output.code} · {(selectedRecipe.priceVersions[output.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>
                   ))}
+                  <Text style={styles.body}>Only active verified prices are used. Check that the printed label uses an active price.</Text>
+                  <Pressable accessibilityRole="button" onPress={() => void loadRecipes()} style={styles.historyButton}><Ionicons name="refresh" size={17} color={colors.green} /><Text style={styles.historyButtonText}>Refresh active prices</Text></Pressable>
                 </View>
                 <View style={styles.workflowRail}>
                   {([
