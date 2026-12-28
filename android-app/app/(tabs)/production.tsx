@@ -23,7 +23,7 @@ import { colors, radius, spacing, type } from "../../theme";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
 import { groupPapers, indexRecipes, routeLabel } from "../../lib/production-batch";
 import { buildBatchHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
-import { chickenBundling, chickenId, chickenItems, cleanRecipeProductName, isProductionProfile, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../../lib/recipe-profiles";
+import { grnBundling, preferredRecipeProfiles, cleanRecipeProductName, isProductionProfile, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../../lib/recipe-profiles";
 
 type ProfileRow = RecipeProfile;
 type RecipeRow = {
@@ -67,7 +67,10 @@ export default function ProductionScreen() {
   const recipeLoadRequest = useRef(0);
   const [recipes, setRecipes] = useState<ProductionRecipe[]>([]);
   const [reviewNotes, setReviewNotes] = useState<string[]>([]);
-  const [setupOpen, setSetupOpen] = useState(false);
+  const [grnOpen, setGrnOpen] = useState(false);
+  const [grnSearch, setGrnSearch] = useState("");
+  const [grnCodes, setGrnCodes] = useState<string[]>([]);
+  const [catalog, setCatalog] = useState<ProfileRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const scroll = useRef<ScrollView>(null);
   const [selectedId, setSelectedId] = useState("");
@@ -115,11 +118,15 @@ export default function ProductionScreen() {
   const [editModalVisible, setEditModalVisible] = useState(false);
 
   useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [productionStep, workStage]);
-  const chickenRecipe = recipes.find(recipe => recipe.id === chickenId);
-  const missingChicken = chickenItems.filter(item => !chickenRecipe?.outputs.some(output => output.code === item.code));
-  const chosen = useMemo(() => recipes.filter(r => selectedIds.includes(r.id)), [recipes, selectedIds]);
+  const grnProducts = useMemo(() => preferredRecipeProfiles(catalog), [catalog]);
+  const grn = useMemo(() => grnBundling(catalog, grnCodes), [catalog, grnCodes]);
+  const selectedRecipes = useMemo(() => recipes.filter(r => selectedIds.includes(r.id)), [recipes, selectedIds]);
+  const chosen = useMemo(() => grn ? [...selectedRecipes, grn] : selectedRecipes, [grn, selectedRecipes]);
   const { owners, conflicts } = useMemo(() => indexRecipes(chosen), [chosen]);
-  const available = chosen.length === selectedIds.length && !conflicts.length;
+  const staleCodes = grnCodes.filter(code => !grnProducts.some(p => String(p.item_code) === code));
+  const available = selectedRecipes.length === selectedIds.length && (!grnCodes.length || !!grn) && !conflicts.length;
+  const query = grnSearch.trim().toLowerCase();
+  const matches = useMemo(() => query ? grnProducts.filter(p => (p.item_code + " " + p.product_name).toLowerCase().includes(query)) : grnProducts, [grnProducts, query]);
   const groups = useMemo(() => groupPapers(chosen, allEntries), [chosen, allEntries]);
   const papers = groups.filter(group => group.entries.length);
   const active = available ? groups.find(group => group.recipe.id === selectedId) : undefined;
@@ -177,12 +184,12 @@ export default function ProductionScreen() {
     return () => pulse.stop();
   }, [scanStage?.activeBounds, sheetMaskAnim]);
 
-  const loadRecipes = useCallback(async (startBatch = false) => {
+  const loadRecipes = useCallback(async () => {
     const request = ++recipeLoadRequest.current;
     setLoaded(false); setReviewNotes([]);
     if (!supabase || !session?.user) {
-      setRecipes([]);
-      setEntries([]); setSavedPaperId(null); setSelectedId(""); setSelectedIds([]); setExcluded([]);
+      setRecipes([]); setCatalog([]);
+      setEntries([]); setSavedPaperId(null); setSelectedId(""); setSelectedIds([]); setGrnCodes([]); setExcluded([]);
       setLoading(false);
       return;
     }
@@ -287,17 +294,15 @@ export default function ProductionScreen() {
           });
         }
       }
-      const chicken = chickenBundling(profiles);
-      const allRecipes = [...built, ...derived, ...(chicken ? [chicken] : [])];
-      if (startBatch && chicken) setSelectedIds([chickenId]);
-      setRecipes(allRecipes);
+      setCatalog(profiles);
+      setRecipes([...built, ...derived]);
       setReviewNotes(unavailableRecipes);
       setLoaded(true);
       setMessage("");
     } catch (error) {
       if (request !== recipeLoadRequest.current) return;
       // A failed refresh must not leave an old price active in the scanner.
-      setRecipes([]);
+      setRecipes([]); setCatalog([]);
       setMessage(error instanceof Error ? error.message : "Could not refresh active production prices. Try again before scanning.");
     } finally {
       if (request === recipeLoadRequest.current) setLoading(false);
@@ -413,10 +418,7 @@ export default function ProductionScreen() {
         const sheetId = "Sheet " + scanSessionId + "-" + (index + 1);
         for (const item of decoded) {
           if ("error" in item.result) {
-            const chicken = chickenItems.find(product => product.code === item.barcode.slice(2, 6));
-            rejected.push(item.barcode + " · " + (chicken && !owners.has(chicken.code)
-              ? chicken.name + " — check selection and verified price in Barcode Learning."
-              : item.result.error));
+            rejected.push(item.barcode + " · " + item.result.error);
             continue;
           }
           const recipe = item.result.recipe;
@@ -435,7 +437,7 @@ export default function ProductionScreen() {
             matchedProfileId: detectedValues.profileId || undefined,
             ocrText: item.ocrText,
             reviewReason: requiresReview ? (!recipe.issue && matched
-              ? "Check the sticker against the calculated chicken quantity before confirming."
+              ? "Check the sticker against the calculated GRN quantity before confirming."
               : detectedValues.reason || "Please review the barcode-based calculation.") : undefined,
             autoConfirmed,
             kind: isInput ? "input" : "normal",
@@ -598,15 +600,13 @@ export default function ProductionScreen() {
     setEditingId(null);
   }
 
-  function startProduction(chickenOnly: boolean) {
+  function startProduction() {
     setEntries([]); setNextId(1); setExcluded([]); setSavedPaperId(null);
     setMessage(""); resetLabelFields(); setEntryKind("normal"); setWorkStage("details");
-    setSetupOpen(chickenOnly);
-    const direct = chickenOnly && loaded && missingChicken.length === 0;
-    setSelectedId(direct ? chickenId : "");
-    setSelectedIds(direct ? [chickenId] : []);
-    setProductionStep(direct ? "work" : "recipe");
-    void loadRecipes(!direct);
+    setGrnOpen(loaded && recipes.length === 0); setGrnSearch(""); setGrnCodes([]);
+    setSelectedId(""); setSelectedIds([]);
+    setProductionStep("recipe");
+    void loadRecipes();
   }
 
   function addLabel() {
@@ -787,7 +787,7 @@ export default function ProductionScreen() {
           <AlhelliSeal />
           <View style={styles.headingCopy}>
             <Text style={styles.eyebrow}>ALHELLI  /  PRODUCTION OFFICE</Text>
-            <Text style={styles.title}>{productionStep === "recipe" ? "Select recipes" : productionStep === "work" ? "Production batch" : "Production book"}</Text>
+            <Text style={styles.title}>{productionStep === "recipe" ? "Select products" : productionStep === "work" ? "Production batch" : "Production book"}</Text>
           </View>
           {session && <Pressable accessibilityLabel="Refresh recipes" disabled={loading || sheetScanning || savingPaper} onPress={() => void loadRecipes()} style={styles.reloadButton}>
             {loading ? <ActivityIndicator color={colors.green}/> : <Ionicons name="refresh" size={20} color={colors.green}/>}
@@ -816,21 +816,13 @@ export default function ProductionScreen() {
           <>
             {productionStep === "home" && (
               <View style={styles.recipeList}>
-                <Pressable accessibilityRole="button" onPress={() => startProduction(false)} style={styles.launch}>
+                <Pressable accessibilityRole="button" onPress={startProduction} style={styles.launch}>
                   <Ionicons name="scan-outline" size={27} color="#fff"/>
                   <View style={styles.headingCopy}>
                     <Text style={styles.launchTitle}>Create production paper</Text>
-                    <Text style={styles.launchNote}>Scan one sheet for one or more recipes</Text>
+                    <Text style={styles.launchNote}>Choose recipes or GRN products and scan your sheet</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={19} color="#fff"/>
-                </Pressable>
-                <Pressable onPress={() => startProduction(true)} style={styles.menuRow}>
-                  <Ionicons name="list-outline" size={22} color={colors.green}/>
-                  <View style={styles.headingCopy}>
-                    <Text style={styles.recipeName}>Chicken GRN only</Text>
-                    <Text style={styles.recipeMeta}>{loaded ? (chickenRecipe ? chickenRecipe.outputs.length + " of 3 products ready" : "Set up chicken products") : "Output only"}</Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.green}/>
                 </Pressable>
                 <Text style={styles.groupLabel}>RECORDS</Text>
                 <Pressable style={styles.menuRow} onPress={() => router.push("/production-history" as any)}>
@@ -851,52 +843,70 @@ export default function ProductionScreen() {
                     ]);
                     else setProductionStep("home");
                   }} style={styles.backStep}><Ionicons name="arrow-back" size={18} color={colors.green} /><Text style={styles.historyButtonText}>Back</Text></Pressable>
-                  <Text style={styles.historyButtonText}>{chosen.length} selected</Text>
+                  <Text style={styles.historyButtonText}>{chosen.length} {chosen.length === 1 ? "paper" : "papers"} selected</Text>
                 </View>
-                <Text style={styles.body}>Choose the recipes on your sheet. Each gets a separate paper.</Text>
+                {loaded && <View style={styles.setupBox}>
+                  <Pressable style={styles.navRow} onPress={() => setGrnOpen(open => !open)} accessibilityRole="button" accessibilityState={{expanded:grnOpen}}>
+                    <Ionicons name="list-outline" size={20} color={colors.green}/>
+                    <Text style={[styles.recipeName,styles.headingCopy]}>GRN products only</Text>
+                    {!!grnCodes.length && <Text style={styles.historyButtonText}>{grnCodes.length}</Text>}
+                    <Ionicons name={grnOpen ? "chevron-up" : "chevron-down"} size={18} color={colors.green}/>
+                  </Pressable>
+                  <Text style={[styles.recipeMeta,{marginBottom:8}]}>{grn ? grn.outputs.map(p => p.name).join(", ") : "Combine products on one paper without input or wastage."}</Text>
+                  {grnOpen && <>
+                    <TextInput value={grnSearch} onChangeText={setGrnSearch} style={styles.input} placeholder="Search by product name or PLU" placeholderTextColor={colors.muted}/>
+                    <View style={styles.navRow}>
+                      <Text style={styles.historyButtonText}>{grnCodes.length} selected</Text>
+                      <Pressable hitSlop={8} onPress={() => { setGrnCodes([]); setGrnSearch(""); }}><Text style={styles.historyButtonText}>Clear GRN</Text></Pressable>
+                    </View>
+                    {matches.map(product => {
+                      const code = String(product.item_code);
+                      const checked = grnCodes.includes(code);
+                      return <Pressable key={code} style={[styles.productLink,{gap:10,paddingVertical:8}]} accessibilityRole="checkbox" accessibilityState={{checked}}
+                        onPress={() => setGrnCodes(current => current.includes(code) ? current.filter(c => c !== code) : [...current, code])}>
+                        <Ionicons name={checked ? "checkbox" : "square-outline"} size={22} color={checked ? colors.green : colors.muted}/>
+                        <Text style={[styles.recipeName, styles.headingCopy]}>{cleanRecipeProductName(product.product_name)}</Text>
+                        <Text style={styles.historyButtonText}>{code}</Text>
+                      </Pressable>;
+                    })}
+                    {!matches.length && <Text style={styles.body}>No matching verified products. Add a new product or verify its price in Products.</Text>}
+                    <Pressable style={styles.historyButton} onPress={() => router.push({pathname:"/(tabs)/learning",params:{requestKey:String(Date.now()),fromGrn:"1"}} as any)}>
+                      <Ionicons name="add-circle-outline" size={19} color={colors.green}/><Text style={styles.historyButtonText}>Add or train a product</Text>
+                    </Pressable>
+                    <Pressable style={styles.navRow} onPress={() => {setGrnSearch(""); setGrnOpen(false);}}><Text style={styles.historyButtonText}>Done</Text><Ionicons name="checkmark" size={20} color={colors.green}/></Pressable>
+                  </>}
+                </View>}
+                {!!staleCodes.length && loaded && <Pressable onPress={() => setGrnCodes(codes => codes.filter(c => !staleCodes.includes(c)))}>
+                  <Text style={styles.errorText}>Remove unavailable GRN products ({staleCodes.join(", ")})</Text>
+                </Pressable>}
+                {!!conflicts.length && <Text style={styles.errorText}>PLU {conflicts.join(", ")} is selected twice. Keep each PLU on one paper.</Text>}
+                {loaded && selectedRecipes.length !== selectedIds.length && <Pressable onPress={() => setSelectedIds(selectedRecipes.map(r => r.id))}><Text style={styles.errorText}>Remove unavailable recipe selections</Text></Pressable>}
+                {loaded && recipes.length > 0 && <Text style={[styles.groupLabel,{marginBottom:10}]}>RECIPES WITH INPUT</Text>}
                 {loading ? <ActivityIndicator color={colors.green} /> : recipes.length ? (
                   <View style={styles.recipeList}>
                     {recipes.map(recipe => {
                       const checked = selectedIds.includes(recipe.id);
-                      const products = recipe.outputs.map(product => product.code + " " + product.name.replace(/^AlHelli Chicken /i, ""));
+                      const products = recipe.outputs.map(product => product.code + " " + product.name);
                       return <Pressable key={recipe.id} accessibilityRole="checkbox" accessibilityState={{checked}}
                         onPress={() => setSelectedIds(ids => ids.includes(recipe.id) ? ids.filter(id => id !== recipe.id) : [...ids, recipe.id])}
                         style={[styles.menuRow, checked && styles.picked]}>
                         <Ionicons name={checked ? "checkbox" : "square-outline"} size={24} color={checked ? colors.green : colors.muted}/>
                         <View style={styles.headingCopy}>
-                          <Text style={styles.recipeName}>{recipe.issue ? recipe.name : "Chicken GRN only"}</Text>
+                          <Text style={styles.recipeName}>{recipe.name}</Text>
                           <Text style={styles.recipeMeta}>{recipe.issue ? "Input " + recipe.issue.code + " · " + recipe.issue.name : "No input or wastage"}</Text>
                           <Text style={styles.recipeMeta}>{products.map(name => "Output " + name).join("\n")}</Text>
                         </View>
                       </Pressable>;
                     })}
-                    {!!conflicts.length && <Text style={styles.errorText}>Shared PLU {conflicts.join(", ")}. Select only one recipe for each shared product.</Text>}
-                    {!available && !conflicts.length && <Pressable onPress={() => setSelectedIds(chosen.map(r => r.id))}><Text style={styles.errorText}>Remove unavailable selections</Text></Pressable>}
                   </View>
                 ) : (
                   <View style={styles.emptyRecipe}>
-                    <Text style={styles.body}>{loaded ? "No recipes ready. Set up products or review your recipes below." : "Could not load recipes. Tap refresh above."}</Text>
+                    <Text style={styles.body}>{loaded ? "No input recipes available. You can use GRN products only." : "Could not load recipes. Tap refresh above."}</Text>
                     <Pressable style={styles.primaryButton} onPress={() => router.push("/recipe-manager" as any)}>
                       <Ionicons name="add" size={18} color="#fff" /><Text style={styles.primaryText}>Create a recipe</Text>
                     </Pressable>
                   </View>
                 )}
-              </View>
-            )}
-            {loaded && productionStep === "recipe" && missingChicken.length > 0 && (
-              <View style={styles.setupBox}>
-                <Pressable style={styles.navRow} accessibilityRole="button" accessibilityState={{expanded:setupOpen}} onPress={() => setSetupOpen(open => !open)}>
-                  <Text style={[styles.recipeName,styles.headingCopy]}>Chicken setup ({missingChicken.length})</Text>
-                  <Ionicons name={setupOpen ? "chevron-up" : "chevron-down"} size={18} color={colors.green}/>
-                </Pressable>
-                {setupOpen && <>
-                  <Text style={styles.recipeMeta}>Choose a product to train or restore its price.</Text>
-                  {missingChicken.map(item => <Pressable key={item.code} style={styles.productLink}
-                    onPress={() => router.push({pathname:"/(tabs)/learning",params:{chickenCode:item.code,requestKey:String(Date.now())}} as any)}>
-                    <Text style={[styles.historyButtonText,styles.headingCopy]}>{item.code} · {item.name.replace(/^AlHelli Chicken /i, "")}</Text>
-                    <Ionicons name="chevron-forward" size={17} color={colors.green}/>
-                  </Pressable>)}
-                </>}
               </View>
             )}
             {loaded && productionStep !== "work" && reviewNotes.length > 0 && (
@@ -1154,8 +1164,9 @@ export default function ProductionScreen() {
         )}
         {!!message && <Text style={styles.message}>{message}</Text>}
       </ScrollView>
-      {session && productionStep === "recipe" && loaded && recipes.length > 0 && (
+      {session && productionStep === "recipe" && loaded && (
         <View style={styles.actionDock}>
+          {!!conflicts.length && <Text style={styles.errorText}>Duplicate PLU {conflicts.join(", ")}</Text>}
                     <Pressable disabled={!available || !chosen.length} style={[styles.primaryButton, styles.continueButton, (!available || !chosen.length) && {backgroundColor:"#615F58"}]} onPress={() => {
                       const start = () => {
                         setSelectedId(chosen[0].id); setEntries([]); setExcluded([]); setNextId(1); resetLabelFields();
@@ -1165,7 +1176,7 @@ export default function ProductionScreen() {
                         {text:"Cancel",style:"cancel"}, {text:"Replace",style:"destructive",onPress:start}
                       ]);
                       else start();
-                    }}><Text style={styles.primaryText}>{chosen.length ? "Continue (" + chosen.length + ")" : "Select a recipe to continue"}</Text></Pressable>
+                    }}><Text style={styles.primaryText}>{chosen.length ? "Continue (" + chosen.length + ")" : "Select products or recipes"}</Text></Pressable>
         </View>
       )}
 

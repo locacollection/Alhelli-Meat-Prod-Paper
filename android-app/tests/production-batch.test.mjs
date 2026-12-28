@@ -65,7 +65,7 @@ test("shared PLUs, invalid checksums and intervening labels cannot create false 
 });
 export const preview=buildBatchHtml(papers,details);
 
-import {chickenItems,chickenBundling,chickenSamples} from "../lib/recipe-profiles.ts";
+import {chickenItems,grnBundling,chickenSamples} from "../lib/recipe-profiles.ts";
 import {checkLearningSample,analyzeLearning} from "../lib/barcode-learning-core.ts";
 const {inferOcrValues} = await import("../lib/production-core.ts");
 const profiles=chickenItems.map(({code,name})=>({
@@ -73,6 +73,7 @@ const profiles=chickenItems.map(({code,name})=>({
   price_version:1,unit_price_fils:3750,weight_step_grams:5,rounding_fils:5,
   barcode_prefix:"96"+code,pattern_mode:"price5_verified"
 }));
+const chickenBundling=items=>grnBundling(items,items.filter(p=>!p.archived_at).map(p=>p.item_code));
 const chicken=chickenBundling(profiles);
 const chickenLabels=chickenSamples.map(({barcode},i)=>{
   const inferred=inferOcrValues(barcode,chicken,"");
@@ -123,4 +124,38 @@ test("no unconfirmed, incorrect or archived chicken weight can finalize",()=>{
   for (const update of [{confirmed:false},{weight:"3.790"},{barcode:"9656717142308"}])
     assert.equal(groupPapers([chicken],[{...entry,...update}])[0].ready,false);
   assert.equal(groupPapers([chickenBundling(profiles.slice(1))],[entry])[0].ready,false);
+});
+
+const newProduct={...profiles[0],id:"fresh-2222",item_code:"2222",product_name:"Fresh Fish Fillet",
+  barcode_prefix:"962222",unit_price_fils:1000,weight_step_grams:1,rounding_fils:1};
+test("GRN supports a new non-chicken PLU alone, with no recipe register or implicit selections",()=>{
+  const catalog=[...profiles,newProduct];
+  assert.equal(grnBundling(catalog,[]),null);
+  const bundle=grnBundling(catalog,["2222","2222"]);
+  assert.equal(bundle.issue,null);
+  assert.deepEqual(bundle.outputs,[{code:"2222",name:"Fresh Fish Fillet"}]);
+  const map=indexRecipes([bundle]).owners;
+  assert.ok(routeLabel(chickenSamples[0].barcode,map).error);
+  const entries=[label("2222",1500,1),label("2222",1500,2)].map(e=>({...e,recipeId:routeLabel(e.barcode,map).recipe.id}));
+  const [paper]=groupPapers([bundle],entries);
+  assert.ok(paper.ready);
+  assert.equal(paper.counts["2222"],2);
+  assert.equal(paper.totals.outputGrams["2222"],3000);
+  const html=buildBatchHtml([paper],details);
+  assert.match(html,/Fresh Fish Fillet/);
+  assert.doesNotMatch(html,/Chicken|Recipe Issue|Wastage/);
+});
+test("one mixed GRN groups selected PLUs alongside a regular recipe and blocks double assignment",()=>{
+  const bundle=grnBundling([...profiles,newProduct],["5671","2222"]);
+  const [meat,grn]=groupPapers([beef,bundle],[...labels.filter(e=>e.recipeId===beef.id),chickenLabels[0],
+    {...label("2222",1200,1,4),recipeId:bundle.id}]);
+  assert.ok(meat.ready && grn.ready);
+  assert.equal(grn.totals.finishedGrams,4995);
+  assert.equal(buildBatchHtml([meat,grn],details).split("<section>").length,3);
+  assert.deepEqual(indexRecipes([third,bundle]).conflicts,["2222"]);
+});
+test("GRN requires a verified price for every selected PLU after refresh",()=>{
+  for (const invalid of [{archived_at:"2026-12-28"},{review_status:"collecting"}])
+    assert.equal(grnBundling([...profiles,{...newProduct,...invalid}],["5671","2222"]),null);
+  assert.equal(grnBundling(profiles,["5671","9999"]),null);
 });

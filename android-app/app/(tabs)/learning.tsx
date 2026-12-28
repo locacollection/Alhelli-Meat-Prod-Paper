@@ -74,7 +74,7 @@ const statusLabel = (status: string) => statusNames[status] ?? status;
 export default function LearningScreen() {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
-  const { chickenCode, requestKey } = useLocalSearchParams<{ chickenCode?: string; requestKey?: string }>();
+  const { fromGrn, requestKey } = useLocalSearchParams<{ fromGrn?: string; requestKey?: string }>();
   const openedRequest = useRef("");
   const registerScroll = useRef<ScrollView>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -169,23 +169,16 @@ export default function LearningScreen() {
 
   useEffect(() => {
     if (!requestKey || requestKey === openedRequest.current || loading || refreshing || error || !session?.user) return;
-    const item = chickenItems.find(candidate => candidate.code === chickenCode);
-    if (!item) return;
+    if (fromGrn !== "1") return;
     openedRequest.current = requestKey;
-    const matches = profiles.filter(profile => String(profile.item_code) === item.code);
-    const existing = matches.find(profile => !profile.archived_at) ?? matches[0];
-    if ((trainingCodes.length || trainingPhotos.length || sampleBarcode || (showCreate && (newCode || newName))) &&
-        (!existing || existing.id !== selectedId)) {
-      Alert.alert("Training in progress", "Finish the open draft before switching to " + item.name + ".");
+    if (trainingCodes.length || trainingPhotos.length || sampleBarcode || (showCreate && (newCode || newName || newRate))) {
+      Alert.alert("Training in progress", "Finish the open draft before adding another product.");
       return;
     }
     registerScroll.current?.scrollTo({y:0,animated:false});
     setShowTrainingProfiles(true); setShowValidatedProfiles(true);
-    setShowCreate(!existing); setSelectedId(existing?.id ?? "");
-    if (!existing) {
-      setNewCode(item.code); setNewName(item.name); setNewRate("3.750"); setNewStep(5); setNewRounding(5);
-    }
-  }, [requestKey, chickenCode, profiles, loading, refreshing, error, session, trainingCodes, trainingPhotos, sampleBarcode, showCreate, newCode, newName, selectedId]);
+    setSelectedId(""); setShowCreate(true);
+  }, [requestKey, fromGrn, profiles, loading, refreshing, error, session, trainingCodes, trainingPhotos, sampleBarcode, showCreate, newCode, newName, newRate]);
 
   const selected = profiles.find(profile => profile.id === selectedId) ?? null;
   const chickenSample = selected && !selected.archived_at && selected.unit_price_fils === 3750
@@ -779,7 +772,7 @@ export default function LearningScreen() {
             <Text style={styles.panelTitle}>Create New Learning Profile</Text>
             <Text style={styles.panelText}>Set the PLU, product name, weight increment and unit price. Training labels can be added after creation.</Text>
             {!chickenItems.some(item => item.code === newCode) && <>
-            <Text style={styles.formLabel}>Chicken GRN · label presets</Text>
+            <Text style={styles.formLabel}>Optional chicken label presets</Text>
             {chickenItems.map(item => {
               const exists = profiles.some(profile => String(profile.item_code) === item.code);
               return <Pressable key={item.code} style={styles.choice} disabled={exists} onPress={() => {

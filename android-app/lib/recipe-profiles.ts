@@ -120,15 +120,19 @@ export const chickenItems = [
   { code: "6544", name: "AlHelli Chicken Tandoori Tikka" },
   { code: "5244", name: "AlHelli Chicken Shish Taouk" }
 ];
-export const chickenId = "grn:alhelli-chicken";
-
-export function chickenBundling(profiles: readonly RecipeProfile[]): import("./production-core").ProductionRecipe | null {
-  const outputs = chickenItems.filter(item =>
-    profiles.some(profile => String(profile.item_code) === item.code && isProductionProfile(profile)));
-  if (!outputs.length) return null;
+/** A batch has one output-only form, containing explicitly chosen verified PLUs. */
+export function grnBundling(profiles: readonly RecipeProfile[], selected: readonly string[]): import("./production-core").ProductionRecipe | null {
+  if (!selected.length) return null;
+  const active = new Map(preferredRecipeProfiles(profiles).map(p => [String(p.item_code), p]));
+  const outputs = [];
+  for (const code of new Set(selected)) {
+    const profile = active.get(code);
+    if (!profile) return null;
+    outputs.push({code, name: cleanRecipeProductName(profile.product_name)});
+  }
   return {
-    id: chickenId, name: "Chicken · Recipe GRN (Bundling)", issue: null,
-    outputs, priceVersions: Object.fromEntries(outputs.map(item => [item.code, recipePriceVersions(profiles, item.code)]))
+    id: "grn:products", name: "GRN products only", issue: null, outputs,
+    priceVersions: Object.fromEntries(outputs.map(item => [item.code, recipePriceVersions(profiles, item.code)]))
   };
 }
 
