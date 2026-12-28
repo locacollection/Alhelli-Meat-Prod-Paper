@@ -1,6 +1,7 @@
 import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
 import TextRecognition from "@react-native-ml-kit/text-recognition";
 import * as ImageManipulator from "expo-image-manipulator";
+import { createSheetRotationCache, type SheetQuarterTurn } from "./sheet-rotation-cache";
 
 type Bounds = { x: number; y: number; width: number; height: number };
 type DetectedBarcode = { format: number; value?: string | null; rawValue?: string | null; boundingBox?: Bounds | null };
@@ -77,7 +78,7 @@ function labelCropRegion(imageWidth: number, imageHeight: number, box: Bounds, o
   return { originX: x, originY: y, width: right - x, height: bottom - y };
 }
 
-/** Scans the full image and four tiles, maps tile coordinates back to the sheet,
+/** Scans the full image and nine overlapping tiles, maps tile coordinates back to the sheet,
  * deduplicates overlapping detections, and crops one complete sticker per barcode.
  */
 export async function scanAndCropSheetLabels(
@@ -189,6 +190,12 @@ export async function scanAndCropSheetLabels(
   }
   const cropped: CroppedSheetLabel[] = [];
   const allBounds = geometryDetections.map(item => item.bounds);
+  const rotatedSheet = createSheetRotationCache(
+    { uri: scanUri, width: imageWidth, height: imageHeight },
+    turn => ImageManipulator.manipulateAsync(scanUri, [{ rotate: turn === 1 ? 90 : turn === 3 ? 270 : 180 }], {
+      compress: 1, format: ImageManipulator.SaveFormat.JPEG
+    })
+  );
   onProgress?.({ phase: "detected", detections: orderedDetections.map(item => ({ barcode: item.barcode, bounds: item.bounds })) });
   for (let index = 0; index < orderedDetections.length; index++) {
     const detection = orderedDetections[index];
@@ -201,15 +208,11 @@ export async function scanAndCropSheetLabels(
     });
     // A vertical EAN means the physical label is sideways. Rotate the sheet
     // and its barcode geometry together before calculating the sticker crop.
-    const turns = detection.bounds.height > detection.bounds.width * 1.18 ? [1, 3] : [0, 2];
+    const turns: SheetQuarterTurn[] = detection.bounds.height > detection.bounds.width * 1.18 ? [1, 3] : [0, 2];
     let best: { uri: string; score: number; text: string } | null = null;
     for (const turn of turns) {
       try {
-        const rotated = turn === 0
-          ? { uri: scanUri, width: imageWidth, height: imageHeight }
-          : await ImageManipulator.manipulateAsync(scanUri, [{ rotate: turn === 1 ? 90 : turn === 3 ? 270 : 180 }], {
-              compress: 1, format: ImageManipulator.SaveFormat.JPEG
-            });
+        const rotated = await rotatedSheet(turn);
         const b = detection.bounds;
         const box: Bounds = turn === 0 ? b : turn === 1
           ? { x: imageHeight - b.y - b.height, y: b.x, width: b.height, height: b.width }
