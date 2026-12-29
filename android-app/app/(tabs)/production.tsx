@@ -10,7 +10,7 @@ import type {SavedPaper} from "../../lib/saved-paper";
 import { scanEntry, inspectRead, scanColors, type ScanMark } from "../../lib/scan-status";
 import { IssuePanel, ReviewCard } from "../../components/ProductionReview";
 import { QuickReviewQueue } from "../../components/QuickReviewQueue";
-import { reopenReviewLabel,reviewPriceKey,type ReviewItem } from "../../lib/quick-review";
+import { pendingBatch,reopenReviewLabel,reviewPriceKey,type ReviewItem } from "../../lib/quick-review";
 import { reviewTab, numberLabels } from "../../lib/review-display";
 import {workflow,recipeMatches} from "../../lib/appearance-flow";
 import { SafeAreaProvider,SafeAreaView,useSafeAreaInsets } from "react-native-safe-area-context";
@@ -142,6 +142,7 @@ function BatchWorkspace() {
   const [retrying,setRetrying]=useState(false);
   const retryLock=useRef(false);
   const [reports,setReports]=useState<SheetScanStage[]>([]);
+  const [sheetImage,setSheetImage]=useState({uri:"",failed:false});
   const [scanImageLayout, setScanImageLayout] = useState({ width: 0, height: 0 });
   const [photoEditorAssets, setPhotoEditorAssets] = useState<ImagePicker.ImagePickerAsset[]>([]);
   const [barcode, setBarcode] = useState("");
@@ -273,10 +274,16 @@ function BatchWorkspace() {
   const undoEntry=lastConfirmed?.draft===draftId && !savedPaperId
     ? allEntries.find(e=>e.id===lastConfirmed.id && e.barcode===lastConfirmed.barcode && e.confirmed) : undefined;
   // Quick Review is a single queue of unresolved labels, independent of list tabs.
-  const quickItems=useMemo(()=>{
-    const rows=[...labelGroups.review,...labelGroups.unconfirmed];
-    return priorityRow?rows.sort((a,b)=>Number(b.entry.id===priorityRow)-Number(a.entry.id===priorityRow)):rows;
-  },[labelGroups,priorityRow]);
+  const quickSheet=focusedReport?focusedReport.sheetId:"";
+  const quickItems=useMemo(()=>pendingBatch(allEntries,quickSheet,priorityRow),[allEntries,quickSheet,priorityRow]);
+  const outsideCount=quickSheet?allEntries.filter(e=>!e.confirmed && e.sheetId!==quickSheet).length:0;
+  function reviewRemaining(){
+    setFocusSheet("");
+    setPriorityRow("");
+    setReviewMode("quick");
+    setLabelView("review");
+    setWorkStage("review");
+  }
   const quickReviewOpen=!!session && productionStep==="work" && workStage==="review" && reviewMode==="quick" && !!selectedRecipe && !loading;
   const scanStage=useMemo(()=>{
     if(!rawStage) return null;
@@ -945,12 +952,17 @@ function BatchWorkspace() {
     }else setPriorityRow(row.id);
     setLabelView(row.confirmed && !queueEntries.some(e=>e.id!==row.id && !e.confirmed)?"confirmed":"review");
     setSavedPaperId(null);
-    setMessage(row.confirmed?"Manual label confirmed":"Check rescanned label before confirming");
+    setMessage(row.confirmed?"Manual label confirmed":"Check printed values before confirming");
   }
 
   function correctBarcode(entry:LabelEntry, raw:string) {
     const result=routeLabel(raw,owners);
     if("error" in result) { Alert.alert("Check barcode",result.error); return; }
+    // Acknowledging the same EAN must keep the existing OCR and price evidence.
+    if(entry.reviewReason?.startsWith("Conflicting reads") && result.barcode===entry.barcode){
+      replaceSticker({...entry,reviewReason:"Barcode checked · verify printed values",confirmed:false,autoConfirmed:false});
+      return;
+    }
     const corrected=scanEntry({barcode:result.barcode,photoUri:entry.photoUri},
       {state:"review",reason:"Check corrected barcode"},owners,result.recipe,{
         id:entry.id,sheetId:entry.sheetId,sheetColumn:entry.sheetColumn,sheetRow:entry.sheetRow,
@@ -1390,7 +1402,7 @@ function BatchWorkspace() {
                     <Ionicons name="add" size={18} color="#fff" />
                     <Text style={styles.primaryText}>Add label</Text>
                   </Pressable>
-                  <View style={styles.intakeFooter}><Text style={styles.intakeCount}>{allEntries.length} labels · {papers.length} {papers.length===1?"paper":"papers"}</Text><Pressable style={styles.stageContinue} onPress={() => setWorkStage("review")}><Text style={styles.stageContinueText}>Review</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable></View>
+                  <View style={styles.intakeFooter}><Text style={styles.intakeCount}>{allEntries.length} labels · {papers.length} {papers.length===1?"paper":"papers"}</Text><Pressable style={styles.stageContinue} onPress={reviewRemaining}><Text style={styles.stageContinueText}>Review ({allEntries.filter(e=>!e.confirmed).length})</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable></View>
                 </View>
                 )}
 
@@ -1532,9 +1544,10 @@ function BatchWorkspace() {
         statusBarTranslucent navigationBarTranslucent onRequestClose={closeQuickReview}>
         <SafeAreaProvider>
           <SafeAreaView style={{flex:1,backgroundColor:colors.canvas}}>
-            <QuickReviewQueue key={(focusedReport?focusedReport.sheetId:selectedId)+":"+priorityRow}
+            <QuickReviewQueue key={(quickSheet||"batch")+":"+priorityRow}
               items={quickItems} recipes={recipeMap}
-              title={focusedReport?"Sheet "+focusedReport.photoNumber:selectedRecipe?.name??"Labels"}
+              title={focusedReport?"Sheet "+focusedReport.photoNumber:"All products"}
+              outsideCount={outsideCount} reviewRemaining={reviewRemaining}
               scanning={sheetScanning} close={closeQuickReview} done={closeQuickReview}
               undo={undoEntry?()=>reopenLabel(undoEntry):undefined}
               restoreRemoved={removed?restoreRemovedLabel:undefined}
@@ -1562,7 +1575,12 @@ function BatchWorkspace() {
               >
               <ZoomSurface key={scanStage.sheetId} enabled={!!scanStage.elapsed}
                 onLayout={setScanImageLayout} onTap={!savedPaperId && !retrying?(x,y)=>void recoverTap(x,y):undefined}>
-                <Image source={{ uri: scanStage.uri }} style={StyleSheet.absoluteFillObject} resizeMode="contain" />
+                <Image source={{ uri: scanStage.uri }} style={StyleSheet.absoluteFillObject} resizeMode="contain"
+                  onLoad={()=>setSheetImage({uri:scanStage.uri,failed:false})}
+                  onError={()=>setSheetImage({uri:scanStage.uri,failed:true})}/>
+                {(sheetImage.uri!==scanStage.uri || sheetImage.failed) && <View pointerEvents="none" style={[StyleSheet.absoluteFillObject,{justifyContent:"center",alignItems:"center"}]}>
+                  {sheetImage.uri===scanStage.uri?<Text style={{color:"white"}}>Sheet image unavailable</Text>:<ActivityIndicator color="white"/>}
+                </View>}
                 {sheetMarkers.map(({index,mask})=>{
                   const d=scanStage.detections[index];
                   const active=scanStage.activeBarcode===d.barcode &&

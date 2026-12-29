@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {registerHooks} from "node:module";
 const loader=registerHooks({resolve(s,c,next){return next(["./production-core","./barcode-learning-core"].includes(s)?s+".ts":s,c);}});
-const {priceChoices,applyPriceChoice,reviewCursor,moveReviewCursor,filteredReviewItems,reviewCategory,reopenReviewLabel,reviewPriceKey,quickReviewPhotoHeight}=await import("../lib/quick-review.ts");
+const {pendingBatch,barcodeReviewError,priceChoices,applyPriceChoice,reviewCursor,moveReviewCursor,filteredReviewItems,reviewCategory,reopenReviewLabel,reviewPriceKey,quickReviewPhotoHeight}=await import("../lib/quick-review.ts");
 const {verifyProductionLabel}=await import("../lib/production-core.ts");
 const {learningPriceVerifier}=await import("../lib/barcode-learning-core.ts");
 loader.deregister();
@@ -103,6 +103,27 @@ test("quick review occupies a separate full-screen modal instead of the batch sc
   const quick=screen.slice(modal,screen.indexOf("</Modal>",modal));
   assert.match(quick,/<SafeAreaView style=\{\{flex:1/);
   assert.match(quick,/<QuickReviewQueue[\s\S]*?items=\{quickItems\}/);
-  assert.match(screen,/const rows=\[\.\.\.labelGroups\.review,\.\.\.labelGroups\.unconfirmed\]/);
+  assert.ok(screen.includes("pendingBatch(allEntries,quickSheet,priorityRow)"));
   assert.ok(!screen.slice(0,batchEnd).includes("<QuickReviewQueue"));
+});
+test("batch review includes unresolved labels across recipes, preserves repeats and supports sheet scope",()=>{
+  const batch=[entry,{...entry,id:"other",recipeId:"veal",sheetId:"sheet-4",sheetOrder:1},{...entry,id:"repeat"},{...entry,id:"saved",confirmed:true}];
+  assert.deepEqual(pendingBatch(batch).map(r=>r.entry.id),["five","other","repeat"]);
+  assert.deepEqual(pendingBatch(batch,"sheet-3","repeat").map(r=>r.entry.id),["repeat","five"]);
+  assert.equal(pendingBatch(batch,"sheet-4")[0].number,1);
+  assert.equal(batch[0],entry);
+});
+test("conflict resolution only accepts full valid EANs owned by selected products",()=>{
+  const owners=new Map([["6777",recipe]]);
+  assert.equal(barcodeReviewError(barcode,owners),"");
+  assert.match(barcodeReviewError(barcode.slice(1),owners),/13/);
+  assert.match(barcodeReviewError(barcode,new Map()),/PLU/);
+  assert.match(barcodeReviewError(barcode.slice(0,12)+(Number(barcode[12])+1)%10,owners),/check digit/);
+});
+test("checking a conflicting reading keeps its evidence and still requires confirmation",()=>{
+  const screen=readFileSync(new URL("../app/(tabs)/production.tsx",import.meta.url),"utf8");
+  const resolve=screen.slice(screen.indexOf("function correctBarcode"),screen.indexOf("function confirmLabel"));
+  assert.ok(resolve.includes('result.barcode===entry.barcode'));
+  assert.ok(resolve.includes('replaceSticker({...entry,reviewReason:"Barcode checked · verify printed values",confirmed:false,autoConfirmed:false})'));
+  assert.ok(!resolve.includes("confirmLabel("));
 });

@@ -1,12 +1,12 @@
 import {LabelRepair} from "./LabelRepair";
-import {suggestSticker,type Suggestion} from "../lib/smart-scan";
+import {printedEans,suggestSticker,type Suggestion} from "../lib/smart-scan";
 import { useState,useMemo,useRef } from "react";
 import {ZoomSurface} from "./ZoomSurface";
 import {SafeAreaProvider,SafeAreaView} from "react-native-safe-area-context";
 import { Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { screenStyles, useAppearance } from "../providers/appearance";
-import {applyPriceChoice,priceChoices,quickReviewPhotoHeight} from "../lib/quick-review";
+import {barcodeReviewError,applyPriceChoice,priceChoices,quickReviewPhotoHeight} from "../lib/quick-review";
 import { groupIssues, shortIssue } from "../lib/review-display";
 import { decodeBarcode, formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type ProductionRecipe, fixed3 } from "../lib/production-core";
 
@@ -77,6 +77,8 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
     const common=choices.length && choices.every(c=>c[field]===choices[0][field])?choices[0][field]:"";
     return {title,value:value || common,unit,matched:check.ok || (!!common && (!value || fixed3(common)===fixed3(value)))};
   });
+  const barcodeError=barcodeReviewError(raw,owners);
+  const alternatives=conflict?printedEans([entry.smartText,entry.ocrText].join("\n")).filter(n=>n!==entry.barcode && !barcodeReviewError(n,owners)):[];
   const canQuickConfirm=check.ok && !conflict && !possible && raw===entry.barcode;
   const wide=quick || !entry.photoUri;
   const manualPanel=entry.manualPlu || (!entry.confirmed && (entry.fromPhoto || entry.photoUri));
@@ -156,6 +158,16 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
       {invalid && <Text style={s.detail}>{idea.barcode}</Text>}
       <Text style={s.value}>{idea.weight} kg × {idea.unit} BD/kg · {idea.printed} BD</Text>
     </View>}
+    {conflict && !entry.confirmed && <View style={{gap:5,marginVertical:6}}>
+      <Text style={s.heading}>Which barcode is printed on this sticker?</Text>
+      {[entry.barcode,...alternatives].filter(n=>n && !barcodeReviewError(n,owners)).map(n=>
+        <Pressable key={n} accessibilityRole="button" onPress={()=>setRaw(n)}
+          style={[s.choice,{borderColor:raw===n?colors.brand:colors.line,minHeight:46,marginTop:0}]}>
+          <Ionicons name={raw===n?"radio-button-on":"radio-button-off"} size={18} color={colors.brand}/>
+          <Text style={[s.value,{letterSpacing:1}]}>{n}</Text>
+        </Pressable>)}
+      <Text style={s.caption}>Compare all 13 digits or enter the printed number below.</Text>
+    </View>}
     {quick && !entry.confirmed && <View style={[s.row,{flexWrap:"wrap",gap:6,marginVertical:4}]}>
       {!invalid && !entry.manualPlu && <Pressable accessibilityRole="button" style={[s.edit,{flex:1}]} onPress={edit}>
         <Ionicons name="pencil-outline" size={16} color={colors.brand}/><Text style={s.link}>Edit</Text>
@@ -180,7 +192,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
       <TextInput accessibilityLabel="Correct barcode" value={raw} onChangeText={value=>setRaw(value.replace(/\D/g,"").slice(0,13))}
         selectTextOnFocus={false} keyboardType="number-pad" maxLength={13} placeholder="13-digit barcode" placeholderTextColor={colors.muted}
         style={{flex:1,color:colors.ink,borderBottomWidth:1,borderColor:colors.line,minHeight:44}}/>
-      <Pressable style={s.edit} onPress={()=>correct(raw)}><Text style={s.link}>Apply barcode</Text></Pressable>
+      {(!quick || !conflict) && <Pressable style={s.edit} onPress={()=>correct(raw)}><Text style={s.link}>Apply barcode</Text></Pressable>}
     </View>}
     {!quick && <View style={[s.row,{flexWrap:"wrap",marginTop:3}]}>
       {entry.confirmed && <Text style={s.done}>{entry.autoConfirmed?"Auto-confirmed":"Confirmed"}</Text>}
@@ -192,7 +204,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
         <Ionicons name="pencil-outline" size={16} color={colors.brand}/>
         <Text style={s.link}>{check.ok?"Edit":"Correct label"}</Text>
       </Pressable>}
-      {!quick && !entry.confirmed && (!conflict || raw===entry.barcode) && check.ok && <Pressable accessibilityRole="button" onPress={confirm} style={s.confirm}>
+      {!quick && !entry.confirmed && !conflict && check.ok && <Pressable accessibilityRole="button" onPress={confirm} style={s.confirm}>
         <Ionicons name="checkmark" size={18} color="white"/><Text style={s.confirmText}>Confirm</Text>
       </Pressable>}
     </View>}
@@ -206,12 +218,15 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
       <View style={[s.card,{marginBottom:0}]}>{content}</View>
     </ScrollView>
     {!entry.confirmed && <View style={s.quickDock}>
-      <Pressable accessibilityRole="button" accessibilityState={{disabled:!canQuickConfirm}}
+      {conflict?<Pressable accessibilityRole="button" disabled={!!barcodeError} onPress={()=>correct(raw)}
+        style={[s.confirm,{minHeight:54,justifyContent:"center",opacity:barcodeError?0.55:1}]}>
+        <Text style={[s.confirmText,{fontSize:15,textAlign:"center"}]}>{barcodeError || (raw===entry.barcode?"Printed barcode matches":"Use corrected barcode")}</Text>
+      </Pressable>:<Pressable accessibilityRole="button" accessibilityState={{disabled:!canQuickConfirm}}
       disabled={!canQuickConfirm} onPress={confirm}
       style={[s.confirm,{minHeight:54,justifyContent:"center",opacity:canQuickConfirm?1:0.45}]}>
       <Ionicons name="checkmark-circle-outline" size={21} color="white"/>
       <Text style={[s.confirmText,{fontSize:16}]}>{canQuickConfirm?"Confirm & Next":"Correct label to confirm"}</Text>
-      </Pressable>
+      </Pressable>}
     </View>}
   </View>;
   return <View style={s.card}>{content}</View>;

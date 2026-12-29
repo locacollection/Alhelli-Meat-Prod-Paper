@@ -11,13 +11,15 @@ type Props={
   renderItem:(item:ReviewItem,move:(delta:number)=>void)=>ReactNode;
   title:string;
   scanning:boolean;
+  outsideCount:number;
+  reviewRemaining:()=>void;
   close:()=>void;
   done:()=>void;
   undo?:()=>void;
   restoreRemoved?:()=>void;
 };
 
-export function QuickReviewQueue({items,recipes,renderItem,title,scanning,close,done,undo,restoreRemoved}:Props){
+export function QuickReviewQueue({items,recipes,renderItem,title,scanning,outsideCount,reviewRemaining,close,done,undo,restoreRemoved}:Props){
   const {colors:c}=useAppearance();
   const [filter,setFilter]=useState<ReviewFilter>("all");
   const [cursor,setCursor]=useState({id:"",index:0});
@@ -29,7 +31,7 @@ export function QuickReviewQueue({items,recipes,renderItem,title,scanning,close,
   },[categories,items]);
   // Keep an edited but not-yet-confirmed label visible even when the correction
   // changes its filter category. It disappears only on confirmation or navigation.
-  const filtered=filter==="all"?items:items.filter(item=>item.entry.id===cursor.id || grouped[filter].includes(item));
+  const filtered=filter==="all"?items:categories.filter(({item,category})=>item.entry.id===cursor.id || category===filter).map(({item})=>item);
   // When correcting the last item in a filtered group, return to all remaining
   // labels instead of displaying a misleading completion screen.
   const activeFilter=filtered.length || filter==="all" ? filter : "all";
@@ -48,7 +50,7 @@ export function QuickReviewQueue({items,recipes,renderItem,title,scanning,close,
         <Text numberOfLines={1} style={{color:c.muted,fontSize:12}}>{title} · {items.length} remaining</Text>
       </View>
       {restoreRemoved && <Pressable accessibilityRole="button" accessibilityLabel="Undo label removal" onPress={restoreRemoved} style={{padding:10}}>
-        <Ionicons name="trash-bin-outline" size={21} color={c.brand}/>
+        <Text style={{color:c.brand,fontWeight:"700"}}>Restore</Text>
       </Pressable>}
       {undo && <Pressable accessibilityRole="button" accessibilityLabel="Undo last confirmation" onPress={undo} style={{padding:10}}>
         <Ionicons name="arrow-undo-outline" size={21} color={c.brand}/>
@@ -59,7 +61,7 @@ export function QuickReviewQueue({items,recipes,renderItem,title,scanning,close,
         <Text style={{fontWeight:"700",color:c.brand,fontSize:13}}>List</Text>
       </Pressable>
     </View>
-    {!!rows.length && <View style={{flexShrink:0,marginTop:4}}>
+    {rows.length>0 && (activeFilter!=="all" || Object.values(grouped).filter(group=>group.length).length>2) && <View style={{flexShrink:0,marginTop:4}}>
     <ScrollView horizontal style={{height:40,flexGrow:0,flexShrink:0}} keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:6}}>
 
       {reviewFilters.map(f=>{
@@ -74,7 +76,7 @@ export function QuickReviewQueue({items,recipes,renderItem,title,scanning,close,
     </ScrollView>
     </View>}
     {!!rows.length ? <>
-      <View style={{flexDirection:"row",alignItems:"center",gap:8,flexShrink:0,marginVertical:6}}>
+      {(rows.length>1 || activeFilter!=="all") && <View style={{flexDirection:"row",alignItems:"center",gap:8,flexShrink:0,marginVertical:6}}>
         <Pressable accessibilityLabel="Previous label" accessibilityRole="button" disabled={rows.length<2} onPress={()=>move(-1)}
           style={{width:48,minHeight:46,borderRadius:10,backgroundColor:c.blueSoft,alignItems:"center",justifyContent:"center",opacity:rows.length<2?0.4:1}}>
           <Ionicons name="chevron-back" size={20} color={c.brand}/>
@@ -88,18 +90,18 @@ export function QuickReviewQueue({items,recipes,renderItem,title,scanning,close,
           <Text style={{fontWeight:"700",color:c.brand,fontSize:13}}>Skip</Text>
           <Ionicons name="chevron-forward" size={18} color={c.brand}/>
         </Pressable>
-      </View>
+      </View>}
       <View style={{flex:1,minHeight:0}}>
         {renderItem(rows[active.index],move)}
       </View>
     </> : <>
       <View style={{flex:1,justifyContent:"center",alignItems:"center",gap:10,padding:16}}>
         <Ionicons name={scanning?"scan-outline":"checkmark-circle-outline"} size={56} color={c.green}/>
-        <Text style={{color:c.ink,fontSize:21,fontWeight:"800"}}>{scanning?"Waiting for more labels":"Review complete"}</Text>
+        <Text style={{color:c.ink,fontSize:21,fontWeight:"800"}}>{outsideCount?"Sheet reviewed":scanning?"Waiting for more labels":"Review complete"}</Text>
       </View>
-      <Pressable accessibilityRole="button" onPress={done}
+      <Pressable accessibilityRole="button" onPress={outsideCount?reviewRemaining:done}
         style={{minHeight:54,flexShrink:0,marginVertical:8,borderRadius:12,backgroundColor:c.green,justifyContent:"center",alignItems:"center"}}>
-        <Text style={{color:"white",fontSize:16,fontWeight:"800"}}>Done</Text>
+        <Text style={{color:"white",fontSize:16,fontWeight:"800"}}>{outsideCount?"Review remaining labels ("+outsideCount+")":"Done"}</Text>
       </Pressable>
     </>}
   </View>;

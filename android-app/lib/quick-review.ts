@@ -81,3 +81,23 @@ export function reopenReviewLabel(entry:LabelEntry):LabelEntry {
 export function quickReviewPhotoHeight(viewportHeight:number):number {
   return Math.max(108,Math.min(224,Math.floor((viewportHeight>0?viewportHeight:400)*0.38)));
 }
+
+// Preserve physical order and repeated barcodes across product groups.
+export function pendingBatch(entries:LabelEntry[],sheetId="",priority=""):ReviewItem[]{
+  const rows:ReviewItem[]=[];
+  entries.forEach((entry,index)=>{
+    if(entry.confirmed || (sheetId && entry.sheetId!==sheetId))return;
+    const item={entry,number:entry.sheetOrder??index+1};
+    if(priority && entry.id===priority)rows.unshift(item);
+    else rows.push(item);
+  });
+  return rows;
+}
+
+export function barcodeReviewError(raw:string,owners:Map<string,ProductionRecipe>){
+  if(!/^\d{13}$/.test(raw))return "Enter all 13 digits";
+  const recipe=owners.get(raw.slice(2,6));
+  if(!recipe)return "PLU outside selected recipes";
+  const result=decodeBarcode(raw,recipe);
+  return "error" in result?result.error:"";
+}
