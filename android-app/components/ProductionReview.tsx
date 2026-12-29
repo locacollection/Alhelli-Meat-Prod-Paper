@@ -1,7 +1,9 @@
 import {LabelRepair} from "./LabelRepair";
 import {suggestSticker,type Suggestion} from "../lib/smart-scan";
 import { useState,useMemo } from "react";
-import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import {ZoomSurface} from "./ZoomSurface";
+import {SafeAreaProvider,SafeAreaView} from "react-native-safe-area-context";
+import { Image, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { screenStyles, useAppearance } from "../providers/appearance";
 import { groupIssues, shortIssue } from "../lib/review-display";
@@ -59,7 +61,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
     ["Price",check.ok ? formatMoney(check.unit):entry.unit,"BD/kg"],
     ["Total",check.ok ? formatMoney(check.printed):entry.printed,"BD"]
   ];
-  const wide=large || !entry.photoUri;
+  const wide=!entry.photoUri;
   return <View style={s.card}>
     <View style={s.row}>
       <View style={{flex:1}}>
@@ -71,9 +73,8 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
       </Pressable>
     </View>
     <View style={{flexDirection:wide?"column":"row",gap:10,marginVertical:8}}>
-      {!!entry.photoUri && <Pressable accessibilityRole="button" accessibilityLabel={large?"Reduce sticker":"Enlarge sticker"}
-        accessibilityState={{expanded:large}} onPress={()=>setLarge(!large)}
-        style={[s.photo,large?{width:"100%",aspectRatio:1.45}:{flex:1.55,minHeight:112}]}>
+      {!!entry.photoUri && <Pressable accessibilityRole="button" accessibilityLabel="Enlarge and zoom sticker" onPress={()=>setLarge(true)}
+        style={[s.photo,{flex:1.55,minHeight:112}]}>
         <Image source={{uri:entry.photoUri}} resizeMode="contain" style={StyleSheet.absoluteFill}/>
       </Pressable>}
       <View style={[s.values,wide?{flexDirection:"row",flexWrap:"wrap"}:{flex:1}]}>
@@ -83,6 +84,19 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
         </View>)}
       </View>
     </View>
+    {large && !!entry.photoUri && <Modal visible animationType="fade" onRequestClose={()=>setLarge(false)}>
+      <SafeAreaProvider><SafeAreaView style={{flex:1,backgroundColor:"#0c1727"}}>
+        <View style={{flexDirection:"row",alignItems:"center",padding:14,gap:10}}>
+          <Text numberOfLines={2} style={{color:"white",fontSize:17,fontWeight:"700",flex:1}}>#{number} · {product?.name ?? "Sticker"}</Text>
+          <Pressable accessibilityLabel="Close sticker preview" onPress={()=>setLarge(false)} style={{padding:10}}>
+            <Ionicons name="close" size={26} color="white"/>
+          </Pressable>
+        </View>
+        <View style={{flex:1,overflow:"hidden"}}>
+          <ZoomSurface><Image source={{uri:entry.photoUri}} resizeMode="contain" style={StyleSheet.absoluteFillObject}/></ZoomSurface>
+        </View>
+      </SafeAreaView></SafeAreaProvider>
+    </Modal>}
     {!!warning && <Pressable accessibilityRole="button" accessibilityState={{expanded:details}}
       onPress={()=>setDetails(!details)} style={s.warning}>
       <View style={{flexDirection:"row",alignItems:"center",gap:5}}>

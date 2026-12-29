@@ -3,6 +3,7 @@ import {Image,Pressable,Text,TextInput,View} from "react-native";
 import * as Picker from "expo-image-picker";
 import {Ionicons} from "@expo/vector-icons";
 import {useAppearance} from "../providers/appearance";
+import {scanTask} from "../lib/scan-queue";
 import {rescanLabel} from "../lib/barcode-sheet";
 import {validLearningBarcode} from "../lib/barcode-learning-core";
 import {formatKg,formatMoney,inferOcrValues,manualProduct,printedProduct,type LabelEntry,type ProductionRecipe} from "../lib/production-core";
@@ -46,7 +47,7 @@ export function LabelRepair({entry,owners,replace}:Props){
         uri=shot.assets[0].uri;
       }
       if(!uri) return;
-      const read=await rescanLabel(uri);
+      const read=await scanTask(()=>rescanLabel(uri!));
       if(!read.text && !read.barcode && !canChoose){setMessage("No new reading. Try a clearer close-up.");return;}
       if(read.conflict || (!canChoose && read.barcode && read.barcode!==entry.barcode)){
         setMessage("Conflicting barcodes. Photograph just this sticker.");return;

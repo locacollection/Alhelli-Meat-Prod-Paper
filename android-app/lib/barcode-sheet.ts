@@ -1,3 +1,5 @@
+import {sameSticker} from "./sheet-vision";
+import {findStickerShapes,secondaryRead,correctedPhoto} from "./vision-photo";
 import { File } from "expo-file-system";
 import { fieldImage, fieldText, tilt } from "./sticker-fields";
 import { printedEans } from "./smart-scan";
@@ -179,7 +181,9 @@ export function stickerCandidates(lines:PrintedLine[],known:Bounds[],width:numbe
 async function locateStickers(uri:string,width:number,height:number,known:Bounds[]){
   const photo=Math.max(width,height)>2600 ? await ImageManipulator.manipulateAsync(uri,
     [{resize:width>height?{width:2600}:{height:2600}}],{format:ImageManipulator.SaveFormat.JPEG,compress:1}) : {uri,width,height};
-  const result=await TextRecognition.recognize(photo.uri);
+  const result=await Promise.resolve().then(()=>TextRecognition.recognize(photo.uri)).finally(()=>{
+    if(photo.uri!==uri)try{new File(photo.uri).delete();}catch{}
+  });
   const sx=width/photo.width,sy=height/photo.height;
   const lines:PrintedLine[]=[];
   for(const block of result.blocks ?? []) for(const line of block.lines){
@@ -203,6 +207,7 @@ export async function scanAndCropSheetLabels(
   expectedPrefix?: string,
   exifOrientation = 1,
   options?: {
+    visualRecovery?:boolean;
     recover?:(label:CroppedSheetLabel)=>Promise<void>;
     checkStickers?:(ok:boolean)=>void;
     skipOcr?: (barcode:string)=>boolean;
@@ -281,7 +286,8 @@ export async function scanAndCropSheetLabels(
       const image=await context.renderAsync();
       try {
         const tile=await image.saveAsync({compress:1,format:ImageManipulator.SaveFormat.JPEG});
-        await addDetections(tile.uri,originX,originY,width/tile.width,height/tile.height);
+        try{await addDetections(tile.uri,originX,originY,width/tile.width,height/tile.height);}
+        finally{if(tile.uri!==scanUri)try{new File(tile.uri).delete();}catch{}}
       } finally { image.release(); }
     } finally { context.release(); }
   }
@@ -317,27 +323,40 @@ export async function scanAndCropSheetLabels(
   }
   if(options?.checkStickers && !options.cancelled()){
     onProgress?.({phase:"stickers"});
-    try {
-      const {lines,candidates}=await locateStickers(scanUri,imageWidth,imageHeight,geometryDetections.map(d=>d.bounds));
-      for(const bounds of candidates) geometryDetections.push({bounds,barcode:"",possible:true,issue:"Possible missed sticker · enter barcode or remove"});
-      // Assign observations only inside this sticker's local crop. Do not
-      // append them to the OCR used for automatic confirmation.
-      const boxes=geometryDetections.map(d=>d.bounds);
-      const regions=geometryDetections.map(d=>({
-        d,crop:labelCropRegion(imageWidth,imageHeight,d.bounds,boxes),local:new Set<string>()
-      }));
-      for(const {frame:f,text} of lines){
-        if(!f || !(printedEans(text).length || /\d[.,]\d{3}/.test(text))) continue;
-        const y=f.top+f.height/2;
-        const matches=regions.filter(({crop})=>f.left>=crop.originX && f.left+f.width<=crop.originX+crop.width &&
-          y>=crop.originY && y<=crop.originY+crop.height);
-        if(matches.length===1) matches[0].local.add(text);
-      }
-      for(const {d,local} of regions){
-        if(!d.unsupported && d.bounds.height<=d.bounds.width) d.smartText=[...local].join("\n");
-      }
-      options.checkStickers(true);
-    } catch { options.checkStickers(false); }
+    let lines:PrintedLine[]=[];
+    let checked=false;
+    if(options.visualRecovery){
+      try{
+        const shapes=await findStickerShapes(scanUri,imageWidth,imageHeight);
+        for(const bounds of shapes){
+          if(!geometryDetections.some(d=>sameSticker(d.bounds,bounds)))
+            geometryDetections.push({bounds,barcode:"",possible:true,issue:"Possible missed sticker · check label"});
+        }
+        // A nonempty shape result can independently expose unreadable labels.
+        checked=shapes.length>0;
+      }catch{/* OCR remains available */}
+    }
+    try{
+      const located=await locateStickers(scanUri,imageWidth,imageHeight,geometryDetections.map(d=>d.bounds));
+      lines=located.lines;
+      for(const bounds of located.candidates) geometryDetections.push({bounds,barcode:"",possible:true,issue:"Possible missed sticker · check label"});
+      checked=true;
+    }catch{/* Retain shape discoveries */}
+    const boxes=geometryDetections.map(d=>d.bounds);
+    const regions=geometryDetections.map(d=>({
+      d,crop:labelCropRegion(imageWidth,imageHeight,d.bounds,boxes,d.possible),local:new Set<string>()
+    }));
+    for(const {frame:f,text} of lines){
+      if(!f || !(printedEans(text).length || /\d[.,]\d{3}/.test(text))) continue;
+      const y=f.top+f.height/2;
+      const matches=regions.filter(({crop})=>f.left>=crop.originX && f.left+f.width<=crop.originX+crop.width &&
+        y>=crop.originY && y<=crop.originY+crop.height);
+      if(matches.length===1) matches[0].local.add(text);
+    }
+    for(const {d,local} of regions){
+      if(!d.unsupported && d.bounds.height<=d.bounds.width) d.smartText=[...local].join("\n");
+    }
+    options.checkStickers(checked);
   }
   const detections=geometryDetections.filter(d=>
     (!expectedPrefix || d.barcode.startsWith(expectedPrefix)) && (!d.issue || options));
@@ -481,6 +500,22 @@ export async function scanAndCropSheetLabels(
       const label={...detection,photoUri:previewUri,ocrText:best.text,
       issue:detection.issue || (attemptedOcr && !best.text.trim() ? "Text unreadable · check sticker" : undefined)};
       if(options?.cancelled()) return [];
+      if(options?.visualRecovery && label.photoUri && !validLearningBarcode(label.barcode)){
+        try{
+          const retry=await secondaryRead(label.photoUri);
+          if(retry.codes.length===1 && retry.repeated){
+            const candidate=retry.codes[0];
+            const printed=printedEans([label.smartText,label.ocrText].join("\n"));
+            if(printed.some(code=>code!==candidate)){
+              label.issue="Conflicting reads · check barcode";
+            }else{
+              label.barcode=candidate;
+              label.possible=false;
+              label.issue="Check recovered barcode";
+            }
+          }else if(retry.codes.length>1)label.issue="Conflicting reads · check barcode";
+        }catch{/* Keep uncertain label in review */}
+      }
       await options?.recover?.(label);
       if(options?.cancelled()) return [];
       finish(label);
@@ -530,7 +565,7 @@ export async function retryAt(uri:string,width:number,height:number,items:Positi
 
 
 // Only unresolved stickers reach this pass. Keep the original review image.
-export async function readStickerDetail(uri:string,needDigits=true,cancelled=()=>false){
+export async function readStickerDetail(uri:string,needDigits=true,cancelled=()=>false,rectifyRetry=false){
   const photo=await ImageManipulator.manipulateAsync(uri,[{resize:{width:800}}],
     {compress:1,format:ImageManipulator.SaveFormat.PNG});
   const scratch=new File(photo.uri);
@@ -548,6 +583,15 @@ export async function readStickerDetail(uri:string,needDigits=true,cancelled=()=
         text.push(fieldText(isolated.blocks.flatMap(b=>b.lines)));
       }catch{ /* Keep the full crop reading if the bitmap cannot be enhanced. */ }
     }
+    if(rectifyRetry && !cancelled())try{
+      const corrected=await correctedPhoto(uri);
+      if(corrected){
+        try{
+          const result=await TextRecognition.recognize(corrected);
+          text.push(result.text || "");
+        }finally{try{new File(corrected).delete();}catch{}}
+      }
+    }catch{/* OCR observations remain available */}
     if(needDigits && !cancelled() && !printedEans(text.join("\n")).length){
       const strip=await ImageManipulator.manipulateAsync(uri,[{resize:{width:1700}},{crop:{
         originX:0,originY:Math.floor(photo.height*1700/photo.width*.61),width:969,
@@ -564,7 +608,7 @@ export async function readStickerDetail(uri:string,needDigits=true,cancelled=()=
 
 // Recheck one sticker without the sheet's spatial deduplication. A second
 // sticker in a close-up must never silently replace the selected row.
-export async function rescanLabel(uri:string){
+export async function rescanLabel(uri:string,useSecondary=true){
   const codes=new Set<string>();
   async function scan(photo:string){
     try{
@@ -586,7 +630,11 @@ export async function rescanLabel(uri:string){
       if(codes.size) break;
     }
   }
-  const text=await readStickerDetail(uri,!codes.size).catch(()=>"");
+  if(useSecondary && !codes.size)try{
+    const recovered=await secondaryRead(uri);
+    if(recovered.repeated || recovered.codes.length>1) recovered.codes.forEach(code=>codes.add(code));
+  }catch{/* Primary and OCR remain available */}
+  const text=await readStickerDetail(uri,!codes.size,()=>false,useSecondary).catch(()=>"");
   const scanned=codes.size===1?[...codes][0]:"";
   for(const code of printedEans(text)) codes.add(code);
   return {text,scanned,barcode:codes.size===1?[...codes][0]:"",conflict:codes.size>1};

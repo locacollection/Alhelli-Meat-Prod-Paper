@@ -1,3 +1,6 @@
+import {scanTask} from "../../lib/scan-queue";
+import {ZoomSurface} from "../../components/ZoomSurface";
+import {GuidedCamera} from "../../components/GuidedCamera";
 import {counters,sheetSummary,sheetRows} from "../../lib/sheet-summary";
 import {applySuggestion,recoverSticker,type Suggestion} from "../../lib/smart-scan";
 import {saveDraft,readDraft,listDrafts,deleteDraft,photoKey,type DraftInfo} from "../../lib/local-batches";
@@ -123,7 +126,13 @@ function BatchWorkspace() {
   const totalsPulse = useRef(new Animated.Value(1)).current;
   const [scanned, setScanned] = useState(false);
   const [sheetScanning, setSheetScanning] = useState(false);
+  const [guided,setGuided]=useState(false);
+  const [liveStage,setLiveStage]=useState<SheetScanStage|null>(null);
+  const watching=useRef(false);
+  const queueRunning=useRef(false);
+  const completedCount=useRef(0);
   const stopScan = useRef(false);
+  useEffect(()=>()=>{stopScan.current=true;watching.current=false;},[]);
   const [stopping,setStopping]=useState(false);
   const [rawStage, setScanStage] = useState<SheetScanStage | null>(null);
   const [retrying,setRetrying]=useState(false);
@@ -213,6 +222,7 @@ function BatchWorkspace() {
     }catch{Alert.alert("Could not remove local draft","Check the archive before saving it again.");}
   }
   async function resume(id:string){
+    if(queueRunning.current || retryLock.current)return;
     try{
       const data=await readDraft<typeof draft>(owner,id);
       if(!data) throw Error();
@@ -253,11 +263,13 @@ function BatchWorkspace() {
     [...labelGroups.review].sort((a,b)=>Number(b.entry.id===priorityRow)-Number(a.entry.id===priorityRow)) : labelGroups[labelView];
   const scanStage=useMemo(()=>{
     if(!rawStage) return null;
-    return {...rawStage,...sheetSummary(rawStage.detections,rawStage.sheetId,rawStage.elapsed?allEntries:undefined)};
-  },[rawStage,allEntries]);
+    const page=rawStage.elapsed ? reports.find(p=>p.sheetId===rawStage.sheetId) ?? rawStage : rawStage;
+    return {...page,...sheetSummary(page.detections,page.sheetId,page.elapsed?allEntries:undefined)};
+  },[rawStage,allEntries,reports]);
   useEffect(()=>setExpandedStatus(null),[rawStage?.sheetId,rawStage?.elapsed]);
   useEffect(()=>{if(workStage!=="review") setFocusSheet("");},[workStage]);
   function reviewSheet(page:SheetScanStage){
+    watching.current=false;
     const first=sheetRows(allEntries,page.sheetId).find(e=>!e.confirmed);
     if(first){
       setSelectedId(first.recipeId ?? selectedId);
@@ -438,7 +450,7 @@ function BatchWorkspace() {
   }, [session?.user?.id]);
 
   useFocusEffect(useCallback(() => {
-    void loadRecipes();
+    if(!queueRunning.current) void loadRecipes();
     return () => { recipeLoadRequest.current++; };
   }, [loadRecipes]));
 
@@ -535,16 +547,17 @@ function BatchWorkspace() {
     if(guess>=0){
       const candidate=allEntries.find(e=>e.sheetId===page.sheetId && e.sheetOrder===guess+1);
       if(candidate){
-        setPriorityRow(candidate.id);setFocusSheet(page.sheetId);setSelectedId(candidate.recipeId ?? selectedId);setWorkStage("review");setLabelView("review");
+        watching.current=false;setPriorityRow(candidate.id);setFocusSheet(page.sheetId);setSelectedId(candidate.recipeId ?? selectedId);setWorkStage("review");setLabelView("review");
         setScanStage(null);setMessage("");return;
       }
     }
+    if(queueRunning.current){Alert.alert("Scanning remaining sheets","Try this unmarked area after the scan finishes.");return;}
     retryLock.current=true;
     setRetrying(true);
     try {
       const hit=await retryAt(page.uri,page.width,page.height,page.detections.filter(d=>!d.dismissed),x,y);
       if(!hit){Alert.alert("Already marked","Tap the bars of an unmarked sticker.");return;}
-      await recoverSticker(hit,owners,readStickerDetail);
+      await recoverSticker(hit,owners,(uri,digits,cancel)=>readStickerDetail(uri,digits,cancel,true));
       const mark=inspectRead(hit,owners,new Set(catalog.map(p=>String(p.item_code))),true);
       const order=page.detections.length+1;
       const entry=scanEntry(hit,mark,owners,selectedRecipe,{
@@ -560,9 +573,10 @@ function BatchWorkspace() {
       }
       // Keep scan numbers stable. Row positions include excluded labels so
       // adding a missing sticker cannot create a pair across a foreign PLU.
-      const detections=rawStage.detections.map(d=>d.column===hit.column && d.row>=hit.row ? {...d,row:d.row+1}:d);
+      const currentPage=reports.find(p=>p.sheetId===page.sheetId) ?? rawStage;
+      const detections=currentPage.detections.map(d=>d.column===hit.column && d.row>=hit.row ? {...d,row:d.row+1}:d);
       detections.push({...hit,...mark});
-      const updated={...rawStage,detections,total:order};
+      const updated={...currentPage,detections,total:order};
       setReports(current=>current.map(p=>p.sheetId===page.sheetId?updated:p));
       setScanStage(updated);setRemoved(null);
       if(!page.total) setEmptySheets(current=>current.filter(item=>item.id!==page.sheetId));
@@ -586,6 +600,7 @@ function BatchWorkspace() {
   }
 
   function removeSheet(page:SheetScanStage){
+    if(queueRunning.current)return;
     Alert.alert("Remove sheet "+page.photoNumber+"?","Removes all of its labels from this draft.",[
       {text:"Cancel",style:"cancel"},{text:"Remove",style:"destructive",onPress:()=>{
         const keep=reports.filter(r=>r.sheetId!==page.sheetId);
@@ -602,9 +617,10 @@ function BatchWorkspace() {
 
   function cancelScan(){
     if(retryLock.current) return;
-    if(scanStage?.elapsed){ setScanStage(null); return; }
-    stopScan.current=true;
-    setStopping(true);
+    watching.current=false;setScanStage(null);
+    if(queueRunning.current){
+      setWorkStage("review");setLabelView("review");setFocusSheet("");
+    }
   }
 
   async function processSheetAssets(assets: ImagePicker.ImagePickerAsset[]) {
@@ -612,9 +628,9 @@ function BatchWorkspace() {
       setSheetScanning(false);
       return;
     }
+    queueRunning.current=true;watching.current=true;completedCount.current=0;
     let report:SheetScanStage | undefined;
     try {
-      let id = nextId;
       const additions: LabelEntry[] = [];
       let imageBarcodeCount = 0;
       const rejected: string[] = [];
@@ -627,11 +643,11 @@ function BatchWorkspace() {
       let skipped=0;
       const scanSessionId = String(Date.now());
       for (let index = 0; index < assets.length; index++) {
+        if(stopScan.current){setMessage("Scan stopped · Completed sheets kept");return;}
         const asset = assets[index];
         const fingerprint=await photoKey(asset.uri);
         if(fingerprints.has(fingerprint)){skipped++;continue;}
         fingerprints.add(fingerprint);
-        setScanImageLayout({ width: 0, height: 0 });
         const start=Date.now();
         let stage:SheetScanStage={
           fingerprint,sheetId:"Sheet "+scanSessionId+"-"+(index+1),start,tile:0,checked:0,
@@ -641,10 +657,10 @@ function BatchWorkspace() {
         };
         const update=(change:Partial<SheetScanStage>)=>{
           stage={...stage,...change};
-          setScanStage(stage);
+          setLiveStage(stage);if(watching.current)setScanStage(stage);
         };
-        setScanStage(stage);
-        const detected = await scanAndCropSheetLabels(
+        setLiveStage(stage);if(watching.current)setScanStage(stage);
+        const detected = await scanTask(()=>scanAndCropSheetLabels(
           asset.uri, asset.width, asset.height,
           (progress: SheetScanProgress) => {
             if(progress.phase==="stickers"){
@@ -658,7 +674,7 @@ function BatchWorkspace() {
             } else if(progress.phase==="checked"){
               const mark=inspectRead(progress.label,owners,saved,true);
               update({checked:progress.label.scanOrder,activeBounds:null,
-                detections:stage.detections.map((item,i)=>i===progress.label.scanOrder-1 ? {...item,...mark}:item)});
+                detections:stage.detections.map((item,i)=>i===progress.label.scanOrder-1 ? {...item,barcode:progress.label.barcode,...mark}:item)});
             } else {
               update({activeBounds:progress.bounds,activeBarcode:progress.barcode,current:progress.current});
             }
@@ -666,7 +682,8 @@ function BatchWorkspace() {
           undefined,
           Number(asset.exif?.Orientation ?? 1),
           {
-            recover:label=>recoverSticker(label,owners,readStickerDetail,()=>stopScan.current),
+            visualRecovery:true,
+            recover:label=>recoverSticker(label,owners,(uri,digits,cancel)=>readStickerDetail(uri,digits,cancel,true),()=>stopScan.current),
             checkStickers:ok=>update({stickerCheckFailed:!ok}),
             cancelled:()=>stopScan.current,
             tile:tile=>update({tile}),
@@ -680,30 +697,31 @@ function BatchWorkspace() {
               return !("error" in result) && verifiedReading(barcode,result.recipe,text);
             }
           }
-        );
+        ));
         if(stopScan.current) { setMessage("Scan stopped · Completed sheets kept"); return; }
         const elapsed=((Date.now()-start)/1000).toFixed(1);
-        completed.push({...stage,elapsed,activeBounds:null,activeBarcode:""});
+        completed.push({...stage,elapsed,activeBounds:null,activeBarcode:""});completedCount.current=completed.length;
         imageBarcodeCount += detected.length;
         const sheetId=stage.sheetId;
+        const newEntries:LabelEntry[]=[];const newExcluded:string[]=[];
         for (const item of detected) {
           const mark=stage.detections[item.scanOrder-1];
           const entry=scanEntry(item,mark,owners,selectedRecipe,{
-            id:String(id++),sheetId,sheetColumn:item.column,sheetRow:item.row,
+            id:sheetId+"-"+item.scanOrder,sheetId,sheetColumn:item.column,sheetRow:item.row,
             sheetY:item.bounds.y + item.bounds.height / 2,sheetOrder:item.scanOrder
           });
-          if(entry) additions.push(entry);
-          else rejected.push(`Sheet ${stage.photoNumber} · #${item.scanOrder} · ${item.barcode || "Unreadable"} · ${mark.reason}`);
+          if(entry) newEntries.push(entry);
+          else newExcluded.push(`Sheet ${stage.photoNumber} · #${item.scanOrder} · ${item.barcode || "Unreadable"} · ${mark.reason}`);
         }
-        // Commit each finished sheet before scanning the next one.
-        const pages=[...reports,...completed];
-        const numbered=pages.map(p=>({...p,photoTotal:pages.length}));
-        setReports(numbered);
-        report=numbered.slice(reports.length).find(page=>!page.total || page.detections.some(d=>d.state!=="verified")) ?? numbered[numbered.length-1];
+        // Append only this completed sheet. Reviews made while scanning
+        // must never be overwritten by the queue's original snapshot.
+        additions.push(...newEntries);rejected.push(...newExcluded);
+        const done=completed[completed.length-1];
+        setReports(current=>[...current,done].map((p,i,all)=>({...p,photoNumber:i+1,photoTotal:all.length})));
+        report=completed.find(p=>!p.total || p.detections.some(d=>d.state!=="verified")) ?? done;
         if(!detected.length) setEmptySheets(current=>current.concat({id:sheetId,number:stage.photoNumber}));
-        setExcluded([...excluded,...rejected]);
-        setEntries([...allEntries,...additions]);
-        setNextId(id);
+        setExcluded(current=>current.concat(newExcluded));
+        setEntries(current=>current.concat(newEntries));
         setSavedPaperId(null);
       }
       if(skipped) Alert.alert("Duplicate photos skipped",skipped+" already scanned in this batch.");
@@ -714,23 +732,24 @@ function BatchWorkspace() {
           : "No EAN-13 barcodes were detected in the selected photos. Try rotating or cropping the images, then scan again.");
         return;
       }
-      setSelectedId((additions.find(item => !item.confirmed) ?? additions[0]).recipeId ?? selectedId);
-
-      setLabelView(additions.some(item => !item.confirmed) ? "review" : "confirmed");
-      setNextId(id);
+      if(watching.current){
+        setSelectedId((additions.find(item => !item.confirmed) ?? additions[0]).recipeId ?? selectedId);
+        setLabelView(additions.some(item => !item.confirmed) ? "review" : "confirmed");
+      }
       setSavedPaperId(null);
       const needsEditing = additions.filter(item => !item.confirmed).length;
-      setMessage(additions.length + " labels · " + needsEditing + " to review · " + rejected.length + " excluded");
+      setMessage(watching.current ? additions.length + " labels · " + needsEditing + " to review · " + rejected.length + " excluded" : completed.length + " sheets scanned");
     } catch (error) {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
     } finally {
-      setSheetScanning(false);
-      setScanStage(report ?? null);
+      queueRunning.current=false;setLiveStage(null);setSheetScanning(false);setStopping(false);
+      if(watching.current)setScanStage(report?{...report,photoTotal:reports.length+completedCount.current}:null);
+      watching.current=false;
     }
   }
 
   async function scanSheetPhoto(source: "camera" | "library") {
-    if (!selectedRecipe || sheetScanning) return;
+    if (!selectedRecipe || sheetScanning || retryLock.current) return;
     if (editingId) {
       Alert.alert("Finish label correction", "Save or cancel the current label correction before scanning a sheet.");
       return;
@@ -746,7 +765,7 @@ function BatchWorkspace() {
           Alert.alert("Camera permission needed", "Allow camera access to photograph a production sheet.");
           return;
         }
-        result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: true });
+        setGuided(true);return;
       } else {
         result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: true,
@@ -778,6 +797,7 @@ function BatchWorkspace() {
   }
 
   function startProduction() {
+    if(queueRunning.current)return;
     setDraftId("");setRemoved(null);setAccepted("");setOffline([]);
     setEntries([]); setEmptySheets([]); setNextId(1); setExcluded([]); setSavedPaperId(null);
     setReports([]); setMessage(""); resetLabelFields(); setWorkStage("details");
@@ -932,6 +952,7 @@ function BatchWorkspace() {
   }
 
   function clearPaper() {
+    if(queueRunning.current)return;
     Alert.alert("Clear this entire batch?", "This clears labels for every selected recipe. Saved papers stay in your account.", [
       { text: "Cancel", style: "cancel" },
       { text: "Clear", style: "destructive", onPress: () => {
@@ -952,7 +973,7 @@ function BatchWorkspace() {
     : {errors:[],warnings:[]},[workStage,groups,reports,paperDate,today,archive]);
   const warnings=[...audit.warnings,...(auditStatus==="failed"?["Previous papers unavailable · check duplicates manually"]:[])];
   const auditKey=warnings.length?JSON.stringify([warnings,paperDate,allEntries.map(e=>[e.id,e.barcode,e.weight,e.unit,e.confirmed])]):"";
-  const canFinalize = workStage==="summary" && loaded && auditStatus!=="loading" && !audit.errors.length &&
+  const canFinalize = !sheetScanning && workStage==="summary" && loaded && auditStatus!=="loading" && !audit.errors.length &&
     (!warnings.length || accepted===auditKey) && available && !emptySheets.length && !excluded.length && papers.length > 0 &&
     papers.every(group => group.ready) &&
     papers.reduce((count, group) => count + group.entries.length, 0) === allEntries.length;
@@ -1021,6 +1042,18 @@ function BatchWorkspace() {
           </Pressable>}
         </View>
         <View style={styles.mastheadRule} />
+        {liveStage && <View style={[styles.notice,{gap:8}]}>
+          <Text style={styles.noticeTitle}>{stopping?"Stopping after current operation":"Scanning sheet "+liveStage.photoNumber+" / "+liveStage.photoTotal}</Text>
+          <View style={styles.sheetTools}>
+            <Pressable style={[styles.historyButton,{flex:1,marginTop:0}]} onPress={()=>{watching.current=true;setScanStage(liveStage);}}>
+              <Text style={styles.historyButtonText}>View scan</Text>
+            </Pressable>
+            {!!reports.length && <Pressable style={styles.historyButton} onPress={()=>{watching.current=false;setScanStage(reports[reports.length-1]);}}><Text style={styles.historyButtonText}>Completed ({reports.length})</Text></Pressable>}
+            <Pressable style={styles.historyButton} disabled={stopping} onPress={()=>{stopScan.current=true;setStopping(true);}}>
+              <Text style={styles.historyButtonText}>Stop</Text>
+            </Pressable>
+          </View>
+        </View>}
 
         {!configured ? (
           <View style={styles.notice}>
@@ -1176,7 +1209,7 @@ function BatchWorkspace() {
                 <Text style={styles.recipeName}>{paperDate} · {allEntries.length} labels</Text>
                 {allEntries.map(e=><Text key={e.id} style={styles.recipeMeta}>{e.barcode || "Check sticker"} · {e.weight || "—"} kg · {e.confirmed?"Confirmed":"Review"}</Text>)}
                 <Pressable onPress={() => void loadRecipes()} style={styles.primaryButton}><Ionicons name="refresh" size={18} color="#fff" /><Text style={styles.primaryText}>Refresh active prices</Text></Pressable>
-                <Pressable onPress={() => setProductionStep("recipe")} style={styles.historyButton}><Text style={styles.historyButtonText}>Choose another recipe</Text></Pressable>
+                <Pressable disabled={sheetScanning} onPress={() => setProductionStep("recipe")} style={styles.historyButton}><Text style={styles.historyButtonText}>Choose another recipe</Text></Pressable>
               </View>
             )}
             {productionStep === "work" && !loading && selectedRecipe && !savingPaper && (
@@ -1191,7 +1224,7 @@ function BatchWorkspace() {
                     <View style={{flex:1}}><Text style={styles.sectionTitle}>Batch</Text>
                       {!savedPaperId && <Text style={[styles.recipeMeta,localStatus.includes("failed") && {color:colors.danger}]}>{localStatus}</Text>}
                     </View>
-                    <Pressable onPress={() => { setProductionStep("recipe"); }} accessibilityRole="button" accessibilityLabel="Change selected recipe">
+                    <Pressable disabled={sheetScanning} onPress={() => { setProductionStep("recipe"); }} accessibilityRole="button" accessibilityLabel="Change selected recipe">
                       <Text style={styles.historyButtonText}>Batches</Text>
                     </Pressable>
                   </View>
@@ -1354,7 +1387,7 @@ function BatchWorkspace() {
                     <Text style={styles.sectionTitle}>{focusedReport?"Sheet "+focusedReport.photoNumber:"Labels"}</Text>
                     {focusedReport ? <Pressable style={{paddingVertical:10}} onPress={()=>{setFocusSheet("");setLabelView(reviewTab(entries));}}>
                       <Text style={styles.historyButtonText}>All labels</Text>
-                    </Pressable> : <Pressable onPress={clearPaper}><Text style={styles.clearText}>Clear batch</Text></Pressable>}
+                    </Pressable> : <Pressable disabled={sheetScanning} onPress={clearPaper}><Text style={styles.clearText}>Clear batch</Text></Pressable>}
                   </View>
                   {removed && <Pressable style={styles.historyButton} onPress={()=>{
                     const {entry,index}=removed;
@@ -1410,6 +1443,8 @@ function BatchWorkspace() {
         </View>
       )}
 
+      {guided && <GuidedCamera cancel={()=>{setGuided(false);setSheetScanning(false);}}
+        accept={photo=>{setGuided(false);setPhotoEditorAssets([photo]);}}/>}
       {photoEditorAssets.length > 0 && <SheetEditor photos={photoEditorAssets} cancel={cancelPhotoEditing}
         scan={photos => { setPhotoEditorAssets([]); void processSheetAssets(photos); }} />}
 
@@ -1420,7 +1455,7 @@ function BatchWorkspace() {
             {scanStage && (scanStage.elapsed ?
               <Text style={styles.sheetScanSubtitle}>Scanned · {scanStage.elapsed}s</Text> :
               stopping?<Text style={styles.sheetScanSubtitle}>Cancelling…</Text>:<SheetClock start={scanStage.start}/>)}
-            <Pressable accessibilityLabel={scanStage?.elapsed?"Close results":"Cancel scan"} style={{padding:10,marginLeft:10}} onPress={cancelScan}>
+            <Pressable accessibilityLabel={scanStage?.elapsed?"Close results":"Scan in background"} style={{padding:10,marginLeft:10}} onPress={cancelScan}>
               <Ionicons name="close" size={27} color="#fff" />
             </Pressable>
           </View>
@@ -1429,8 +1464,9 @@ function BatchWorkspace() {
               <View
                 key={scanStage.uri+scanStage.photoNumber}
                 style={[styles.sheetImageFrame, { aspectRatio: scanStage.width / scanStage.height }]}
-                onLayout={event => setScanImageLayout({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}
               >
+              <ZoomSurface key={scanStage.sheetId} enabled={!!scanStage.elapsed}
+                onLayout={setScanImageLayout} onTap={!savedPaperId && !retrying?(x,y)=>void recoverTap(x,y):undefined}>
                 <Image source={{ uri: scanStage.uri }} style={StyleSheet.absoluteFillObject} resizeMode="contain" />
                 {scanImageLayout.width > 0 && scanImageLayout.height > 0 && scanStage.detections.map((detection, index) => {
                   if(detection.dismissed) return null;
@@ -1463,10 +1499,8 @@ function BatchWorkspace() {
                     </Animated.View>
                   );
                 })}
-                {!!scanStage.elapsed && !savedPaperId && <Pressable style={StyleSheet.absoluteFill}
-                  disabled={retrying} accessibilityLabel="Retry an unmarked barcode"
-                  onPress={e=>void recoverTap(e.nativeEvent.locationX,e.nativeEvent.locationY)}/>}
                 {!scanStage.elapsed && !scanStage.total && <Animated.View style={[styles.sheetScanLaser,{opacity:sheetMaskAnim,transform:[{translateY:sheetLaserY}]}]}/>}
+              </ZoomSurface>
               </View>
               <View style={styles.legend}>
                 {counters.map(state=>{
@@ -1494,16 +1528,16 @@ function BatchWorkspace() {
                 {scanStage.stickerCheckFailed && <Text style={{color:"#FFD052"}}>Sticker check unavailable · inspect sheet</Text>}
                 <View style={styles.sheetTools}>
                   {scanStage.photoTotal>1 && <Pressable accessibilityLabel="Previous sheet" disabled={retrying || scanStage.photoNumber===1}
-                    style={styles.reportButton} onPress={()=>setScanStage(reports[scanStage.photoNumber-2])}>
+                    style={styles.reportButton} onPress={()=>(watching.current=false,setScanStage(reports[scanStage.photoNumber-2]))}>
                     <Ionicons name="chevron-back" size={20} color={scanStage.photoNumber===1?"#687689":"white"}/>
                   </Pressable>}
-                  <Text style={styles.sheetHint} numberOfLines={2} adjustsFontSizeToFit>{retrying?"Checking sticker…":!scanStage.total?"No barcodes found":
+                  <Text style={styles.sheetHint} numberOfLines={2} adjustsFontSizeToFit>{retrying?"Checking sticker…":sheetScanning?"Scanning remaining sheets":!scanStage.total?"No barcodes found":
                     savedPaperId?"Scan results":scanStage.counts.possible?"Tap an orange sticker to fix it":"Tap an unmarked barcode to retry"}</Text>
-                  {scanStage.photoTotal>1 && <Pressable accessibilityLabel="Next sheet" disabled={retrying || scanStage.photoNumber===scanStage.photoTotal}
-                    style={styles.reportButton} onPress={()=>setScanStage(reports[scanStage.photoNumber])}>
-                    <Ionicons name="chevron-forward" size={20} color={scanStage.photoNumber===scanStage.photoTotal?"#687689":"white"}/>
+                  {scanStage.photoTotal>1 && <Pressable accessibilityLabel="Next sheet" disabled={retrying || scanStage.photoNumber>=reports.length}
+                    style={styles.reportButton} onPress={()=>(watching.current=false,setScanStage(reports[scanStage.photoNumber]))}>
+                    <Ionicons name="chevron-forward" size={20} color={scanStage.photoNumber>=reports.length?"#687689":"white"}/>
                   </Pressable>}
-                  {!savedPaperId && <Pressable accessibilityLabel="Remove this sheet" disabled={retrying} style={styles.reportButton} onPress={()=>removeSheet(scanStage)}>
+                  {!savedPaperId && <Pressable accessibilityLabel="Remove this sheet" disabled={retrying || sheetScanning} style={styles.reportButton} onPress={()=>removeSheet(scanStage)}>
                     <Ionicons name="trash-outline" color="#FF919B" size={19}/>
                   </Pressable>}
                 </View>
@@ -1517,6 +1551,10 @@ function BatchWorkspace() {
                 <View style={styles.sheetScanProgressTrack} accessibilityRole="progressbar">
                   <View style={[styles.sheetScanProgressFill,{width:`${scanStage.total ? 25+75*scanStage.checked/scanStage.total : 25*scanStage.tile/9}%`}]}/>
                 </View>
+                <Pressable style={[styles.reviewSheet,{marginTop:9}]} onPress={cancelScan}>
+                  <Text style={{color:"white",fontWeight:"700"}}>{reports.length?"Review completed sheets":"Continue in background"}</Text>
+                </Pressable>
+                <Pressable disabled={stopping} onPress={()=>{stopScan.current=true;setStopping(true);}} style={{padding:10}}><Text style={{color:"#FF919B",fontWeight:"700"}}>{stopping?"Stopping…":"Stop scan"}</Text></Pressable>
               </>}
             </View>
           )}

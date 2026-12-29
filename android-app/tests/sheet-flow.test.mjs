@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import {encode} from "fast-png";
 import { adjust, fit, grip, pixels } from "../lib/crop-frame.ts";
 import { learningPriceVerifier } from "../lib/barcode-learning-core.ts";
 
@@ -17,11 +18,11 @@ test("corners and edges clamp; center moves without changing the crop",()=>{
 });
 
 const stubs={
-  "expo-file-system":"export class File {delete(){}}",
+  "expo-file-system":"export class File {constructor(uri){this.uri=uri} delete(){} async bytes(){return globalThis.fixture.png}}",
   "@react-native-ml-kit/barcode-scanning":"export default {scan:uri=>globalThis.fixture.scan(uri)}",
   "@react-native-ml-kit/text-recognition":"export default {recognize:()=>globalThis.fixture.read()}",
   "expo-image-manipulator":`
-    export const SaveFormat={JPEG:'jpeg'};
+    export const SaveFormat={JPEG:'jpeg',PNG:'png'};
     export const ImageManipulator={manipulate:()=>globalThis.fixture.context()};
     export const manipulateAsync=async (uri,[action])=>{
       if(action?.crop && globalThis.fixture.failCrop) throw new Error("crop failed");
@@ -33,7 +34,7 @@ const stubs={
 };
 const hooks=registerHooks({resolve(spec,ctx,next){
   if(stubs[spec]) return {shortCircuit:true,url:"data:text/javascript,"+encodeURIComponent(stubs[spec])};
-  return next(["./sticker-fields","./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
+  return next(["./sheet-vision","./vision-photo","./sticker-fields","./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
 }});
 const {scanAndCropSheetLabels,recoveryWindows,retryAt,rescanLabel}=await import("../lib/barcode-sheet.ts");
 const {verifiedReading}=await import("../lib/production-core.ts");
@@ -54,10 +55,10 @@ test("barcode alone or contradictory sticker cannot short circuit OCR",()=>{
   assert.equal(verifiedReading(barcode,recipe,good),true);
 });
 
-async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recover,scan,progress,failCrop=false}={}) {
+async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recover,scan,progress,failCrop=false,visual=false,png,checkStickers}={}) {
   let reads=0,tiles=0,releases=0;
   globalThis.fixture={
-    failCrop,scan:scan ?? (uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : []),
+    png,failCrop,scan:scan ?? (uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : []),
     read:()=>{reads++;return {text:typeof text==="function"?text(reads):text}},
     context:()=>{
       let width=1200,height=1600,scaled=false,region;
@@ -71,7 +72,7 @@ async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recov
   };
   try {
     const labels=await scanAndCropSheetLabels("sheet",1200,1600,progress,undefined,1,{
-      recover,skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:typeof include==="function"?include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
+      visualRecovery:visual,checkStickers,recover,skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:typeof include==="function"?include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
     });
     return {labels,reads,tiles,releases};
   } finally {delete globalThis.fixture}
@@ -466,7 +467,7 @@ test("single sticker rescan retries angled bars and retains OCR fields",async()=
   let tries=0;
   globalThis.fixture={scan:()=>++tries===3?[box(50,ean)]:[],read:()=>({text:"0.735 4.500 3.310"})};
   try{
-    const hit=await rescanLabel("crop");
+    const hit=await rescanLabel("crop",false);
     assert.equal(hit.scanned,ean);
     assert.equal(hit.barcode,ean);
     assert.equal(tries,3);
@@ -476,10 +477,24 @@ test("single sticker rescan retries angled bars and retains OCR fields",async()=
 test("rescan falls back to printed EAN and blocks a close-up containing two different codes",async()=>{
   globalThis.fixture={scan:()=>[],read:()=>({text:digits})};
   try{
-    assert.equal((await rescanLabel("crop")).barcode,ean);
+    assert.equal((await rescanLabel("crop",false)).barcode,ean);
     globalThis.fixture.scan=()=>[box(40,example)];
-    const conflict=await rescanLabel("crop");
+    const conflict=await rescanLabel("crop",false);
     assert.ok(conflict.conflict);
     assert.equal(conflict.barcode,"");
   }finally{delete globalThis.fixture;}
+});
+
+ test("a physical sticker with no readable barcode and no OCR remains in review",async()=>{
+  const width=400,height=300,data=new Uint8Array(width*height*3).fill(200);
+  for(const left of [60,150])for(let y=70;y<110;y++)for(let x=left;x<left+40;x++)data.set([80,120,20],(y*width+x)*3);
+  const png=encode({width,height,data,channels:3});
+  const checks=[];
+  const result=await run("",{scan:()=>[],visual:true,png,checkStickers:ok=>checks.push(ok)});
+  assert.deepEqual(checks,[true]);
+  assert.equal(result.labels.length,1);
+  assert.equal(result.labels[0].possible,true);
+  assert.equal(result.labels[0].barcode,"");
+  assert.ok(result.labels[0].photoUri);
+  assert.equal(inspectRead(result.labels[0],owners,saved,true).state,"possible");
 });
