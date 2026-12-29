@@ -1,3 +1,4 @@
+import { printedEans } from "./smart-scan";
 import { validLearningBarcode } from "./barcode-learning-core";
 import { routeLabel } from "./production-batch";
 import { inferOcrValues, type LabelEntry, type ProductionRecipe } from "./production-core";
@@ -11,7 +12,7 @@ export const scanColors = {
 } as const;
 export type ScanState = keyof typeof scanColors;
 export type ScanMark = {state:ScanState; reason:string};
-type Read = {possible?:boolean;barcode:string; unsupported?:boolean; issue?:string; photoUri?:string; ocrText?:string};
+type Read = {smartText?:string;possible?:boolean;barcode:string; unsupported?:boolean; issue?:string; photoUri?:string; ocrText?:string};
 
 export function inspectRead(read:Read,owners:Map<string,ProductionRecipe>,saved:Set<string>,finished:boolean):ScanMark {
   if(read.possible) return {state:"possible",reason:"Possible sticker · check in Review"};
@@ -23,6 +24,8 @@ export function inspectRead(read:Read,owners:Map<string,ProductionRecipe>,saved:
     return {state:"excluded",reason:known?"Outside selected recipes":"Not in Products"};
   }
   if(read.issue) return {state:"review",reason:read.issue};
+  if(printedEans([read.smartText,read.ocrText].join("\n")).some(code=>code!==read.barcode))
+    return {state:"review",reason:"Conflicting reads · check barcode"};
   if(!finished) return {state:"reading",reason:"Reading label"};
   if(!read.photoUri) return {state:"review",reason:"Sticker crop failed · check label"};
   const values=inferOcrValues(read.barcode,result.recipe,read.ocrText || "");
@@ -43,8 +46,8 @@ export function scanEntry(read:Read, mark:ScanMark, owners:Map<string,Production
   return {
     ...position, recipeId:recipe.id, fromPhoto:true, barcode:read.barcode,
     weight:values.weight, unit:values.unit, printed:values.printed, matchedProfileId:values.profileId || undefined,
-    ocrText:read.ocrText, photoUri:read.photoUri, confirmed, autoConfirmed:confirmed,
-    reviewReason:confirmed ? undefined : read.issue || values.reason || mark.reason,
+    smartText:read.smartText, ocrText:read.ocrText, photoUri:read.photoUri, confirmed, autoConfirmed:confirmed,
+    reviewReason:confirmed ? undefined : read.issue || (mark.reason.startsWith("Conflicting reads") ? mark.reason : values.reason || mark.reason),
     kind:recipe.issue?.code===read.barcode.slice(2,6) ? "input" : "normal"
   };
 }

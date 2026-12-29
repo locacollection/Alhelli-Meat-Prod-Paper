@@ -1,3 +1,4 @@
+import { printedEans } from "./smart-scan";
 import { validLearningBarcode } from "./barcode-learning-core";
 import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
 import TextRecognition from "@react-native-ml-kit/text-recognition";
@@ -6,8 +7,8 @@ import { createSheetRotationCache, type SheetQuarterTurn } from "./sheet-rotatio
 
 type Bounds = { x: number; y: number; width: number; height: number };
 type DetectedBarcode = { format: number; value?: string | null; rawValue?: string | null; boundingBox?: Bounds | null };
-type Located = {possible?:boolean;barcode:string; bounds:Bounds; issue?:string; unsupported?:boolean};
-export type CroppedSheetLabel = { possible?:boolean; unsupported?:boolean; issue?:string; barcode: string; photoUri: string; ocrText: string; bounds: Bounds; column: number; row: number; scanOrder: number };
+type Located = {smartText?:string;possible?:boolean;barcode:string; bounds:Bounds; issue?:string; unsupported?:boolean};
+export type CroppedSheetLabel = { smartText?:string;possible?:boolean; unsupported?:boolean; issue?:string; barcode: string; photoUri: string; ocrText: string; bounds: Bounds; column: number; row: number; scanOrder: number };
 export type SheetBarcodeBounds = Bounds;
 export type SheetScanProgress =
   | { phase: "detected"; detections: Array<Located & {column:number;row:number}>; width:number; height:number; uri:string }
@@ -146,6 +147,13 @@ export function stickerCandidates(lines:PrintedLine[],known:Bounds[],width:numbe
   for(const {text,frame:f} of lines){
     if(!f || !(f.width>0 && f.height>0)) continue;
     const word=text.toUpperCase().replace(/[^A-Z0-9]/g,"");
+    // Printed digits often survive glare on the bars even when headers fade.
+    if(printedEans(text).length===1){
+      const size=typical || f.width;
+      if(size>=16 && f.width>=size*.55 && f.width<=size*1.65 && f.height<size*.45)
+        anchors.push({x:f.left+f.width/2,y:Math.max(size*.2,f.top-size*.14),size,rank:-1});
+      continue;
+    }
     const brand=/^(ALHELL[I1L]|SUPERMARKET)$/.test(word);
     const weight=/^WE[I1]GHT$/.test(word);
     const total=word==="TOTALPRICE";
@@ -179,7 +187,7 @@ async function locateStickers(uri:string,width:number,height:number,known:Bounds
     }
   }
   if(!lines.length) throw Error("No readable sticker captions");
-  return stickerCandidates(lines,known,width,height);
+  return {lines,candidates:stickerCandidates(lines,known,width,height)};
 }
 
 /** Scans the full image and nine overlapping tiles, maps tile coordinates back to the sheet,
@@ -307,8 +315,24 @@ export async function scanAndCropSheetLabels(
   if(options?.checkStickers && !options.cancelled()){
     onProgress?.({phase:"stickers"});
     try {
-      const candidates=await locateStickers(scanUri,imageWidth,imageHeight,geometryDetections.map(d=>d.bounds));
+      const {lines,candidates}=await locateStickers(scanUri,imageWidth,imageHeight,geometryDetections.map(d=>d.bounds));
       for(const bounds of candidates) geometryDetections.push({bounds,barcode:"",possible:true,issue:"Possible missed sticker · enter barcode or remove"});
+      // Assign observations only inside this sticker's local crop. Do not
+      // append them to the OCR used for automatic confirmation.
+      const boxes=geometryDetections.map(d=>d.bounds);
+      const regions=geometryDetections.map(d=>({
+        d,crop:labelCropRegion(imageWidth,imageHeight,d.bounds,boxes),local:new Set<string>()
+      }));
+      for(const {frame:f,text} of lines){
+        if(!f || !(printedEans(text).length || /\d[.,]\d{3}/.test(text))) continue;
+        const y=f.top+f.height/2;
+        const matches=regions.filter(({crop})=>f.left>=crop.originX && f.left+f.width<=crop.originX+crop.width &&
+          y>=crop.originY && y<=crop.originY+crop.height);
+        if(matches.length===1) matches[0].local.add(text);
+      }
+      for(const {d,local} of regions){
+        if(!d.unsupported && d.bounds.height<=d.bounds.width) d.smartText=[...local].join("\n");
+      }
       options.checkStickers(true);
     } catch { options.checkStickers(false); }
   }
@@ -490,4 +514,25 @@ export async function retryAt(uri:string,width:number,height:number,items:Positi
   const photo=await ImageManipulator.manipulateAsync(uri,[{crop}],{compress:1,format:ImageManipulator.SaveFormat.JPEG});
   return {...insertionPosition(items,bounds),bounds,barcode:found?.barcode ?? "",photoUri:photo.uri,
     issue:found?"Check recovered barcode":"Enter the printed barcode"};
+}
+
+
+// Extra recognition is user-triggered, keeping the normal fast path intact.
+export async function readStickerDetail(uri:string){
+  const enlarged=await ImageManipulator.manipulateAsync(uri,[{resize:{width:1700}}],
+    {compress:1,format:ImageManipulator.SaveFormat.PNG});
+  const result=await TextRecognition.recognize(enlarged.uri);
+  const text=[result.text];
+  for(const block of result.blocks ?? []) for(const line of block.lines){
+    if(printedEans(line.text).length) text.push(line.text);
+  }
+  if(!printedEans(text.join("\n")).length){
+    // Isolate the printed numbers below the bars from the total beside them.
+    const strip=await ImageManipulator.manipulateAsync(enlarged.uri,[{crop:{
+      originX:0,originY:Math.floor(enlarged.height*.61),width:Math.floor(enlarged.width*.57),
+      height:Math.floor(enlarged.height*.39)}}],{format:ImageManipulator.SaveFormat.PNG});
+    const digits=await TextRecognition.recognize(strip.uri);
+    text.push(...printedEans(digits.text || ""));
+  }
+  return text.join("\n");
 }

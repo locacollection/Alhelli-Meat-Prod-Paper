@@ -1,4 +1,6 @@
-import { useState } from "react";
+import {suggestSticker,type Suggestion} from "../lib/smart-scan";
+import {readStickerDetail} from "../lib/barcode-sheet";
+import { useState,useMemo } from "react";
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { screenStyles, useAppearance } from "../providers/appearance";
@@ -32,9 +34,10 @@ export function IssuePanel({errors,open}:{errors:string[];open:()=>void}) {
 
 type CardProps = {
   entry:LabelEntry; recipe:ProductionRecipe; number:number;
+  owners:Map<string,ProductionRecipe>; apply:(idea:Suggestion)=>void;
   correct:(raw:string)=>void; edit:()=>void; confirm:()=>void; remove:()=>void;
 };
-export function ReviewCard({entry,recipe,number,correct,edit,confirm,remove}:CardProps) {
+export function ReviewCard({owners,apply,entry,recipe,number,correct,edit,confirm,remove}:CardProps) {
   const {mode,colors}=useAppearance();
   const s=styles(mode);
   const [large,setLarge]=useState(false);
@@ -43,6 +46,20 @@ export function ReviewCard({entry,recipe,number,correct,edit,confirm,remove}:Car
   const invalid="error" in decodeBarcode(entry.barcode,recipe);
   const possible=entry.reviewReason?.startsWith("Possible missed");
   const conflict=entry.reviewReason?.startsWith("Conflicting reads");
+  const [busy,setBusy]=useState(false);
+  const [extra,setExtra]=useState("");
+  const [hint,setHint]=useState("");
+  const idea=useMemo(()=>suggestSticker(entry,owners,extra),[entry,owners,extra]);
+  async function inspect(){
+    if(!entry.photoUri || busy) return;
+    setBusy(true);setHint("");
+    try{
+      const text=await readStickerDetail(entry.photoUri);
+      setExtra(text);
+      if(!suggestSticker(entry,owners,text)) setHint("No unique match. Check the sticker manually.");
+    }catch{setHint("Couldn’t read this photo. Try a closer shot.");}
+    finally{setBusy(false);}
+  }
   const check=verifyProductionLabel(entry,recipe);
   const code=entry.barcode.slice(2,6);
   const product=recipe.issue?.code===code ? recipe.issue : recipe.outputs.find(p=>p.code===code);
@@ -85,6 +102,22 @@ export function ReviewCard({entry,recipe,number,correct,edit,confirm,remove}:Car
       </View>
       {details && <Text style={s.detail}>{warning}</Text>}
     </Pressable>}
+    {!entry.confirmed && !entry.manualEvidence && !!entry.photoUri && <View style={s.assist}>
+      <View style={s.row}>
+        <Ionicons name="sparkles" size={16} color={colors.brand}/>
+        <Text style={[s.link,{flex:1}]}>Smart AI</Text>
+        {idea ? <Pressable accessibilityRole="button" style={s.edit} onPress={()=>apply(idea)}>
+          <Text style={s.link}>Use suggestion</Text>
+        </Pressable> : <Pressable accessibilityRole="button" disabled={busy} style={s.edit} onPress={()=>void inspect()}>
+          <Text style={s.link}>{busy?"Reading…":"Read sticker"}</Text>
+        </Pressable>}
+      </View>
+      {idea ? <>
+        <Text style={s.heading}>{idea.product}</Text>
+        <Text style={s.detail}>{idea.barcode} · {idea.evidence}</Text>
+        <Text style={[s.value,{marginTop:5}]}>{idea.weight} kg × {idea.unit} BD/kg · {idea.printed} BD</Text>
+      </> : !!hint && <Text style={s.detail}>{hint}</Text>}
+    </View>}
     {(invalid || conflict) && <View style={s.row}>
       <TextInput accessibilityLabel="Correct barcode" value={raw} onChangeText={setRaw}
         keyboardType="number-pad" maxLength={13} placeholder="13-digit barcode" placeholderTextColor={colors.muted}
@@ -115,6 +148,7 @@ const styles=screenStyles(({colors,radius})=>StyleSheet.create({
   values:{justifyContent:"space-between",gap:5},
   caption:{color:colors.muted,fontSize:11,lineHeight:15},
   value:{fontSize:15,fontWeight:"800",color:colors.ink,fontVariant:["tabular-nums"],lineHeight:19},
+  assist:{borderRadius:radius.sm,backgroundColor:colors.blueSoft,paddingHorizontal:10,paddingBottom:8,marginVertical:5},
   warning:{paddingHorizontal:8,paddingVertical:9,backgroundColor:colors.amberSoft,borderRadius:radius.sm,marginBottom:4},
   reason:{color:colors.amber,fontWeight:"700",fontSize:12,lineHeight:17},
   link:{color:colors.brand,fontSize:13,fontWeight:"700"},

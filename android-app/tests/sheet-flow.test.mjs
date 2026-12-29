@@ -32,13 +32,15 @@ const stubs={
 };
 const hooks=registerHooks({resolve(spec,ctx,next){
   if(stubs[spec]) return {shortCircuit:true,url:"data:text/javascript,"+encodeURIComponent(stubs[spec])};
-  return next(["./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
+  return next(["./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
 }});
 const {scanAndCropSheetLabels,recoveryWindows,retryAt}=await import("../lib/barcode-sheet.ts");
 const {verifiedReading}=await import("../lib/production-core.ts");
 const {groupPapers}=await import("../lib/production-batch.ts");
 const {numberLabels}=await import("../lib/review-display.ts");
 const {inspectRead,scanEntry}=await import("../lib/scan-status.ts");
+const {suggestSticker,applySuggestion,printedEans}=await import("../lib/smart-scan.ts");
+const {readStickerDetail}=await import("../lib/barcode-sheet.ts");
 hooks.deregister();
 
 const raw="966777"+learningPriceVerifier(3500)+"03500";
@@ -334,5 +336,70 @@ test("independent sticker pass finds printed branding with no barcode and collap
     assert.equal(entry.confirmed,false);
     assert.equal(numberLabels([entry]).review.length,1);
     assert.equal(entry.weight,"");
+  }finally{delete globalThis.fixture;}
+});
+
+const ean="9667801033104", digits="9 667801 033104";
+const rate={id:"minced",unitPriceFils:4500,weightStepGrams:5,roundingFils:5,barcodePrefix:"966780",patternMode:"price5_verified"};
+const beef={id:"beef",issue:{code:"6777"},outputs:[{code:"6780",name:"Pakistani Beef Minced"}],priceVersions:{"6780":[rate]}};
+const selected=new Map([["6780",beef]]);
+const missed={id:"missed",barcode:"",smartText:digits+"\n0.735\n4.500\n3.310",sheetColumn:3,sheetRow:4,fromPhoto:true,photoUri:"photo"};
+test("Smart AI restores a missed sticker only after explicit review",()=>{
+  const idea=suggestSticker(missed,selected);
+  assert.equal(idea.barcode,ean);
+  assert.equal(idea.weight,"0.735");
+  const entry=applySuggestion(missed,idea,selected);
+  assert.equal(entry.sheetColumn,3);
+  assert.equal(entry.sheetRow,4);
+  assert.equal(entry.autoConfirmed,false);
+  assert.equal(entry.confirmed,false);
+  assert.equal(groupPapers([beef],[entry])[0].totals.finishedGrams,0);
+  const [done]=groupPapers([beef],[{...entry,confirmed:true}]);
+  assert.ok(done.ready);
+  assert.equal(done.totals.finishedGrams,735);
+  assert.equal(done.totals.issueGrams,735);
+  assert.equal(done.totals.finishedValueFils,3310);
+});
+test("Smart AI rejects insufficient, conflicting, foreign and stale evidence",()=>{
+  assert.deepEqual(printedEans(digits+"5\n9667801033103"),[]);
+  for(const smartText of [digits,digits+"\n3.310",missed.smartText+"\nWEIGHT 2.735",missed.smartText+"\n"+barcode]){
+    assert.equal(suggestSticker({...missed,smartText},selected),null);
+  }
+  assert.equal(suggestSticker(missed,owners),null);
+  const second={...rate,id:"second",unitPriceFils:5000,weightStepGrams:1};
+  const prices=versions=>new Map([["6780",{...beef,priceVersions:{"6780":versions}}]]);
+  assert.equal(suggestSticker(missed,prices([rate,second]),"5.000\n0.662"),null);
+  assert.equal(applySuggestion(missed,suggestSticker(missed,selected),prices([second])),null);
+  assert.equal(inspectRead({barcode:ean,photoUri:"photo",smartText:barcode},selected,saved,true).state,"review");
+});
+test("Smart AI can read the isolated digit strip after the main crop",async()=>{
+  const reads=["0.735 4.500 3.310",digits];
+  globalThis.fixture={read:()=>({text:reads.shift()})};
+  try{
+    const detail=await readStickerDetail("photo");
+    assert.equal(suggestSticker({...missed,smartText:""},selected,detail).barcode,ean);
+    assert.equal(reads.length,0);
+  }finally{delete globalThis.fixture;}
+});
+test("sheet with no decoded bars or logo recovers printed digits in Review",async()=>{
+  const lines=[
+    {text:digits,frame:{left:100,top:300,width:155,height:18}},
+    {text:"0.735 4.500 3.310",frame:{left:150,top:165,width:275,height:24}}
+  ];
+  globalThis.fixture={scan:()=>[],read:()=>({blocks:[{lines}]}),context:()=>({
+    release(){},crop(){},resize(){},async renderAsync(){
+      return {release(){},async saveAsync(){return {uri:"tile",width:400,height:400}}};
+    }
+  })};
+  try{
+    const found=await scanAndCropSheetLabels("sheet",1200,1600,undefined,undefined,1,{
+      include:()=>true,skipOcr:()=>true,accept:()=>false,cancelled:()=>false,tile:()=>{},checkStickers:()=>{}
+    });
+    assert.equal(found.length,1);
+    const mark=inspectRead(found[0],selected,saved,true);
+    assert.equal(mark.state,"possible");
+    const entry=scanEntry(found[0],mark,selected,beef,{id:"missed",sheetId:"sheet"});
+    assert.equal(entry.confirmed,false);
+    assert.equal(suggestSticker(entry,selected)?.barcode,ean);
   }finally{delete globalThis.fixture;}
 });

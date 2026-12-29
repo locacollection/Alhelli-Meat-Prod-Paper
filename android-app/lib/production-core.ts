@@ -34,6 +34,7 @@ export type LabelEntry = {
   sheetY?: number;
   sheetOrder?: number;
   ocrText?: string;
+  smartText?: string;
   reviewReason?: string;
   manualEvidence?: boolean;
   matchedProfileId?: string;
@@ -81,7 +82,7 @@ export function decodeBarcode(raw: string, recipe: ProductionRecipe): DecodedBar
 
 /** Invert the integer rounding interval for each active price. The upper
  * bound is exclusive. This avoids scanning up to 100,000 grams per rate. */
-function enumerateBarcodeCandidates(barcode: string, recipe: ProductionRecipe) {
+export function enumerateBarcodeCandidates(barcode: string, recipe: ProductionRecipe) {
   const decoded = decodeBarcode(barcode, recipe);
   if ("error" in decoded) return [];
   const versions = recipe.priceVersions[decoded.code] ?? [];
