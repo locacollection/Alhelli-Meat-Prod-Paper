@@ -215,3 +215,33 @@ test("standalone cuts work across recipes and manual entries without a pair",()=
     assert.throws(()=>buildProductionPaperPayload(p.entries,p.recipe,{...p.totals,issueGrams:0},details,"test"),/Input weight/);
   }
 });
+
+import {savedForm} from "../lib/saved-paper.ts";
+const {paperLines}=await import("../lib/production-paper.ts");
+test("archive reproduces the completed two-sheet beef form using stored weights",()=>{
+  const entries=[label("6777",4210,1),label("6780",3655,2),
+    ...[735,2925,2585,3050,3060,3275,1545,1280,1570,1340].map((g,i)=>label(i<6?"6780":"6781",g,i+3))];
+  const [paper]=groupPapers([beef],entries);
+  const meta={...details,productionDate:"2026-12-29",reference:"A&B",staffName:"F <H>"};
+  const saved=buildProductionPaperPayload(entries,beef,paper.totals,meta,"test");
+  const restored=savedForm(JSON.parse(JSON.stringify(saved)));
+  assert.equal(restored.finishedGrams,25020);
+  assert.deepEqual(paperLines(restored.printable).inputs,[["6777","Pakistani Beef With Bone",25575]]);
+  assert.deepEqual(paperLines(restored.printable).outputs.map(([code,,g])=>[code,g]),[["6780",19285],["6781",5735],["",555]]);
+  assert.equal(buildBatchHtml([restored.printable],restored.details),buildBatchHtml([paper],meta));
+});
+test("archive preserves standalone and GRN-only layouts without current product profiles",()=>{
+  const [standalone]=groupPapers([beef],[labels[4],labels[5]]);
+  for(const paper of [grn,standalone]){
+    const row=buildProductionPaperPayload(paper.entries,paper.recipe,paper.totals,details,"test");
+    const restored=savedForm(row);
+    assert.equal(buildBatchHtml([restored.printable],restored.details),buildBatchHtml([paper],details));
+  }
+});
+test("older archive records retain stored input and aggregate weights",()=>{
+  const restored=savedForm({label_details:null,issue_weight_grams:3000,minced_weight_grams:1200,
+    boneless_weight_grams:1400,wastage_weight_grams:400});
+  assert.equal(restored.finishedGrams,2600);
+  assert.equal(paperLines(restored.printable).inputs[0][2],3000);
+  assert.deepEqual(paperLines(restored.printable).outputs.map(row=>row[2]),[1200,1400,400]);
+});

@@ -89,7 +89,10 @@ function escapeHtml(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, character => entities[character] ?? character);
 }
 
-type PrintablePaper = { recipe: ProductionRecipe; totals: ProductionTotals };
+type PrintablePaper = {
+  recipe: Pick<ProductionRecipe,"issue"|"outputs">;
+  totals: Pick<ProductionTotals,"issueGrams"|"outputGrams"|"wastageGrams"|"batches">;
+};
 type Line = [string, string, number];
 
 function grid(title: string, rows: Line[], count: number) {
@@ -102,16 +105,23 @@ function grid(title: string, rows: Line[], count: number) {
     }).join("")}</table>`;
 }
 
-function form({recipe, totals}: PrintablePaper, details: ProductionPaperDetails) {
-  const [plant, ...section] = details.plant.split("/").map(part => part.trim());
+export function paperLines({recipe,totals}:PrintablePaper) {
   const issue = recipe.issue;
   const lines: Line[] = [];
   for (const product of recipe.outputs) {
-    const grams = totals.outputGrams[product.code];
+    const grams = totals.outputGrams[product.code || product.name];
     if (grams) lines.push([product.code, product.name, grams]);
   }
   const family = issue?.name.replace(/\s+(with\s+bone|w\s*\/\s*bone)$/i, "");
   if (issue && totals.batches) lines.push(["", "Wastage for Meat (" + family + ")", totals.wastageGrams]);
+  const inputs:Line[] = issue ? [[issue.code, issue.name, totals.issueGrams]] : [];
+  return {inputs,outputs:lines};
+}
+
+function form({recipe, totals}: PrintablePaper, details: ProductionPaperDetails) {
+  const [plant, ...section] = details.plant.split("/").map(part => part.trim());
+  const issue = recipe.issue;
+  const {inputs,outputs:lines}=paperLines({recipe,totals});
   const pages: string[] = [];
   const capacity = issue ? 9 : 24;
   for (let i = 0; i < Math.max(1,lines.length); i += capacity) {
@@ -124,7 +134,7 @@ function form({recipe, totals}: PrintablePaper, details: ProductionPaperDetails)
     <table><tr><th width="10%">Plant</th><td width="23%">${escapeHtml(plant || "SEEF ARAD")}</td><th width="15%">Staff Name</th><td dir="auto">${escapeHtml(details.staffName)}</td><th width="19%">Date</th></tr>
     <tr><th>Section</th><td>${escapeHtml(section.join(" / ") || "MEAT")}</td><th>Sig</th><td></td><td>${escapeHtml(details.productionDate.split("-").reverse().join("/"))}</td></tr></table>
     ${issue ? `<h2>Recipe Issue (Sub Contract PO)</h2>
-    ${grid("Barcode", [[issue.code, issue.name, totals.issueGrams]], 12)}` : ""}
+    ${grid("Barcode", inputs, 12)}` : ""}
     <h2 class="${issue ? "" : "bundling"}">Recipe GRN (Bundling)${i ? " · continued" : ""}</h2>
     ${grid(issue ? "BARCODE" : "Item Code", lines.slice(i,i+capacity),capacity)}
     <table class="footer"><tr><th width="15%">Sup. Name</th><td></td><th width="6%">Sig</th><td></td><th width="24%">Doc Reference</th></tr>
