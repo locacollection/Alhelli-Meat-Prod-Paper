@@ -75,3 +75,9 @@ export function applyPriceChoice(entry:LabelEntry,recipe:ProductionRecipe,choice
 export function reopenReviewLabel(entry:LabelEntry):LabelEntry {
   return {...entry,confirmed:false,autoConfirmed:false,reviewReason:"Confirmation undone · check sticker"};
 }
+
+// Use the measured detail viewport, not the phone's total window height. The
+// rest of the screen belongs to queue navigation and the fixed action dock.
+export function quickReviewPhotoHeight(viewportHeight:number):number {
+  return Math.max(108,Math.min(224,Math.floor((viewportHeight>0?viewportHeight:400)*0.38)));
+}

@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {registerHooks} from "node:module";
 const loader=registerHooks({resolve(s,c,next){return next(["./production-core","./barcode-learning-core"].includes(s)?s+".ts":s,c);}});
-const {priceChoices,applyPriceChoice,reviewCursor,moveReviewCursor,filteredReviewItems,reviewCategory,reopenReviewLabel,reviewPriceKey}=await import("../lib/quick-review.ts");
+const {priceChoices,applyPriceChoice,reviewCursor,moveReviewCursor,filteredReviewItems,reviewCategory,reopenReviewLabel,reviewPriceKey,quickReviewPhotoHeight}=await import("../lib/quick-review.ts");
 const {verifyProductionLabel}=await import("../lib/production-core.ts");
 const {learningPriceVerifier}=await import("../lib/barcode-learning-core.ts");
 loader.deregister();
@@ -73,4 +74,35 @@ test("undo revokes confirmation without destroying verified readings or sheet ge
   assert.equal(reopened.sheetOrder,confirmed.sheetOrder);
   assert.equal(reopened.barcode,confirmed.barcode);
   assert.equal(verifyProductionLabel(reopened,recipe).ok,true);
+});
+
+test("quick review photo adapts to the measured body on short and tall phones",()=>{
+  assert.equal(quickReviewPhotoHeight(260),108);
+  assert.equal(quickReviewPhotoHeight(400),152);
+  assert.equal(quickReviewPhotoHeight(590),224);
+  assert.equal(quickReviewPhotoHeight(1000),224);
+  assert.equal(quickReviewPhotoHeight(0),152);
+});
+
+test("quick review confirmation is a fixed sibling of the scrollable detail body",()=>{
+  const component=readFileSync(new URL("../components/ProductionReview.tsx",import.meta.url),"utf8");
+  const layout=component.slice(component.indexOf("if(quick) return <View style={s.quickFrame}>"),component.indexOf("return <View style={s.card}>{content}</View>"));
+  assert.match(layout,/<ScrollView style=\{s\.quickBody\}[\s\S]*?<\/ScrollView>\s*\{!entry\.confirmed && <View style=\{s\.quickDock\}>/);
+  assert.match(layout,/<View style=\{s\.quickDock\}>[\s\S]*?Confirm & Next/);
+  assert.doesNotMatch(layout.slice(0,layout.indexOf("</ScrollView>")),/Confirm & Next/);
+  assert.match(component,/quickDock:\{flexShrink:0/);
+  assert.match(component,/quickBody:\{flex:1,minHeight:0/);
+  assert.match(layout,/disabled=\{!canQuickConfirm\} onPress=\{confirm\}/);
+});
+
+test("quick review occupies a separate full-screen modal instead of the batch scroll view",()=>{
+  const screen=readFileSync(new URL("../app/(tabs)/production.tsx",import.meta.url),"utf8");
+  const modal=screen.indexOf('{quickReviewOpen && <Modal visible animationType="fade" presentationStyle="fullScreen"');
+  const batchEnd=screen.indexOf("</ScrollView>",screen.indexOf('<ScrollView ref={scroll}'));
+  assert.ok(modal>batchEnd);
+  const quick=screen.slice(modal,screen.indexOf("</Modal>",modal));
+  assert.match(quick,/<SafeAreaView style=\{\{flex:1/);
+  assert.match(quick,/<QuickReviewQueue[\s\S]*?items=\{quickItems\}/);
+  assert.match(screen,/const rows=\[\.\.\.labelGroups\.review,\.\.\.labelGroups\.unconfirmed\]/);
+  assert.ok(!screen.slice(0,batchEnd).includes("<QuickReviewQueue"));
 });

@@ -3,10 +3,10 @@ import {suggestSticker,type Suggestion} from "../lib/smart-scan";
 import { useState,useMemo,useRef } from "react";
 import {ZoomSurface} from "./ZoomSurface";
 import {SafeAreaProvider,SafeAreaView} from "react-native-safe-area-context";
-import { Image, Modal, PanResponder, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { screenStyles, useAppearance } from "../providers/appearance";
-import {applyPriceChoice,priceChoices} from "../lib/quick-review";
+import {applyPriceChoice,priceChoices,quickReviewPhotoHeight} from "../lib/quick-review";
 import { groupIssues, shortIssue } from "../lib/review-display";
 import { decodeBarcode, formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type ProductionRecipe, fixed3 } from "../lib/production-core";
 
@@ -51,6 +51,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
   const [typing,setTyping]=useState(false);
   const [repairOpen,setRepairOpen]=useState(false);
   const [showPrices,setShowPrices]=useState(false);
+  const [reviewHeight,setReviewHeight]=useState(0);
   const moveRef=useRef(move);
   moveRef.current=move;
   const swipe=useMemo(()=>PanResponder.create({
@@ -79,7 +80,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
   const canQuickConfirm=check.ok && !conflict && !possible && raw===entry.barcode;
   const wide=quick || !entry.photoUri;
   const manualPanel=entry.manualPlu || (!entry.confirmed && (entry.fromPhoto || entry.photoUri));
-  return <View style={s.card}>
+  const content=<>
     <View style={s.row}>
       <View style={{flex:1}}>
         <Text style={s.heading}><Text style={s.link}>{sheetNumber?("Sheet "+sheetNumber+" · "):""}#{number}  </Text>{possible?"Possible missed sticker":product?.name ?? "Unknown product"}</Text>
@@ -90,7 +91,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
       </Pressable>
     </View>
     <View style={{flexDirection:wide?"column":"row",gap:10,marginVertical:8}}>
-      {!!entry.photoUri && <View {...(quick?swipe.panHandlers:{})} style={quick?{width:"100%",height:224}:{flex:1.55,minHeight:112}}>
+      {!!entry.photoUri && <View {...(quick?swipe.panHandlers:{})} style={quick?{width:"100%",height:quickReviewPhotoHeight(reviewHeight)}:{flex:1.55,minHeight:112}}>
         <Pressable accessibilityRole="button" accessibilityLabel="Enlarge and zoom sticker" onPress={()=>setLarge(true)}
           style={[s.photo,{flex:1}]}>
           <Image source={{uri:entry.photoUri}} resizeMode="contain" style={StyleSheet.absoluteFill}/>
@@ -155,16 +156,23 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
       {invalid && <Text style={s.detail}>{idea.barcode}</Text>}
       <Text style={s.value}>{idea.weight} kg × {idea.unit} BD/kg · {idea.printed} BD</Text>
     </View>}
-    {quick && manualPanel && !invalid && !possible && !entry.confirmed &&
-      <Pressable style={s.row} accessibilityRole="button" accessibilityState={{expanded:repairOpen}} onPress={()=>setRepairOpen(!repairOpen)}>
-        <Ionicons name="scan-outline" size={18} color={colors.brand}/>
-        <Text style={[s.link,{flex:1}]}>{repairOpen?"Hide repair tools":"Rescan / manual repair"}</Text>
-        <Ionicons name={repairOpen?"chevron-up":"chevron-down"} size={17} color={colors.brand}/>
+    {quick && !entry.confirmed && <View style={[s.row,{flexWrap:"wrap",gap:6,marginVertical:4}]}>
+      {!invalid && !entry.manualPlu && <Pressable accessibilityRole="button" style={[s.edit,{flex:1}]} onPress={edit}>
+        <Ionicons name="pencil-outline" size={16} color={colors.brand}/><Text style={s.link}>Edit</Text>
       </Pressable>}
+      {!entry.manualPlu && !conflict && <Pressable accessibilityRole="button" accessibilityState={{expanded:typing}} style={[s.edit,{flex:1}]}
+        onPress={()=>{if(typing)setRaw(entry.barcode);setTyping(!typing);}}>
+        <Ionicons name="barcode-outline" size={16} color={colors.brand}/><Text style={s.link}>{typing?"Hide":"Barcode"}</Text>
+      </Pressable>}
+      {manualPanel && !invalid && !possible && !entry.manualPlu && <Pressable accessibilityRole="button" accessibilityState={{expanded:repairOpen}}
+        style={[s.edit,{flex:1}]} onPress={()=>setRepairOpen(!repairOpen)}>
+        <Ionicons name="scan-outline" size={16} color={colors.brand}/><Text style={s.link}>{repairOpen?"Hide":"Repair"}</Text>
+      </Pressable>}
+    </View>}
     {manualPanel && (!quick || repairOpen || invalid || possible || entry.manualPlu) &&
       <LabelRepair key={JSON.stringify([entry.barcode,entry.manualPlu,entry.confirmed,entry.photoUri,entry.ocrText])}
         entry={entry} owners={owners} replace={replace}/>}
-    {(invalid || quick) && !entry.confirmed && !entry.manualPlu && !conflict && <Pressable accessibilityRole="button" style={s.row} onPress={()=>{if(typing)setRaw(entry.barcode);setTyping(!typing);}}>
+    {!quick && invalid && !entry.confirmed && !entry.manualPlu && !conflict && <Pressable accessibilityRole="button" style={s.row} onPress={()=>{if(typing)setRaw(entry.barcode);setTyping(!typing);}}>
       <Ionicons name="barcode-outline" size={17} color={colors.brand}/>
       <Text style={s.link}>{typing?"Hide barcode":invalid?"Enter barcode":"Correct barcode"}</Text>
     </Pressable>}
@@ -174,7 +182,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
         style={{flex:1,color:colors.ink,borderBottomWidth:1,borderColor:colors.line,minHeight:44}}/>
       <Pressable style={s.edit} onPress={()=>correct(raw)}><Text style={s.link}>Apply barcode</Text></Pressable>
     </View>}
-    <View style={[s.row,{flexWrap:"wrap",marginTop:3}]}>
+    {!quick && <View style={[s.row,{flexWrap:"wrap",marginTop:3}]}>
       {entry.confirmed && <Text style={s.done}>{entry.autoConfirmed?"Auto-confirmed":"Confirmed"}</Text>}
       {entry.confirmed && reopen && <Pressable accessibilityRole="button" style={s.edit} onPress={reopen}>
         <Ionicons name="arrow-undo-outline" size={16} color={colors.brand}/><Text style={s.link}>Reopen</Text>
@@ -187,18 +195,33 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
       {!quick && !entry.confirmed && (!conflict || raw===entry.barcode) && check.ok && <Pressable accessibilityRole="button" onPress={confirm} style={s.confirm}>
         <Ionicons name="checkmark" size={18} color="white"/><Text style={s.confirmText}>Confirm</Text>
       </Pressable>}
-    </View>
-    {quick && !entry.confirmed && <Pressable accessibilityRole="button" accessibilityState={{disabled:!canQuickConfirm}}
+    </View>}
+  </>;
+
+  // The action dock is a sibling of the scrollable detail area. It cannot be
+  // displaced by an unusually tall sticker, price choices or repair controls.
+  if(quick) return <View style={s.quickFrame}>
+    <ScrollView style={s.quickBody} onLayout={event=>setReviewHeight(event.nativeEvent.layout.height)}
+      contentContainerStyle={{flexGrow:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+      <View style={[s.card,{marginBottom:0}]}>{content}</View>
+    </ScrollView>
+    {!entry.confirmed && <View style={s.quickDock}>
+      <Pressable accessibilityRole="button" accessibilityState={{disabled:!canQuickConfirm}}
       disabled={!canQuickConfirm} onPress={confirm}
-      style={[s.confirm,{minHeight:54,justifyContent:"center",marginTop:8,opacity:canQuickConfirm?1:0.45}]}>
+      style={[s.confirm,{minHeight:54,justifyContent:"center",opacity:canQuickConfirm?1:0.45}]}>
       <Ionicons name="checkmark-circle-outline" size={21} color="white"/>
       <Text style={[s.confirmText,{fontSize:16}]}>{canQuickConfirm?"Confirm & Next":"Correct label to confirm"}</Text>
-    </Pressable>}
+      </Pressable>
+    </View>}
   </View>;
+  return <View style={s.card}>{content}</View>;
 }
 
 const styles=screenStyles(({colors,radius})=>StyleSheet.create({
   row:{flexDirection:"row",alignItems:"center",gap:6,minHeight:44},
+  quickFrame:{flex:1,minHeight:0},
+  quickBody:{flex:1,minHeight:0},
+  quickDock:{flexShrink:0,paddingTop:8,paddingBottom:8,backgroundColor:colors.canvas},
   card:{paddingHorizontal:11,paddingTop:10,paddingBottom:7,marginBottom:12,borderRadius:radius.md,borderColor:colors.line,borderWidth:1,backgroundColor:colors.surface},
   heading:{color:colors.ink,fontWeight:"800",fontSize:14,lineHeight:19},
   icon:{width:44,height:44,alignItems:"center",justifyContent:"center",marginRight:-7},

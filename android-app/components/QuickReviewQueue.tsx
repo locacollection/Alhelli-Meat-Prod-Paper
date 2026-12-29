@@ -9,10 +9,15 @@ type Props={
   items:ReviewItem[];
   recipes:Map<string,ProductionRecipe>;
   renderItem:(item:ReviewItem,move:(delta:number)=>void)=>ReactNode;
-  onActiveChange?:()=>void;
+  title:string;
+  scanning:boolean;
+  close:()=>void;
+  done:()=>void;
+  undo?:()=>void;
+  restoreRemoved?:()=>void;
 };
 
-export function QuickReviewQueue({items,recipes,renderItem,onActiveChange}:Props){
+export function QuickReviewQueue({items,recipes,renderItem,title,scanning,close,done,undo,restoreRemoved}:Props){
   const {colors:c}=useAppearance();
   const [filter,setFilter]=useState<ReviewFilter>("all");
   const [cursor,setCursor]=useState({id:"",index:0});
@@ -34,29 +39,49 @@ export function QuickReviewQueue({items,recipes,renderItem,onActiveChange}:Props
     if(active.id!==cursor.id || active.index!==cursor.index) setCursor(active);
     if(activeFilter!==filter) setFilter(activeFilter);
   },[active.id,active.index,cursor.id,cursor.index,activeFilter,filter]);
-  useEffect(()=>{if(active.id)onActiveChange?.();},[active.id,onActiveChange]);
+
   const move=(delta:number)=>setCursor(current=>moveReviewCursor(rows,current,delta));
-  return <View style={{gap:8}}>
-    <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:6}}>
+  return <View style={{flex:1,minHeight:0,backgroundColor:c.canvas,paddingHorizontal:12}}>
+    <View style={{flexDirection:"row",alignItems:"center",gap:10,minHeight:48,flexShrink:0}}>
+      <View style={{flex:1}}>
+        <Text style={{fontSize:19,fontWeight:"800",color:c.ink}}>Quick review</Text>
+        <Text numberOfLines={1} style={{color:c.muted,fontSize:12}}>{title} · {items.length} remaining</Text>
+      </View>
+      {restoreRemoved && <Pressable accessibilityRole="button" accessibilityLabel="Undo label removal" onPress={restoreRemoved} style={{padding:10}}>
+        <Ionicons name="trash-bin-outline" size={21} color={c.brand}/>
+      </Pressable>}
+      {undo && <Pressable accessibilityRole="button" accessibilityLabel="Undo last confirmation" onPress={undo} style={{padding:10}}>
+        <Ionicons name="arrow-undo-outline" size={21} color={c.brand}/>
+      </Pressable>}
+      <Pressable accessibilityRole="button" accessibilityLabel="Close quick review and open list view" onPress={close}
+        style={{padding:10,flexDirection:"row",alignItems:"center",gap:5}}>
+        <Ionicons name="list-outline" size={22} color={c.brand}/>
+        <Text style={{fontWeight:"700",color:c.brand,fontSize:13}}>List</Text>
+      </Pressable>
+    </View>
+    {!!rows.length && <View style={{flexShrink:0,marginTop:4}}>
+    <ScrollView horizontal style={{height:40,flexGrow:0,flexShrink:0}} keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:6}}>
+
       {reviewFilters.map(f=>{
         const count=f.key===activeFilter?rows.length:grouped[f.key].length;
         return <Pressable key={f.key} accessibilityRole="button" accessibilityState={{selected:f.key===activeFilter}}
           onPress={()=>{setFilter(f.key);setCursor({id:"",index:0});}}
-          disabled={!count} style={{minHeight:42,paddingHorizontal:12,justifyContent:"center",borderRadius:10,
+          disabled={!count} style={{minHeight:36,paddingHorizontal:12,justifyContent:"center",borderRadius:10,
             backgroundColor:f.key===activeFilter?c.blueSoft:c.canvas,opacity:count?1:0.45,borderWidth:1,borderColor:f.key===activeFilter?c.brand:c.line}}>
           <Text style={{color:f.key===activeFilter?c.brand:c.muted,fontWeight:"700",fontSize:12}}>{f.label} · {count}</Text>
         </Pressable>;
       })}
     </ScrollView>
-    {!!rows.length && <>
-      <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+    </View>}
+    {!!rows.length ? <>
+      <View style={{flexDirection:"row",alignItems:"center",gap:8,flexShrink:0,marginVertical:6}}>
         <Pressable accessibilityLabel="Previous label" accessibilityRole="button" disabled={rows.length<2} onPress={()=>move(-1)}
           style={{width:48,minHeight:46,borderRadius:10,backgroundColor:c.blueSoft,alignItems:"center",justifyContent:"center",opacity:rows.length<2?0.4:1}}>
           <Ionicons name="chevron-back" size={20} color={c.brand}/>
         </Pressable>
         <View style={{flex:1,alignItems:"center",gap:3}}>
           <Text style={{fontWeight:"800",color:c.ink,fontVariant:["tabular-nums"]}}>{active.index+1} / {rows.length}</Text>
-          <Text style={{color:c.muted,fontSize:12}}>{items.length} remaining</Text>
+
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel="Skip to next label without confirming" disabled={rows.length<2} onPress={()=>move(1)}
           style={{minHeight:46,paddingHorizontal:12,borderRadius:10,backgroundColor:c.blueSoft,flexDirection:"row",alignItems:"center",gap:4,opacity:rows.length<2?0.4:1}}>
@@ -64,7 +89,18 @@ export function QuickReviewQueue({items,recipes,renderItem,onActiveChange}:Props
           <Ionicons name="chevron-forward" size={18} color={c.brand}/>
         </Pressable>
       </View>
-      {renderItem(rows[active.index],move)}
+      <View style={{flex:1,minHeight:0}}>
+        {renderItem(rows[active.index],move)}
+      </View>
+    </> : <>
+      <View style={{flex:1,justifyContent:"center",alignItems:"center",gap:10,padding:16}}>
+        <Ionicons name={scanning?"scan-outline":"checkmark-circle-outline"} size={56} color={c.green}/>
+        <Text style={{color:c.ink,fontSize:21,fontWeight:"800"}}>{scanning?"Waiting for more labels":"Review complete"}</Text>
+      </View>
+      <Pressable accessibilityRole="button" onPress={done}
+        style={{minHeight:54,flexShrink:0,marginVertical:8,borderRadius:12,backgroundColor:c.green,justifyContent:"center",alignItems:"center"}}>
+        <Text style={{color:"white",fontSize:16,fontWeight:"800"}}>Done</Text>
+      </Pressable>
     </>}
   </View>;
 }

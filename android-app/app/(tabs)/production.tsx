@@ -13,7 +13,7 @@ import { QuickReviewQueue } from "../../components/QuickReviewQueue";
 import { reopenReviewLabel,reviewPriceKey,type ReviewItem } from "../../lib/quick-review";
 import { reviewTab, numberLabels } from "../../lib/review-display";
 import {workflow,recipeMatches} from "../../lib/appearance-flow";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaProvider,SafeAreaView,useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator, Alert, Animated, Image, Modal, Platform, Pressable,
@@ -112,8 +112,6 @@ function BatchWorkspace() {
   const [catalog, setCatalog] = useState<ProfileRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const scroll = useRef<ScrollView>(null);
-  const reviewPanelY=useRef(0);
-  const scrollToReview=useCallback(()=>{requestAnimationFrame(()=>scroll.current?.scrollTo({y:reviewPanelY.current,animated:false}));},[]);
   const [selectedId, setSelectedId] = useState("");
   const [screen, setProductionStep] = useState<"home" | "recipe" | "work">("home");
   const productionStep = pulse && screen==="home" ? "recipe" : screen;
@@ -274,10 +272,12 @@ function BatchWorkspace() {
     [labelGroups,labelView,priorityRow]);
   const undoEntry=lastConfirmed?.draft===draftId && !savedPaperId
     ? allEntries.find(e=>e.id===lastConfirmed.id && e.barcode===lastConfirmed.barcode && e.confirmed) : undefined;
-  useEffect(()=>{
-    if(workStage==="review" && reviewMode==="quick" && labelView==="review" && !labelGroups.review.length && labelGroups.unconfirmed.length)
-      setLabelView("unconfirmed");
-  },[workStage,reviewMode,labelView,labelGroups.review.length,labelGroups.unconfirmed.length]);
+  // Quick Review is a single queue of unresolved labels, independent of list tabs.
+  const quickItems=useMemo(()=>{
+    const rows=[...labelGroups.review,...labelGroups.unconfirmed];
+    return priorityRow?rows.sort((a,b)=>Number(b.entry.id===priorityRow)-Number(a.entry.id===priorityRow)):rows;
+  },[labelGroups,priorityRow]);
+  const quickReviewOpen=!!session && productionStep==="work" && workStage==="review" && reviewMode==="quick" && !!selectedRecipe && !loading;
   const scanStage=useMemo(()=>{
     if(!rawStage) return null;
     const page=rawStage.elapsed ? reports.find(p=>p.sheetId===rawStage.sheetId) ?? rawStage : rawStage;
@@ -996,15 +996,32 @@ function BatchWorkspace() {
     setSavedPaperId(null);
   }
 
-  function renderReviewItem({entry,number}:ReviewItem,move?:(delta:number)=>void){
+  function closeQuickReview(){
+    setReviewMode("list");
+    setLabelView(reviewTab(queueEntries));
+  }
+
+  function restoreRemovedLabel(){
+    if(!removed) return;
+    const {entry,index}=removed;
+    shiftSuggestion(entry,true);
+    setEntries(current=>[...current.slice(0,index),entry,...current.slice(index)]);
+    setRemoved(null);
+    setSelectedId(entry.recipeId??selectedId);
+    if(focusedReport && entry.sheetId!==focusedReport.sheetId) setFocusSheet("");
+    setPriorityRow(entry.id);
+    setLabelView(reviewTab([entry]));
+  }
+
+  function renderReviewItem({entry,number}:ReviewItem,move?:(delta:number)=>void,quick=false){
     const recipe=recipeMap.get(entry.recipeId??"")??selectedRecipe;
     if(!recipe) return null;
     const report=reports.find(p=>p.sheetId===entry.sheetId);
     return <ReviewCard key={entry.id+"-"+entry.barcode} owners={owners} replace={replaceSticker}
       apply={idea=>applyCorrection(entry,idea)} entry={entry}
-      number={focusedReport || (reviewMode==="quick" && labelView!=="confirmed")?entry.sheetOrder??number:number}
-      sheetNumber={focusedReport || (reviewMode==="quick" && labelView!=="confirmed")?report?.photoNumber:undefined}
-      recipe={recipe} quick={reviewMode==="quick" && labelView!=="confirmed"}
+      number={focusedReport || quick?entry.sheetOrder??number:number}
+      sheetNumber={focusedReport || quick?report?.photoNumber:undefined}
+      recipe={recipe} quick={quick}
       preferredRate={recentRates[reviewPriceKey(entry,recipe)]} move={move}
       correct={raw=>correctBarcode(entry,raw)} edit={()=>editLabel(entry)} confirm={()=>confirmLabel(entry)}
       reopen={savedPaperId?undefined:()=>reopenLabel(entry)}
@@ -1448,7 +1465,7 @@ function BatchWorkspace() {
                 )}
 
                 {workStage === "review" && (
-                <View style={styles.panel} onLayout={event=>{reviewPanelY.current=event.nativeEvent.layout.y;}}>
+                <View style={styles.panel}>
                   <View style={styles.panelHeader}>
                     <Text style={styles.sectionTitle}>{focusedReport?"Sheet "+focusedReport.photoNumber:"Labels"}</Text>
                     {focusedReport ? <Pressable style={{paddingVertical:10}} onPress={()=>{setFocusSheet("");setLabelView(reviewTab(entries));}}>
@@ -1466,12 +1483,7 @@ function BatchWorkspace() {
                   {undoEntry && <Pressable accessibilityRole="button" style={styles.historyButton} onPress={()=>reopenLabel(undoEntry)}>
                     <Text style={styles.historyButtonText}>Undo last confirmation</Text>
                   </Pressable>}
-                  {removed && <Pressable style={styles.historyButton} onPress={()=>{
-                    const {entry,index}=removed;
-                    shiftSuggestion(entry,true);
-                    setEntries(current=>[...current.slice(0,index),entry,...current.slice(index)]);
-                    setRemoved(null);setSelectedId(entry.recipeId ?? selectedId);setLabelView(reviewTab([entry]));
-                  }}><Text style={styles.historyButtonText}>Undo label removal</Text></Pressable>}
+                  {removed && <Pressable style={styles.historyButton} onPress={restoreRemovedLabel}><Text style={styles.historyButtonText}>Undo label removal</Text></Pressable>}
                   <View style={styles.labelQueueTabs}>
                     {([
                       { key: "review" as const, title: "Review", count: labelGroups.review.length },
@@ -1485,12 +1497,9 @@ function BatchWorkspace() {
                       </Pressable>
                     ))}
                   </View>
-                  {queueEntries.length === 0 ? <Text style={styles.emptyText}>No labels</Text> :
+                  {!quickReviewOpen && (queueEntries.length === 0 ? <Text style={styles.emptyText}>No labels</Text> :
                     visibleLabels.length === 0 ? <Text style={styles.emptyText}>{labelView==="review"?"Review complete":"No labels here"}</Text> :
-                    reviewMode==="quick" && labelView!=="confirmed" ?
-                    <QuickReviewQueue key={(focusedReport?focusedReport.sheetId:selectedId)+":"+labelView+":"+priorityRow}
-                      items={visibleLabels} recipes={recipeMap} renderItem={renderReviewItem} onActiveChange={scrollToReview}/> :
-                    visibleLabels.map(item=>renderReviewItem(item))}
+                    visibleLabels.map(item=>renderReviewItem(item)))}
                   <Pressable style={styles.stageContinue} onPress={() => setWorkStage(pulse ? "details":"summary")}><Text style={styles.stageContinueText}>{pulse?"Batch details":"Totals"}</Text><Ionicons name="arrow-forward" size={17} color="#fff"/></Pressable>
                 </View>
                 )}
@@ -1518,6 +1527,21 @@ function BatchWorkspace() {
         accept={photo=>{setGuided(false);setPhotoEditorAssets([photo]);}}/>}
       {photoEditorAssets.length > 0 && <SheetEditor photos={photoEditorAssets} cancel={cancelPhotoEditing}
         scan={(photos,deep) => { setPhotoEditorAssets([]); void processSheetAssets(photos,deep); }} />}
+
+      {quickReviewOpen && <Modal visible animationType="fade" presentationStyle="fullScreen"
+        statusBarTranslucent navigationBarTranslucent onRequestClose={closeQuickReview}>
+        <SafeAreaProvider>
+          <SafeAreaView style={{flex:1,backgroundColor:colors.canvas}}>
+            <QuickReviewQueue key={(focusedReport?focusedReport.sheetId:selectedId)+":"+priorityRow}
+              items={quickItems} recipes={recipeMap}
+              title={focusedReport?"Sheet "+focusedReport.photoNumber:selectedRecipe?.name??"Labels"}
+              scanning={sheetScanning} close={closeQuickReview} done={closeQuickReview}
+              undo={undoEntry?()=>reopenLabel(undoEntry):undefined}
+              restoreRemoved={removed?restoreRemovedLabel:undefined}
+              renderItem={(item,move)=>renderReviewItem(item,move,true)}/>
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>}
 
       <Modal visible={!!scanStage} animationType="fade" onRequestClose={cancelScan}>
         <View style={[styles.sheetScanScreen,{paddingTop:insets.top+14,paddingBottom:insets.bottom+16}]}>
