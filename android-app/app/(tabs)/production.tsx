@@ -719,7 +719,7 @@ export default function ProductionScreen() {
     try {
       payloads(session.user.id);
       const html = buildBatchHtml(papers, paperDetails);
-      const file = await Print.printToFileAsync({ html, width: 595, height: 842 });
+      const file = await Print.printToFileAsync({ html, width: 595, height: 842, textZoom: 100 });
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(file.uri, {
           mimeType: "application/pdf",

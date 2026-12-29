@@ -1,6 +1,7 @@
+import { masthead } from "../lib/paper-logo";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Modal, Image, useWindowDimensions, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { supabase } from "../lib/supabase";
@@ -10,7 +11,7 @@ import { AlhelliSeal } from "../components/AlhelliSeal";
 
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
-import { buildBatchHtml, paperLines } from "../lib/production-paper";
+import { buildBatchHtml, formPages, pageSize } from "../lib/production-paper";
 import { savedForm, type SavedPaper as Paper } from "../lib/saved-paper";
 
 const kg = (grams: number) => (grams / 1000).toFixed(3);
@@ -68,7 +69,7 @@ export default function ProductionHistoryScreen() {
       const {printable,details}=savedForm(paper);
       const html=buildBatchHtml([printable],details);
       if(await Sharing.isAvailableAsync()){
-        const file=await Print.printToFileAsync({html,width:595,height:842});
+        const file=await Print.printToFileAsync({html,width:595,height:842,textZoom:100});
         await Sharing.shareAsync(file.uri,{mimeType:"application/pdf",dialogTitle:"Production paper · "+paper.production_date});
       } else {
         await Print.printAsync({html});
@@ -164,9 +165,7 @@ export default function ProductionHistoryScreen() {
               <Ionicons name="close" size={24} color={colors.ink}/>
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={{padding:12}}>
-            <PaperPreview paper={preview}/>
-          </ScrollView>
+          <PaperPreview key={preview.id} paper={preview}/>
           <View style={{flexDirection:"row",padding:12}}>{exportButton(preview)}</View>
         </View>
       </Modal>}
@@ -194,39 +193,33 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
 }));
 
 function PaperPreview({paper}:{paper:Paper}) {
-  const {printable,details,finishedGrams}=savedForm(paper);
-  const {inputs,outputs}=paperLines(printable);
-  const grid=(title:string,lines:typeof inputs)=><View>
-    <Text style={sheet.heading}>{title}</Text>
-    <View style={[sheet.row,{backgroundColor:"#f5edea"}]}>
-      <Text style={sheet.plu}>PLU</Text><Text style={sheet.name}>Item name</Text><Text style={sheet.qty}>Qty (kg)</Text>
-    </View>
-    {lines.map(([code,name,grams],i)=><View style={sheet.row} key={i}>
-      <Text style={sheet.plu}>{code}</Text><Text style={sheet.name}>{name}</Text><Text style={sheet.qty}>{kg(grams)}</Text>
-    </View>)}
-  </View>;
-  return <View style={{backgroundColor:"#fff",padding:15,borderRadius:6}}>
-    <Text style={{textAlign:"center",fontWeight:"900",fontSize:23,color:"#72262a"}}>AlHelli   الحلي</Text>
-    <Text style={[sheet.heading,{textAlign:"center",marginTop:3}]}>Production in store form</Text>
-    <Text style={sheet.meta}>{details.productionDate}  ·  {details.plant}</Text>
-    <Text style={sheet.meta}>Staff  {details.staffName || "—"}</Text>
-    <Text style={sheet.meta}>Doc reference  {details.reference || "—"}</Text>
-    {!!inputs.length && grid("Recipe Issue (Sub Contract PO)",inputs)}
-    {grid("Recipe GRN (Bundling)",outputs)}
-    <View style={[sheet.row,{marginBottom:14}]}>
-      <Text style={sheet.name}>Finished weight</Text><Text style={sheet.qty}>{kg(finishedGrams)} kg</Text>
-    </View>
-    <Text style={sheet.meta}>Finished value   {money(paper.finished_value_fils)}</Text>
-    <Text style={sheet.meta}>Supervisor  __________________</Text>
-    <Text style={sheet.meta}>Purchasing  {inputs.length ? "__________________" : "ALI ATEYA"}</Text>
-  </View>;
+  const {width}=useWindowDimensions();
+  const [zoom,setZoom]=useState(false);
+  const {printable,details}=savedForm(paper);
+  const pages=formPages(printable,details);
+  const scale=(width-20)/pageSize.width*(zoom?2:1);
+  const w=pageSize.width*scale,h=pageSize.height*scale;
+  return <ScrollView style={{flex:1}} contentContainerStyle={{paddingVertical:8}}>
+    <ScrollView horizontal nestedScrollEnabled scrollEnabled={zoom} key={String(zoom)}
+      contentContainerStyle={{paddingHorizontal:10}}>
+      <View style={{gap:12}}>
+        {pages.map(({logo,rules,cells},index)=>
+          <Pressable key={index} accessibilityRole="button" accessibilityLabel={zoom?"Fit page":"Zoom page"}
+            onPress={()=>setZoom(!zoom)} style={{width:w,height:h,overflow:"hidden",backgroundColor:"#fff"}}>
+            <View pointerEvents="none" style={{position:"absolute",width:pageSize.width,height:pageSize.height,
+              left:(w-pageSize.width)/2,top:(h-pageSize.height)/2,transform:[{scale}]}}>
+              <Image accessibilityLabel="AlHelli الحلي" source={{uri:masthead}} resizeMode="stretch"
+                style={{position:"absolute",left:logo.x,top:logo.y,width:logo.w,height:logo.h}}/>
+              {rules.map((r,i)=><View key={"r"+i} style={{position:"absolute",left:r.x,top:r.y,
+                width:r.w,height:r.h,backgroundColor:"#000"}}/>)}
+              {cells.map((c,i)=><Text key={"c"+i} allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit
+                style={{position:"absolute",left:c.x,top:c.y,width:c.w,height:c.h,paddingHorizontal:5,
+                  textAlign:c.left?"left":"center",textAlignVertical:"center",includeFontPadding:false,
+                  fontSize:c.size,fontWeight:c.bold?"700":"400",color:"#000",
+                  textDecorationLine:c.underline?"underline":"none"}}>{c.text}</Text>)}
+            </View>
+          </Pressable>)}
+      </View>
+    </ScrollView>
+  </ScrollView>;
 }
-
-const sheet=StyleSheet.create({
-  heading:{color:"#552426",fontWeight:"800",fontSize:15,marginTop:20,marginBottom:8},
-  meta:{color:"#333",fontSize:13,lineHeight:22},
-  row:{flexDirection:"row",alignItems:"center",borderBottomColor:"#decfcb",borderBottomWidth:1,paddingVertical:10,paddingHorizontal:4,gap:5},
-  plu:{width:43,fontSize:12,color:"#624744"},
-  name:{flex:1,fontSize:13,color:"#201818"},
-  qty:{minWidth:62,fontSize:13,textAlign:"right",color:"#201818",fontWeight:"700",fontVariant:["tabular-nums"]}
-});

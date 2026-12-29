@@ -1,3 +1,4 @@
+import { masthead } from "./paper-logo";
 import {
   formatKg, verifyProductionLabel,
   type LabelEntry, type ProductionRecipe, type ProductionTotals
@@ -95,15 +96,6 @@ type PrintablePaper = {
 };
 type Line = [string, string, number];
 
-function grid(title: string, rows: Line[], count: number) {
-  return `<table class="grid"><colgroup><col style="width:23%"><col><col style="width:10%"><col style="width:13%"></colgroup>
-    <tr><th>${title}</th><th>Item Name</th><th>UOM</th><th>QTY</th></tr>
-    ${Array.from({ length: Math.max(count, rows.length) }, (_, i) => {
-      const row = rows[i];
-      return row ? `<tr><td>${escapeHtml(row[0])}</td><td dir="auto">${escapeHtml(row[1])}</td><td>kg</td><td>${formatKg(row[2])}</td></tr>`
-        : "<tr><td></td><td></td><td></td><td></td></tr>";
-    }).join("")}</table>`;
-}
 
 export function paperLines({recipe,totals}:PrintablePaper) {
   const issue = recipe.issue;
@@ -118,47 +110,89 @@ export function paperLines({recipe,totals}:PrintablePaper) {
   return {inputs,outputs:lines};
 }
 
-function form({recipe, totals}: PrintablePaper, details: ProductionPaperDetails) {
-  const [plant, ...section] = details.plant.split("/").map(part => part.trim());
-  const issue = recipe.issue;
-  const {inputs,outputs:lines}=paperLines({recipe,totals});
-  const pages: string[] = [];
-  const capacity = issue ? 9 : 24;
-  for (let i = 0; i < Math.max(1,lines.length); i += capacity) {
-    pages.push(`<section>
-    <header><div><strong>AlHelli</strong>Mirza AlHelli and Sons B.S.C. (C)</div>
-    <svg width="86" height="68" viewBox="0 0 90 70" fill="none" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M10 10V60H40V43 M80 60V10H50V27"/></svg>
-    <div dir="rtl" lang="ar"><strong>الحلي</strong>شركة ميرزا الحلي وأولاده ش.م.ب. (م)</div></header>
-    <h2>Production in store form</h2>
-    <table><tr><th width="10%">Plant</th><td width="23%">${escapeHtml(plant || "SEEF ARAD")}</td><th width="15%">Staff Name</th><td dir="auto">${escapeHtml(details.staffName)}</td><th width="19%">Date</th></tr>
-    <tr><th>Section</th><td>${escapeHtml(section.join(" / ") || "MEAT")}</td><th>Sig</th><td></td><td>${escapeHtml(details.productionDate.split("-").reverse().join("/"))}</td></tr></table>
-    ${issue ? `<h2>Recipe Issue (Sub Contract PO)</h2>
-    ${grid("Barcode", inputs, 12)}` : ""}
-    <h2 class="${issue ? "" : "bundling"}">Recipe GRN (Bundling)${i ? " · continued" : ""}</h2>
-    ${grid(issue ? "BARCODE" : "Item Code", lines.slice(i,i+capacity),capacity)}
-    <table class="footer"><tr><th width="15%">Sup. Name</th><td></td><th width="6%">Sig</th><td></td><th width="24%">Doc Reference</th></tr>
-    <tr><th>Pur. Employ</th><td>${issue ? "" : "<b>ALI ATEYA</b>"}</td><th>Sig</th><td></td><td>${escapeHtml(details.reference)}</td></tr></table>
-    </section>`);
+// Shared A4 coordinates in CSS pixels. Both renderers consume the same
+// page breaks, text sizes, rules and image, including empty writing rows.
+export const pageSize={width:794,height:1122};
+type Rect={x:number;y:number;w:number;h:number};
+type Cell=Rect & {text:string;size:number;bold:boolean;underline:boolean;left:boolean};
+export type FormPage={logo:Rect;cells:Cell[];rules:Rect[]};
+
+export function formPages(paper:PrintablePaper,details:ProductionPaperDetails):FormPage[] {
+  const [plant,...section]=details.plant.split("/").map(p=>p.trim());
+  const {inputs,outputs}=paperLines(paper);
+  const grn=!inputs.length;
+  const capacity=grn?24:9;
+  const pages:FormPage[]=[];
+  for(let offset=0;offset<Math.max(1,outputs.length);offset+=capacity){
+    const cells:Cell[]=[], rules:Rect[]=[];
+    const page={cells,rules,logo:{x:97,y:54,w:600,h:66}};
+    function cell(x:number,y:number,w:number,h:number,text:string,size:number,bold=false,underline=false,left=false){
+      if(!text) return;
+      // Allow for wide capitals and digits when fitting long saved values.
+      const units=Array.from(text).reduce((n,c)=>n+(/[MW@]/.test(c)?1:/[il .,'()]/.test(c) ? 0.32 : /[A-Z]/.test(c) ? 0.76 : 0.6),0);
+      cells.push({x,y,w,h,text,size:Math.min(size,(w-12)/units),bold,underline,left});
+    }
+    function table(xs:number[],top:number,rowHeight:number,count:number,header=false){
+      const x=xs[0], w=xs[xs.length-1]-x;
+      for(const edge of xs){
+        rules.push({x:edge,y:top,w:1,h:count*rowHeight+1});
+        if(header) rules.push({x:edge,y:top,w:2,h:rowHeight});
+      }
+      for(let i=0;i<=count;i++) rules.push({x,y:top+i*rowHeight,w:w+1,h:header && i<2?2:1});
+    }
+    function grid(title:string,top:number,rows:Line[],count:number,height:number){
+      const xs=[57,219,596,661,737];
+      table(xs,top,height,count+1,true);
+      [title,"Item Name","UOM","QTY"].forEach((name,i)=>cell(xs[i],top,xs[i+1]-xs[i],height,name,16,true));
+      rows.forEach(([code,name,grams],row)=>{
+        [code,name,"kg",formatKg(grams)].forEach((value,i)=>
+          cell(xs[i],top+(row+1)*height,xs[i+1]-xs[i],height,value,15));
+      });
+    }
+    cell(57,124,680,30,"Production in store form",17,true,true);
+    const meta=[57,117,282,365,607,737];
+    table(meta,158,30,2);
+    const fields=[
+      ["Plant",(plant || "SEEF ARAD").toUpperCase(),"Staff Name",details.staffName,"Date"],
+      ["Section",(section.join(" / ") || "MEAT").toUpperCase(),"Sig","",details.productionDate.split("-").reverse().join("/")]
+    ];
+    fields.forEach((row,r)=>row.forEach((value,i)=>
+      cell(meta[i],158+r*30,meta[i+1]-meta[i],30,value,i===1&&r===1?17:13,i<3||(!r&&i===4),false,i===0||i===2)));
+    if(!grn){
+      cell(57,218,680,36,"Recipe Issue (Sub Contract PO)",17,true,true);
+      grid("Barcode",254,inputs,12,26);
+    }
+    cell(57,grn?218:592,680,grn?60:36,"Recipe GRN (Bundling)",grn?32:17,true,true);
+    grid(grn?"Item Code":"BARCODE",grn?278:628,outputs.slice(offset,offset+capacity),capacity,grn?23:24);
+    const foot=[57,144,363,395,575,756], top=grn?891:905;
+    table(foot,top,32,2);
+    [["Sup. Name","","Sig","","Doc Reference"],["Pur. Employ","ALI ATEYA","Sig","",details.reference]]
+      .forEach((row,r)=>row.forEach((value,i)=>cell(foot[i],top+r*32,foot[i+1]-foot[i],32,value,
+        r&&i===1?18:i===4?15:12,!(r&&i===4),false,i===0)));
+    pages.push(page);
   }
-  return pages.join("");
+  return pages;
+}
+
+function placement({x,y,w,h}:Rect){
+  return 'left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px';
+}
+
+function pageHtml(page:FormPage){
+  const rules=page.rules.map(r=>`<i style="${placement(r)};border-top:${r.h}px solid black"></i>`).join("");
+  const cells=page.cells.map(c=>`<div dir="auto" style="${placement(c)};line-height:${c.h}px;font-size:${c.size}px;font-weight:${c.bold?700:400};text-align:${c.left?"left":"center"};text-decoration:${c.underline?"underline":"none"}">${escapeHtml(c.text)}</div>`).join("");
+  return `<section><img alt="AlHelli الحلي" src="${masthead}" style="${placement(page.logo)}">${rules}${cells}</section>`;
 }
 
 export function buildBatchHtml(papers: PrintablePaper[], details: ProductionPaperDetails) {
   if (!papers.length) throw new Error("No production papers to print.");
   return `<!doctype html><html><head><meta charset="utf-8"><style>
-  @page{size:A4 portrait;margin:0}*{box-sizing:border-box}
-  body{margin:0;font:14px Arial,sans-serif;color:#191212;text-align:center}
-  section{padding:14mm 14mm 0}section+section{break-before:page;page-break-before:always}
-  header{display:flex;justify-content:center;align-items:center;gap:18px;color:#72262a;font-size:12px;font-weight:bold}
-  strong{display:block;font-size:42px;letter-spacing:3px} [lang=ar] strong{letter-spacing:normal;font-size:44px;line-height:1.2}
-  h2{font-size:16px;text-decoration:underline;margin:8px 0}
-  table{width:100%;border-collapse:collapse;table-layout:fixed}
-  td,th{border:1px solid #765e5e;height:30px;padding:2px;overflow-wrap:anywhere}
-  .grid td{height:27px}.grid th{border:2px solid #30191a;font-size:16px}
-  .bundling{font-size:28px;margin:16px 0}.bundling + table td{height:26px}
-  .footer{margin-top:28px}tr{break-inside:avoid}
-  </style></head><body>${papers.map(paper => form(paper,details)).join("")}</body></html>`;
+    @page{size:A4 portrait;margin:0}*{box-sizing:border-box}
+    body{margin:0;font-family:Arial,sans-serif;color:black}
+    section{position:relative;width:${pageSize.width}px;height:1000px}
+    section+section{break-before:page;page-break-before:always}
+    img,div,i{position:absolute}div{padding:0 5px;white-space:pre;overflow:hidden}
+  </style></head><body>${papers.flatMap(p=>formPages(p,details)).map(pageHtml).join("")}</body></html>`;
 }
 
 export function buildProductionPaperHtml(recipe: ProductionRecipe, totals: ProductionTotals, details: ProductionPaperDetails) {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { learningPriceVerifier } from "../lib/barcode-learning-core.ts";
 const loader = registerHooks({resolve(s,c,next) {
-  return next(["./production-core","./barcode-learning-core"].includes(s) ? s+".ts" : s,c);
+  return next(["./production-core","./barcode-learning-core","./paper-logo"].includes(s) ? s+".ts" : s,c);
 }});
 const {indexRecipes,routeLabel,groupPapers} = await import("../lib/production-batch.ts");
 const {buildBatchHtml,buildProductionPaperPayload} = await import("../lib/production-paper.ts");
@@ -244,4 +244,30 @@ test("older archive records retain stored input and aggregate weights",()=>{
   assert.equal(restored.finishedGrams,2600);
   assert.equal(paperLines(restored.printable).inputs[0][2],3000);
   assert.deepEqual(paperLines(restored.printable).outputs.map(row=>row[2]),[1200,1400,400]);
+});
+
+const {formPages,pageSize}=await import("../lib/production-paper.ts");
+test("preview and print share the monochrome masthead, form fields and writing rows",()=>{
+  for(const [paper,rows] of [[papers[1],9],[grn,24]]){
+    const [page]=formPages(paper,details);
+    const html=buildBatchHtml([paper],details);
+    assert.match(html,/data:image\/png;base64,/);
+    assert.match(html,/ALI ATEYA/);
+    const header=page.cells.find(c=>c.text===(rows===9?"BARCODE":"Item Code"));
+    assert.ok(header);
+    assert.equal(page.rules.filter(r=>r.x===57 && r.w>650 && r.y>=header.y && r.y<890).length,rows+2);
+    for(const c of page.cells) {
+      assert.ok(c.x+c.w<=pageSize.width && c.y+c.h<=pageSize.height);
+      assert.ok(html.includes(">"+c.text+"<"));
+    }
+  }
+});
+test("GRN page overflow keeps each product once with repeated header and footer",()=>{
+  const outputs=Array.from({length:25},(_,i)=>({code:String(1000+i),name:"Product "+i}));
+  const large={recipe:{issue:null,outputs},totals:{outputGrams:Object.fromEntries(outputs.map(o=>[o.code,1000]))}};
+  const pages=formPages(large,details);
+  assert.equal(pages.length,2);
+  assert.ok(pages.every(page=>page.cells.some(c=>c.text==="ALI ATEYA")));
+  assert.equal(pages.flatMap(p=>p.cells).filter(c=>c.text.startsWith("Product ")).length,25);
+  assert.equal(pages[1].cells.filter(c=>c.text==="1024").length,1);
 });
