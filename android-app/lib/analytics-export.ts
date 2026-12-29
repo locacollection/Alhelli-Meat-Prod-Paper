@@ -8,6 +8,9 @@ export function exportReport(title:string,r:Report){
  for(const [name,value] of r.cards)rows.push([title,name,"","",value,""]);
  for(const note of r.notes)rows.push([title,"Note","","",note,""]);
  let html='<meta charset="utf-8"><style>body{font:14px sans-serif;color:#103b36;margin:30px}h2{color:#075a53;break-after:avoid}section{break-inside:avoid;padding:6px 0;border-bottom:1px solid #ddd}i{display:inline-block;background:#14816b;height:9px;margin-right:8px}small{color:#496461}</style><h2>'+escape(title)+'</h2>'+lines.slice(1).map(l=>'<p>'+escape(l)+'</p>').join("");
+ for(const p of r.hidden??[])for(const point of p.points)point.values.forEach((v,i)=>{
+   if(v!==null)rows.push([title,p.title,point.label,p.series[i],String(v),p.unit]);
+ });
  for(const p of r.plots){
    if(!r.cards.length && p.points.length)lines.push(p.title+" · "+p.points.slice(-1).map(v=>v.label+" · "+v.values.map((n,i)=>p.series[i]+" "+(n??"—")).join(", ")+" "+p.unit).join(""));
    const max=chartMax(p);

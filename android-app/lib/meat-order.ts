@@ -369,7 +369,7 @@ export function copyPreviousRequests(current:OrderValues,previous:DailyOrder,pro
 export function saveOrderValues(book:OrderBook,date:string,values:OrderValues,
   products:readonly OrderProduct[]=orderProducts,now=Date.now()):OrderBook{
   if(!validOrderDate(date))throw Error("Invalid order date");
-  return {...book,[date]:{date,updatedAt:now,values:{...values},products:products.map(p=>({...p,fields:p.fields.map(f=>({...f}))}))}};
+  return {...book,[date]:{...(book[date]?.imported?{imported:true}:{}),date,updatedAt:now,values:{...values},products:products.map(p=>({...p,fields:p.fields.map(f=>({...f}))}))}};
 }
 // A successful handoff to WhatsApp / the share sheet is not proof of sending.
 export function markOrderShare(data:OrderData,date:string,now=Date.now()):OrderData{

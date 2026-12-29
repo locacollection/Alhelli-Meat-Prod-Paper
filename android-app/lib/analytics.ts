@@ -1,6 +1,6 @@
 import {savedForm,type SavedPaper} from "./saved-paper";
 import {deliveryChecks,fieldKey,quantity,validOrderDate,type OrderData} from "./meat-order";
-import {shiftOrderDate,smartOrderRecommendations,stockMovementsForData,productIdentity} from "./order-analytics";
+import {shiftOrderDate,stockMovementsForData,productIdentity} from "./order-analytics";
 
 export type Period={start:string;end:string};
 export type ScanLog={id:string;date:string;seconds:number;mode:string;verified:number;review:number;possible:number;excluded:number;issues:string[];corrections:string[]};
@@ -8,7 +8,7 @@ export const tabs=["Overview","Production","Orders","Stock","Scanner"] as const;
 export type Tab=typeof tabs[number];
 export type Point={label:string;values:(number|null)[];details:string[]};
 export type Plot={title:string;unit:string;series:string[];points:Point[]};
-export type Report={cards:[string,string][];plots:Plot[];notes:string[]};
+export type Report={cards:[string,string][];plots:Plot[];notes:string[];hidden?:Plot[]};
 export const validPeriod=({start,end}:Period)=>validOrderDate(start)&&validOrderDate(end)&&start<=end;
 export function previous(period:Period){
   const length=Math.round((Date.parse(period.end)-Date.parse(period.start))/86400000)+1;
@@ -85,12 +85,12 @@ export function report(tab:Tab,period:Period,papers:SavedPaper[],orders:OrderDat
     const usage=new Map<string,{name:string;unit:string;total:number;n:number;closing:number|null;date:string}>();
     const history=new Map<string,{date:string;used:number}[]>();
     const accuracy=new Map<string,{error:number;actual:number;samples:number}>();
-    const weekdays=new Map<string,{sum:number;n:number;unit:string;day:number;details:string[]}>();
+
     for(const date of Object.keys(orders.book).sort()){
       if(!inPeriod(date,period)&&(!stock||date>=period.start||Date.parse(period.start)-Date.parse(date)>29*86400000))continue;
       const entry=orders.book[date],ps=entry.products.filter(p=>!filter||productIdentity(p)===filter);
       if(!ps.length)continue;
-      days++;
+      if(inPeriod(date,period))days++;
       if(stock){
         for(const m of stockMovementsForData(orders,date,ps)){
           const name=m.product.name;
@@ -117,12 +117,7 @@ export function report(tab:Tab,period:Period,papers:SavedPaper[],orders:OrderDat
           if(m.unit&&m.closing!==null&&m.status==="complete"&&m.used!==null){
             const unit=m.unit,used=m.used;
             const detail=name+" · "+m.opening+" + "+m.received.value+" − "+m.closing+" = "+used+" "+unit;
-            add("Stock & estimated use",unit,["Closing","Used"])(date,[m.closing,used],detail);
-            if(m.available!>0){
-              const day=new Date(date+"T00:00:00Z").getUTCDay(),key=unit+day;
-              const w=weekdays.get(key)??{sum:0,n:0,unit,day,details:[]};
-              w.sum+=used;w.n++;w.details.push(date+" · "+detail);weekdays.set(key,w);
-            }
+            add("Stock & use · comparable records",unit,["Closing","Used"])(date,[m.closing,used],detail);
             const k=productIdentity(m.product)+unit;
             const row=usage.get(k)??{name,unit,total:0,n:0,date,closing:null};
             if(m.available!>0){row.total+=used;row.n++;}
@@ -137,7 +132,9 @@ export function report(tab:Tab,period:Period,papers:SavedPaper[],orders:OrderDat
         const p=d.product,raw=entry.values[fieldKey(p.id,"received")];
         for(const f of p.fields.filter(x=>x.order)){
           const n=quantity(entry.values[fieldKey(p.id,f.id)],f.unit);
-          if(n!==null)add(f.id==="order"?"Requests placed":"Requests · "+f.label,f.unit,["Requested"])(date,[n],p.name+" · "+n+" "+f.unit);
+          if(n===null)continue;
+          if(f.id==="order")add("Requests placed",f.unit,["Requested"])(date,[n],p.name+" · "+n+" "+f.unit);
+          else add("Cuts requested",f.unit,["Leg","Shoulder"])(date,f.id==="leg"?[n,null]:[null,n],p.name+" · "+f.id+" "+n+" "+f.unit);
         }
         if(!raw?.trim()||!d.received||d.received.value===null){unknown++;continue;}
         const {unit,value}=d.received;
@@ -155,15 +152,10 @@ export function report(tab:Tab,period:Period,papers:SavedPaper[],orders:OrderDat
       }
     }
     if(stock){
+      if(days)card("Stock days",String(days));
       for(const [unit,t] of accuracy){
         card("Mean forecast error · "+unit,fmt(t.error/t.samples)+" "+unit);
         notes.push("Backtest · "+t.samples+" "+unit+" observations. Estimates use earlier records, not saved recommendations.");
-      }
-      for(const w of [...weekdays.values()].sort((a,b)=>a.day-b.day))
-        add("Mean use per product observation",w.unit,["Estimated use"])(["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][w.day],[w.sum/w.n],w.details.join("\n"));
-      for(const p of plots.filter(p=>p.title.startsWith("Mean use"))){
-        const high=productsData(p)[0];
-        if(high&&p.points.length>=2)notes.push("Highest mean use · "+high.label+" · "+high.values[0]+" "+p.unit);
       }
       for(const r of usage.values()){
         if(!r.n)continue;
@@ -174,16 +166,9 @@ export function report(tab:Tab,period:Period,papers:SavedPaper[],orders:OrderDat
       if(unknown)notes.push(unknown+" incomplete or incompatible stock records excluded from use estimates.");
       notes.push("Estimated use includes losses and adjustments. Only recorded, compatible units are compared.");
     }else if(days){
-      card("Order days",String(days));card("Matched deliveries",String(matched));card("Short / missed",short+" / "+missed);card("Extra / unplanned",String(extra));
+      card("Order days",String(days));card("Matched quantities",String(matched));card("Short / missed",short+" / "+missed);card("Extra / unplanned",String(extra));
       for(const [unit,t] of totals)if(t.ordered)card("Fulfilment · "+unit,percent(t.filled,t.ordered));
-      if(unknown)notes.push(unknown+" missing or non-comparable records excluded from fulfilment.");
-      if(!overview&&orders.book[period.end]){
-        for(const r of smartOrderRecommendations(orders,period.end)){
-          if(filter&&productIdentity(r.product)!==filter||r.recommended===null)continue;
-          const n=quantity(orders.book[period.end].values[fieldKey(r.product.id,r.field.id)],r.field.unit);
-          add("End-date plan · current targets",r.field.unit,["Requested","Suggested"])(r.product.name+" "+r.field.label,[n,r.recommended],r.learningNote);
-        }
-      }
+      if(unknown)notes.push(unknown+" missing or non-comparable records excluded from fulfilment. Cut requests cannot be verified from piece counts alone.");
     }
   }
   if(overview||tab==="Scanner"){
@@ -191,7 +176,7 @@ export function report(tab:Tab,period:Period,papers:SavedPaper[],orders:OrderDat
     const speed=plot("Mean seconds per sheet","s",["Fast","Deep"]);
     const labels=plot("Initial scan results","labels",["Verified","Review","Possible","Excluded"]);
     const issues=plot("Review flags by PLU","labels",["Flags"]);
-    const fixes=plot("Labels corrected","labels",["Corrections"]);
+
     const times=new Map<string,{total:number;n:number;deep:boolean;date:string}>();
     let verified=0,total=0,seconds=0,possible=0,corrected=0;
     for(const s of scans){
@@ -201,13 +186,23 @@ export function report(tab:Tab,period:Period,papers:SavedPaper[],orders:OrderDat
       const t=times.get(key)??{total:0,n:0,deep:s.mode==="deep",date:s.date};
       t.total+=s.seconds;t.n++;times.set(key,t);
       for(const plu of s.issues)issues(plu,[1],detail);
-      fixes(s.date,[s.corrections.length],detail);
+
       corrected+=s.corrections.length;possible+=s.possible;seconds+=s.seconds;verified+=s.verified;total+=s.verified+s.review+s.possible;
     }
     for(const t of times.values())speed(t.date,t.deep?[null,t.total/t.n]:[t.total/t.n,null],t.n+" sheets");
     if(scans.length){card("Sheets",String(scans.length));card("Mean scan",(seconds/scans.length).toFixed(1)+" s");card("Auto-verified",percent(verified,total));card("Possible misses",String(possible));card("Corrected labels",String(corrected));card("Correction rate",percent(corrected,total));}
     if(!overview)notes.push("Last 1,500 local sheets since this update. Possible misses are flags. Auto-verification excludes out-of-scope labels.");
   }
-  return {cards,plots:plots.filter(p=>p.points.length),notes};
+  const visible=plots.filter(p=>{
+    if(!p.points.length)return false;
+    if(overview&&!["Production by date","Delivery vs prior request","Initial scan results","GRN only"].includes(p.title))return false;
+    if(["Monthly output","Waste by recipe","Finished products"].includes(p.title)&&p.points.length<2)return false;
+    return p.points.some(point=>point.values.some(v=>v!==null&&v!==0));
+  });
+  for(const p of visible){
+    if(p.points.every(x=>/^\d{4}-\d{2}(-\d{2})?$/.test(x.label)))p.points.sort((a,b)=>a.label.localeCompare(b.label));
+    else if(p.series.length===1)p.points=productsData(p);
+  }
+  return {cards,plots:visible,notes,hidden:plots.filter(p=>p.points.length&&!visible.includes(p))};
 }
 function productsData(chart:Plot){return [...chart.points].sort((a,b)=>Number(b.values[0])-Number(a.values[0]));}

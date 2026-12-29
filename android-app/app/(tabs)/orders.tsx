@@ -1,3 +1,4 @@
+import {applyOrderMessage} from "../../lib/order-message-import";
 import {prepareOrderImport} from "../../lib/order-import";
 import {AlhelliSeal} from "../../components/AlhelliSeal";
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -25,7 +26,10 @@ export default function OrdersScreen(){
   const [data,setData]=useState<OrderData>(blankOrderData);
   const dataRef=useRef<OrderData>(data);
   const {book,products:catalogueProducts}=data;
-  const products=productsForOrder(data,today);
+  const [editingDate,setEditingDate]=useState<string|null>(null);
+  const formDate=editingDate&&book[editingDate]?editingDate:today;
+  const archived=formDate!==today;
+  const products=productsForOrder(data,formDate);
   const orderFields=fieldsFor(products);
   const [loading,setLoading]=useState(true),[loadError,setLoadError]=useState(false);
   const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState(false);
@@ -44,8 +48,6 @@ export default function OrdersScreen(){
   const [editing,setEditing]=useState<OrderProduct|null|undefined>(undefined);
   const [preview,setPreview]=useState<DailyOrder|null>(null);
   const [formatting,setFormatting]=useState(false);
-  const [manualMessage,setManualMessage]=useState<string|null>(null);
-  const [messageDraft,setMessageDraft]=useState<string|null>(null);
   const [sharing,setSharing]=useState(false);
   const shareBusy=useRef(false);
   const pending=useRef<Promise<void>>(Promise.resolve());
@@ -53,21 +55,21 @@ export default function OrdersScreen(){
   const scroll=useRef<ScrollView>(null);
   const inputs=useRef<Record<string,TextInput|null>>({});
   const offsets=useRef<Record<string,number>>({});
-  const values=book[today]?.values??empty;
+  const values=book[formDate]?.values??empty;
   const status=orderStatus(values,products);
   const previous=previousOrder(book,today);
-  const checks=stockChecks(book,today,values,products);
+  const checks=stockChecks(book,formDate,values,products);
   const checksById=new Map(checks.map(check=>[check.product.id,check.status]));
   const reviewCount=checks.filter(check=>check.status==="review").length;
   const stockDates=[today,...Object.keys(book).filter(date=>date<today).sort((a,b)=>b.localeCompare(a))];
   const viewedDate=stockDate??today;
-  const viewedChecks=viewedDate===today?checks:stockChecks(book,viewedDate,book[viewedDate]?.values??empty,productsForOrder(data,viewedDate));
+  const viewedChecks=viewedDate===formDate?checks:stockChecks(book,viewedDate,book[viewedDate]?.values??empty,productsForOrder(data,viewedDate));
   const viewedDeliveries=stockDate!==null&&insightTab==="delivery"?deliveryChecks(book,viewedDate,productsForOrder(data,viewedDate)):[];
   const recommendations=stockDate!==null&&insightTab==="recommended"?smartOrderRecommendations(data,today,smartMode):[];
   const movement=stockDate!==null&&insightTab==="movement"?stockMovementsForData(data,viewedDate,productsForOrder(data,viewedDate)):[];
   const supplier=stockDate!==null&&insightTab==="supplier"?supplierStatistics(book,supplierEnd):null;
   const weekly=stockDate!==null&&insightTab==="weekly"?weeklyOrderReport(data,reportEnd):null;
-  const todayShare=data.shares?.[today],previewShare=preview?data.shares?.[preview.date]:undefined;
+  const todayShare=data.shares?.[formDate],previewShare=preview?data.shares?.[preview.date]:undefined;
   const oldest=Object.keys(book).sort()[0]??today;
   const reportPeriod=(end:string,setEnd:(date:string)=>void,days:number)=>({
     previous:()=>setEnd(shiftOrderDate(end,-days)),next:()=>{const next=shiftOrderDate(end,days);setEnd(next>today?today:next);},
@@ -75,7 +77,7 @@ export default function OrdersScreen(){
   });
   const previewReview=preview?stockChecks(book,preview.date,preview.values,preview.products).filter(check=>check.status==="review").length:0;
   const generated=preview?buildOrderMessage(preview.date,preview.values,preview.products,data.format,preview.imported):"";
-  const message=manualMessage??generated;
+  const message=generated;
 
   const refreshDay=useCallback(()=>setToday(bahrainDate()),[]);
   useFocusEffect(useCallback(()=>{
@@ -84,7 +86,7 @@ export default function OrdersScreen(){
     const foreground=AppState.addEventListener("change",state=>{if(state==="active")refreshDay();});
     return ()=>{clearInterval(timer);foreground.remove();};
   },[refreshDay]));
-  useEffect(()=>{setAttempted(false);setPreview(null);setManualMessage(null);setMessageDraft(null);setStockDate(null);setHistoryMonth(monthForOrderDate(today));setReportEnd(today);setSupplierEnd(today);},[today]);
+  useEffect(()=>{setAttempted(false);setPreview(null);setStockDate(null);setHistoryMonth(monthForOrderDate(today));setReportEnd(today);setSupplierEnd(today);},[today]);
   async function load(){
     setLoading(true);setLoadError(false);
     try{const stored=await loadOrders();dataRef.current=stored;setData(stored);}
@@ -103,7 +105,7 @@ export default function OrdersScreen(){
       if(revision.current===sequence){setSaving(false);setSaveError(true);}
     });
   }
-  function update(next:OrderValues){
+  function update(next:OrderValues,target=formDate){
     const actual=bahrainDate();
     if(actual!==today){
       refreshDay();
@@ -111,10 +113,10 @@ export default function OrdersScreen(){
       return;
     }
     const current=dataRef.current;
-    persist({...current,book:saveOrderValues(current.book,today,next,productsForOrder(current,today))});
+    persist({...current,book:saveOrderValues(current.book,target,next,productsForOrder(current,target))});
   }
   function edit(key:string,value:string){
-    const next={...(dataRef.current.book[today]?.values??empty),[key]:cleanOrderInput(value)};
+    const next={...(dataRef.current.book[formDate]?.values??empty),[key]:cleanOrderInput(value)};
     update(next);
   }
   function editPlanning(key:string,kind:"target"|"count",value:string){
@@ -131,7 +133,7 @@ export default function OrdersScreen(){
       if(bahrainDate()!==today){refreshDay();return;}
       const latest=dataRef.current,current=smartOrderRecommendations(latest,today,smartMode).find(r=>r.key===key);
       if(!current||current.recommended===null)return;
-      update({...latest.book[today]?.values,[field]:String(current.recommended)});
+      update({...latest.book[today]?.values,[field]:String(current.recommended)},today);
     };
     const existing=live.book[today]?.values[field];
     if(existing?.trim()&&quantity(existing,row.field.unit)!==row.recommended){
@@ -146,9 +148,9 @@ export default function OrdersScreen(){
     const apply=()=>{
       if(bahrainDate()!==today){refreshDay();return;}
       const live=dataRef.current;
-      persist(setOrderDisplayUnit(live,today,product.id,selected));
+      persist(setOrderDisplayUnit(live,formDate,product.id,selected));
     };
-    const value=dataRef.current.book[today]?.values[key];
+    const value=dataRef.current.book[formDate]?.values[key];
     if(value?.trim() && quantity(value,displayUnit(product))!==0){
       Alert.alert("Change display unit?","The existing display balance will be cleared. Enter the new "+selected+" quantity.",[
         {text:"Cancel",style:"cancel"},{text:"Change to "+selected,onPress:apply}
@@ -205,22 +207,28 @@ export default function OrdersScreen(){
     setFormatting(false);
   }
   function showPreview(entry:DailyOrder){
-    setManualMessage(null);setMessageDraft(null);setPreview(entry);
+    setPreview(entry);
   }
   function closePreview(){
-    setPreview(null);setManualMessage(null);setMessageDraft(null);
+    setPreview(null);
   }
-  function finishMessageEdit(){
-    if(messageDraft===null)return;
-    if(!messageDraft.trim()){Alert.alert("Empty message","Enter the order text or cancel editing.");return;}
-    Keyboard.dismiss();setManualMessage(messageDraft===generated?null:messageDraft);setMessageDraft(null);
+  function showForm(date:string){
+    Keyboard.dismiss();setHistory(false);closePreview();setAttempted(false);
+    setEditingDate(date===today?null:date);
+    scroll.current?.scrollTo({y:0,animated:false});
+  }
+  function editSaved(date:string){
+    if(date===today){showForm(date);return;}
+    Alert.alert("Edit "+displayOrderDate(date)+"?","Changes save automatically to this date and update Analytics.",[
+      {text:"Cancel",style:"cancel"},{text:"Edit order",onPress:()=>showForm(date)}
+    ]);
   }
   function openPreview(){
     Keyboard.dismiss();
     if(bahrainDate()!==today){refreshDay();return;}
     const current=dataRef.current;
-    const draft=current.book[today]?.values??empty;
-    const actualProducts=productsForOrder(current,today);
+    const draft=current.book[formDate]?.values??empty;
+    const actualProducts=productsForOrder(current,formDate);
     const check=orderStatus(draft,actualProducts);
     if(!check.ready){
       setAttempted(true);
@@ -229,16 +237,16 @@ export default function OrdersScreen(){
       inputs.current[first]?.focus();
       return;
     }
-    const updated=saveOrderValues(current.book,today,draft,actualProducts);
+    const updated=saveOrderValues(current.book,formDate,draft,actualProducts);
     persist({...current,book:updated});
-    showPreview(updated[today]);
+    showPreview(updated[formDate]);
   }
   function deleteHistory(entry:DailyOrder){
     Alert.alert("Delete order?","Permanently remove "+displayOrderDate(entry.date)+" from local history, stock reports and delivery statistics? WhatsApp messages are not deleted.",[
       {text:"Cancel",style:"cancel"},{text:"Delete",style:"destructive",onPress:()=>{
         const live=dataRef.current,next=deleteOrderFromHistory(live,entry.date);
         if(next!==live)persist(next);
-        if(entry.date===today)setAttempted(false);
+        if(entry.date===formDate){setAttempted(false);setEditingDate(null);}
         if(preview?.date===entry.date)closePreview();
       }}
     ]);
@@ -247,6 +255,19 @@ export default function OrdersScreen(){
     Keyboard.dismiss();
     const current=dataRef.current;
     try{
+      if(batch?.trim()&&!batch.trim().startsWith("SEEF1")){
+        const {date,next,replacing}=applyOrderMessage(current,batch,bahrainDate());
+        const entry=next.book[date];
+        Alert.alert((replacing?"Replace saved order for ":"Save order for ")+displayOrderDate(date)+"?",
+          (replacing?"This replaces all quantities for this date.\n\n":"")+buildOrderMessage(date,entry.values,entry.products),[
+          {text:"Cancel",style:"cancel"},
+          {text:replacing?"Replace":"Save",style:replacing?"destructive":"default",onPress:()=>{
+            if(current!==dataRef.current){Alert.alert("History changed","Review the import again.");return;}
+            persist(next);setBatch(null);showForm(date);
+          }}
+        ]);
+        return;
+      }
       const {next,added,skipped,missing}=prepareOrderImport(current,batch??"",bahrainDate());
       if(!added.length){Alert.alert("Already saved","All dates are in Order history.");return;}
       const details=["Add "+added.map(displayOrderDate).join(", "),
@@ -267,11 +288,11 @@ export default function OrdersScreen(){
   function openHistoryOrder(date:string){
     const entry=dataRef.current.book[date];
     if(!entry)return;
-    if(!orderStatus(entry.values,entry.products).ready){Alert.alert("Incomplete order","This order was saved with invalid quantities.");return;}
+    if(!orderStatus(entry.values,entry.products).ready){editSaved(date);return;}
     setHistory(false);showPreview(entry);
   }
   function requestShare(entry:DailyOrder){
-    if(shareBusy.current||sharing||messageDraft!==null)return;
+    if(shareBusy.current||sharing)return;
     const mark=dataRef.current.shares?.[entry.date];
     if(mark){
       Alert.alert("Share this order again?","Sharing was already opened "+mark.count+(mark.count===1?" time":" times")+" for this date. The app cannot confirm whether a WhatsApp message was sent.",[
@@ -280,12 +301,12 @@ export default function OrdersScreen(){
     }else void share(entry);
   }
   async function share(entry:DailyOrder){
-    if(shareBusy.current||sharing||messageDraft!==null)return;
+    if(shareBusy.current||sharing)return;
     if(entry.date===today && bahrainDate()!==today){closePreview();refreshDay();Alert.alert("Date changed","Please review today's new order.");return;}
     shareBusy.current=true;setSharing(true);
     let opened=false;
     try{
-      const message=shareOrderText(buildOrderMessage(entry.date,entry.values,entry.products,dataRef.current.format,entry.imported),manualMessage);
+      const message=shareOrderText(buildOrderMessage(entry.date,entry.values,entry.products,dataRef.current.format,entry.imported),null);
       await pending.current;
       try{
         await Linking.openURL(whatsappOrderUrl(message));opened=true;
@@ -313,9 +334,9 @@ export default function OrdersScreen(){
       <AlhelliSeal/>
       <View style={{flex:1}}>
         <Text style={s.title}>Meat order</Text>
-        <Text style={s.subtitle}>Seef Arad · {displayOrderDate(today)}</Text>
+        <Text style={s.subtitle}>Seef Arad · {displayOrderDate(formDate)}</Text>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Order history" onPress={()=>{setHistoryMonth(monthForOrderDate(today));setHistory(true);}} disabled={loading||loadError} style={s.historyButton}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Order history" onPress={()=>{setHistoryMonth(monthForOrderDate(formDate));setHistory(true);}} disabled={loading||loadError} style={s.historyButton}>
         <Ionicons name="time-outline" size={20} color={colors.brand}/><Text style={s.link}>History</Text>
       </Pressable>
     </View>
@@ -328,7 +349,11 @@ export default function OrdersScreen(){
           <View style={s.statDivider}/>
           <View style={s.stat}><Text style={[s.statNumber,{color:colors.green}]}>{status.ordered}</Text><Text style={s.subtitle}>Items to order</Text></View>
         </View>
-        <View style={s.toolbar}>
+        {archived?<View style={[s.notice,{backgroundColor:colors.amberSoft}]}>
+          <Text style={[s.productName,{flex:1}]}>Editing {displayOrderDate(formDate)} · Auto-save</Text>
+          <Pressable style={s.smallButton} onPress={()=>showForm(today)}><Text style={s.link}>Back to today</Text></Pressable>
+        </View>:<View style={s.toolbar}>
+          <Pressable style={s.smallButton} onPress={()=>{Keyboard.dismiss();setBatch("");setHistoryMonth(monthForOrderDate(today));setHistory(true);}}><Ionicons name="clipboard-outline" size={16} color={colors.brand}/><Text style={s.link}>Paste order</Text></Pressable>
           {previous && <Pressable style={s.smallButton} onPress={usePrevious}><Ionicons name="copy-outline" size={15} color={colors.brand}/><Text style={s.link}>Use previous</Text></Pressable>}
           <Pressable style={s.smallButton} onPress={()=>{Keyboard.dismiss();setEditing(undefined);setCatalogue(true);}}><Ionicons name="pricetags-outline" size={17} color={colors.brand}/><Text style={s.link}>Order products</Text></Pressable>
           <Pressable style={s.smallButton} onPress={()=>{Keyboard.dismiss();setFormatting(true);}} accessibilityLabel="Edit export format">
@@ -338,9 +363,9 @@ export default function OrdersScreen(){
             <Ionicons name="analytics-outline" size={17} color={reviewCount?colors.amber:colors.brand}/><Text style={[s.link,reviewCount>0&&{color:colors.amber}]}>Order insights{reviewCount? " ("+reviewCount+")":""}</Text>
           </Pressable>
           <Pressable style={s.smallButton} onPress={reset} accessibilityLabel="Clear today's order"><Ionicons name="refresh-outline" color={colors.danger} size={17}/><Text style={[s.link,{color:colors.danger}]}>Clear</Text></Pressable>
-        </View>
-        {todayShare&&<View style={[s.notice,{backgroundColor:colors.amberSoft}]}><Ionicons name="alert-circle-outline" size={18} color={colors.amber}/><Text style={[s.subtitle,{flex:1,color:colors.ink}]}>Sharing opened {todayShare.count} {todayShare.count===1?"time":"times"} today. Resharing is available.</Text></View>}
-        <Text style={s.subtitle}>Blank quantities = No</Text>
+        </View>}
+        {todayShare&&<View style={[s.notice,{backgroundColor:colors.amberSoft}]}><Ionicons name="alert-circle-outline" size={18} color={colors.amber}/><Text style={[s.subtitle,{flex:1,color:colors.ink}]}>Sharing opened {todayShare.count} {todayShare.count===1?"time":"times"} for this date. Resharing is available.</Text></View>}
+        <Text style={s.subtitle}>{book[formDate]?.imported?"? = unknown · Tap No to record zero":"Blank quantities = No"}</Text>
         {saveError && <View style={s.notice}><Text style={[s.error,{flex:1}]}>Order not saved to device.</Text><Pressable onPress={()=>persist(dataRef.current)}><Text style={s.link}>Retry save</Text></Pressable></View>}
         {attempted && !status.ready && <Text style={s.error}>Check the highlighted quantities.</Text>}
         {products.map(product=>{
@@ -353,7 +378,7 @@ export default function OrdersScreen(){
               <Text style={[s.productName,{flex:1}]}>{product.name}</Text>
               {complete&&entered&&<Ionicons name="checkmark-circle" size={19} color={colors.green} accessibilityLabel="Product complete"/>}
             </View>
-            {(stock==="zero"||stock==="review")&&<Pressable style={[s.stockMark,{backgroundColor:stock==="review"?colors.amberSoft:colors.greenSoft}]} onPress={openInsights} accessibilityLabel={product.name+" "+(stock==="review"?"Check balance":"Zero balance")}>
+            {(stock==="zero"||stock==="review")&&<Pressable style={[s.stockMark,{backgroundColor:stock==="review"?colors.amberSoft:colors.greenSoft}]} onPress={archived?()=>openHistoryInsights(formDate):openInsights} accessibilityLabel={product.name+" "+(stock==="review"?"Check balance":"Zero balance")}>
               <Ionicons name={stock==="review"?"alert-circle-outline":"checkmark-circle-outline"} size={15} color={stock==="review"?colors.amber:colors.green}/>
               <Text style={[s.link,{color:stock==="review"?colors.amber:colors.green}]}>{stock==="review"?"Check balance · expected 0":"Zero balance"}</Text>
             </Pressable>}
@@ -365,7 +390,7 @@ export default function OrdersScreen(){
                 <Text style={[s.fieldLabel,field.order&&{color:colors.green,fontWeight:"800"}]}>{field.label}</Text>
                 <View style={[s.inputRow,invalid&&{borderColor:colors.danger}]}>
                   <TextInput ref={ref=>{inputs.current[key]=ref;}} accessibilityLabel={product.name+" "+field.label+" "+field.unit}
-                    value={value} onChangeText={value=>edit(key,value)} placeholder="0" placeholderTextColor={colors.muted}
+                    value={value} onChangeText={value=>edit(key,value)} placeholder={book[formDate]?.imported&&values[key]===undefined?"?":"0"} placeholderTextColor={colors.muted}
                     keyboardType={field.unit==="pcs"?"number-pad":"decimal-pad"} returnKeyType={index<orderFields.length-1?"next":"done"}
                     submitBehavior="submit" onSubmitEditing={()=>{const next=orderFields[index+1];if(next)inputs.current[next.key]?.focus();else Keyboard.dismiss();}}
                     selectTextOnFocus maxLength={10} style={s.input}/>
@@ -385,9 +410,9 @@ export default function OrdersScreen(){
         })}
       </ScrollView>
       <View style={s.footer}>
-        <Text style={s.localStatus}>{saving?"Saving…":saveError?"Not saved":book[today]?"Saved on this device":"New daily order"}</Text>
+        <Text style={s.localStatus}>{saving?"Saving…":saveError?"Not saved":book[formDate]?"Saved on this device":"New daily order"}</Text>
         <Pressable disabled={!shareReady} onPress={openPreview} style={[s.primary,!shareReady&&{opacity:.5}]}>
-          <Ionicons name="logo-whatsapp" size={22} color="white"/><Text style={s.primaryText}>Preview & share</Text>
+          <Ionicons name="logo-whatsapp" size={22} color="white"/><Text style={s.primaryText}>{(archived?displayOrderDate(formDate)+" · ":"")+(todayShare?"Preview & resend":"Preview & share")}</Text>
           <Ionicons name="chevron-forward" size={18} color="white"/>
         </Pressable>
       </View>
@@ -452,11 +477,11 @@ export default function OrdersScreen(){
         <View style={s.modalHeader}><Text style={s.title}>Order history</Text><Pressable style={s.close} onPress={()=>setHistory(false)} accessibilityLabel="Close order history"><Ionicons name="close" size={25} color={colors.ink}/></Pressable></View>
         <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
           <Pressable style={s.smallButton} onPress={()=>setBatch(batch===null?"":null)}>
-            <Text style={s.link}>{batch===null?"Import past orders":"Cancel import"}</Text>
+            <Text style={s.link}>{batch===null?"Import orders":"Cancel import"}</Text>
           </Pressable>
           {batch!==null&&<View style={{gap:8}}>
-            <TextInput multiline value={batch} onChangeText={setBatch} accessibilityLabel="Past orders"
-              placeholder="Paste SEEF1 order block" placeholderTextColor={colors.ink}
+            <TextInput multiline value={batch} onChangeText={setBatch} accessibilityLabel="Paste order"
+              placeholder="Paste WhatsApp order or SEEF1 block" placeholderTextColor={colors.ink}
               autoCorrect={false} autoCapitalize="none" textAlignVertical="top" style={[s.messageEditor,{minHeight:108,height:130}]}/>
             <Pressable disabled={loading||saving||saveError||loadError} style={s.primary} onPress={reviewImport}>
               <Text style={s.primaryText}>Review import</Text>
@@ -475,6 +500,7 @@ export default function OrdersScreen(){
                   {mark&&<Text style={s.subtitle}>Share opened ×{mark.count}</Text>}
                 </View>
               </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={"Edit "+displayOrderDate(entry.date)} onPress={()=>editSaved(entry.date)} style={s.historyAction}><Ionicons name="pencil-outline" size={19} color={colors.brand}/></Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel={"View stock and delivery history for "+displayOrderDate(entry.date)} onPress={()=>openHistoryInsights(entry.date)} style={s.historyAction}><Ionicons name="analytics-outline" size={20} color={colors.brand}/></Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel={"Delete order for "+displayOrderDate(entry.date)} onPress={()=>deleteHistory(entry)} style={s.historyAction}><Ionicons name="trash-outline" size={20} color={colors.danger}/></Pressable>
             </View>;
@@ -482,41 +508,24 @@ export default function OrdersScreen(){
         </ScrollView>
       </SafeAreaView></SafeAreaProvider>
     </Modal>
-    <Modal visible={!!preview&&!history} animationType="slide" onRequestClose={()=>{if(!sharing){if(messageDraft!==null)setMessageDraft(null);else closePreview();}}}>
+    <Modal visible={!!preview&&!history} animationType="slide" onRequestClose={()=>{if(!sharing){closePreview();}}}>
       <SafeAreaProvider><SafeAreaView style={s.page}>
         <View style={s.modalHeader}>
-          <Text style={[s.title,{flex:1}]}>{messageDraft!==null?"Edit message":"WhatsApp order"}</Text>
-          <Pressable style={s.close} onPress={()=>{if(messageDraft!==null)setMessageDraft(null);else closePreview();}} disabled={sharing} accessibilityLabel="Close preview"><Ionicons name="close" size={25} color={colors.ink}/></Pressable>
+          <Text style={[s.title,{flex:1}]}>WhatsApp order</Text>
+          <Pressable style={s.close} onPress={()=>{closePreview();}} disabled={sharing} accessibilityLabel="Close preview"><Ionicons name="close" size={25} color={colors.ink}/></Pressable>
         </View>
-        {messageDraft!==null ? <>
-          <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-            <Text style={s.subtitle}>Changes apply to this message only. The saved quantities and reusable format stay unchanged.</Text>
-            <TextInput multiline value={messageDraft} onChangeText={setMessageDraft} accessibilityLabel="Edit WhatsApp message"
-              autoCapitalize="none" autoCorrect={false} textAlignVertical="top" style={s.messageEditor}/>
-          </ScrollView>
-          <View style={s.footer}>
-            <View style={s.toolbar}>
-              <Pressable style={[s.smallButton,{flex:1}]} onPress={()=>setMessageDraft(null)}><Text style={s.link}>Cancel</Text></Pressable>
-              <Pressable style={[s.primary,{flex:1,minHeight:44}]} onPress={finishMessageEdit}><Ionicons name="checkmark" color="white" size={19}/><Text style={s.primaryText}>Done</Text></Pressable>
-            </View>
-          </View>
-        </> : <>
           <ScrollView contentContainerStyle={s.content}>
             {preview && <>
               <View style={s.notice}><Ionicons name="logo-whatsapp" size={20} color={colors.green}/><Text style={[s.subtitle,{flex:1}]}>Choose the Seef Arad group in WhatsApp, then tap Send.</Text></View>
               <View style={s.toolbar}>
-                <Pressable disabled={sharing} style={s.smallButton} onPress={()=>setMessageDraft(message)}>
-                  <Ionicons name="pencil-outline" color={colors.brand} size={17}/><Text style={s.link}>Edit text</Text>
+                <Pressable disabled={sharing} style={s.smallButton} onPress={()=>editSaved(preview.date)}>
+                  <Ionicons name="pencil-outline" color={colors.brand} size={17}/><Text style={s.link}>Edit order</Text>
                 </Pressable>
-                {manualMessage!==null&&<Pressable disabled={sharing} style={s.smallButton} onPress={()=>setManualMessage(null)}>
-                  <Ionicons name="refresh-outline" color={colors.brand} size={17}/><Text style={s.link}>Reset text</Text>
-                </Pressable>}
               </View>
               {previewShare&&<View style={[s.notice,{backgroundColor:colors.amberSoft}]}><Ionicons name="alert-circle-outline" size={19} color={colors.amber}/><Text style={[s.subtitle,{flex:1,color:colors.ink}]}>Sharing was already opened {previewShare.count} {previewShare.count===1?"time":"times"} for this date.</Text></View>}
               {previewReview>0&&<View style={[s.notice,{backgroundColor:colors.amberSoft}]}><Ionicons name="alert-circle-outline" size={20} color={colors.amber}/><Text style={[s.subtitle,{flex:1,color:colors.ink}]}>{previewReview} {previewReview===1?"balance needs":"balances need"} review. Sharing is still available.</Text></View>}
               <View style={s.message}><OrderMessageText selectable style={s.messageText} message={message}/></View>
               {preview.date!==today && <Text style={s.error}>Archived order · {displayOrderDate(preview.date)}</Text>}
-              {manualMessage!==null&&<Text style={s.subtitle}>Edited for this share only</Text>}
             </>}
           </ScrollView>
           <View style={s.footer}>
@@ -525,7 +534,6 @@ export default function OrdersScreen(){
               <Text style={s.primaryText}>{sharing?"Opening…":"Share to WhatsApp"}</Text>
             </Pressable>
           </View>
-        </>}
       </SafeAreaView></SafeAreaProvider>
     </Modal>
   </View>;

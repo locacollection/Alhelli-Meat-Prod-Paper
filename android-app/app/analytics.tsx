@@ -10,7 +10,7 @@ import {useAppearance} from "../providers/appearance";
 import {useAuth} from "../providers/auth-provider";
 import {supabase} from "../lib/supabase";
 import {bahrainDate,type OrderData} from "../lib/meat-order";
-import {loadOrders} from "../lib/order-storage";
+import {loadOrders,onOrdersSaved} from "../lib/order-storage";
 import {productIdentity,shiftOrderDate} from "../lib/order-analytics";
 import {scanHistory} from "../lib/scan-history";
 import {report,previous,validPeriod,tabs,recipeKey,type Period,type Plot,type Tab,type ScanLog} from "../lib/analytics";
@@ -22,27 +22,45 @@ function Graph({plot,expand}:{plot:Plot;expand?:()=>void}){
  const {colors:c}=useAppearance();
  const [selected,setSelected]=useState(-1);
  const max=chartMax(plot),point=plot.points[selected];
- const heat=plot.title.startsWith("Mean use");
+ const height=expand?112:222;
+ const scale=Math.pow(10,Math.floor(Math.log10(max)));
+ const top=Math.ceil(max/scale*2)*scale/2;
+ const dated=plot.points.every(p=>/^\d{4}-\d{2}-\d{2}$/.test(p.label));
+ if(plot.points.length===1&&plot.series.length===1&&expand){
+   const only=plot.points[0];
+   return <Pressable onPress={()=>setSelected(selected===0?-1:0)} accessibilityRole="button" style={{gap:6,backgroundColor:c.surface,padding:14,borderRadius:16}}>
+     <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+       <View style={{flex:1}}><Text style={{color:c.ink,fontWeight:"700"}}>{plot.title}</Text><Text style={{color:c.muted,fontSize:12}}>{only.label}</Text></View>
+       <Text style={{color:c.brand,fontWeight:"800",fontSize:17}}>{only.values[0]} {plot.unit}</Text>
+       <Ionicons name={point?"chevron-up":"chevron-down"} size={16} color={c.muted}/>
+     </View>
+     {point?.details.map((v,i)=><Text key={i} style={{color:c.muted}}>{v}</Text>)}
+   </Pressable>;
+ }
  return <View style={{gap:10,backgroundColor:c.surface,padding:14,borderRadius:16}}>
    <View style={{flexDirection:"row",alignItems:"center"}}>
      <Text style={{flex:1,fontSize:16,color:c.ink,fontWeight:"800"}}>{plot.title} · {plot.unit}</Text>
      {expand&&<Pressable accessibilityLabel="Expand chart" onPress={expand} style={{padding:10}}><Ionicons name="expand-outline" size={20} color={c.brand}/></Pressable>}
    </View>
    <View style={{flexDirection:"row",flexWrap:"wrap",gap:10}}>{plot.series.map((name,i)=><Text key={name} style={{fontWeight:"700",color:palette[i],fontSize:12}}>● {name}</Text>)}</View>
-   <FlatList horizontal data={plot.points} keyExtractor={p=>p.label} extraData={selected} initialNumToRender={6}
+   <View style={{flexDirection:"row",alignItems:"flex-start",gap:5}}>
+   <View style={{height,marginTop:22,justifyContent:"space-between",alignItems:"flex-end"}}>
+     {[top,top/2,0].map(t=><Text key={t} style={{fontSize:10,color:c.muted,fontVariant:["tabular-nums"]}}>{Number(t.toPrecision(4))}</Text>)}
+   </View>
+   <FlatList style={{flex:1}} horizontal data={plot.points} keyExtractor={p=>p.label} extraData={selected} initialNumToRender={6}
      windowSize={4} contentContainerStyle={{paddingBottom:10,gap:6}}
      renderItem={({item:p,index:i})=><Pressable key={p.label} accessibilityRole="button" accessibilityLabel={p.label+" "+p.values.join(", ")}
-     onPress={()=>setSelected(i===selected?-1:i)} style={{width:Math.max(84,p.values.length*40),borderRadius:8,padding:3,backgroundColor:i===selected?c.greenSoft:c.canvas}}>
-     {heat?<View style={{height:65,justifyContent:"center",alignItems:"center",borderRadius:8,backgroundColor:"rgba(0,108,87,"+(0.08+0.92*(p.values[0]??0)/max)+")"}}>
-       <Text style={{fontWeight:"800",color:(p.values[0]??0)/max>0.55?"white":c.ink}}>{p.values[0]}</Text>
-     </View>:<View style={{height:expand?126:258,flexDirection:"row",alignItems:"flex-end",justifyContent:"center",gap:2}}>
+     onPress={()=>setSelected(i===selected?-1:i)} style={{width:Math.max(66,p.values.length*36),borderRadius:8,padding:3,backgroundColor:i===selected?c.greenSoft:c.surface}}>
+     <View style={{height:height+19,flexDirection:"row",alignItems:"flex-end",justifyContent:"center",gap:3}}>
+       {[0,0.5,1].map(t=><View key={t} style={{position:"absolute",left:0,right:0,bottom:height*t,borderTopWidth:1,borderColor:c.line}}/>)}
        {p.values.map((v,j)=><View key={j} style={{flex:1,alignItems:"center",gap:4}}>
          <Text adjustsFontSizeToFit numberOfLines={1} style={{fontSize:11,fontWeight:"700",color:c.ink}}>{v??"—"}</Text>
-         <View style={{height:v===null?0:v/max*(expand?98:230),width:"72%",borderTopLeftRadius:4,borderTopRightRadius:4,backgroundColor:palette[j]}}/>
+         <View style={{height:v===null?0:v/top*height,width:"72%",borderTopLeftRadius:4,borderTopRightRadius:4,backgroundColor:palette[j]}}/>
        </View>)}
-     </View>}
-     <Text numberOfLines={2} style={{borderTopWidth:1,borderColor:c.line,paddingTop:5,textAlign:"center",color:c.ink,fontSize:11,minHeight:37}}>{p.label}</Text>
+     </View>
+     <Text numberOfLines={2} style={{borderTopWidth:1,borderColor:c.line,paddingTop:5,textAlign:"center",color:c.ink,fontSize:11,minHeight:37}}>{dated?p.label.slice(8)+"/"+p.label.slice(5,7):p.label}</Text>
    </Pressable>}/>
+   </View>
    {point&&<View style={{gap:6}}><Text style={{fontWeight:"800",color:c.ink}}>{point.label}</Text>
      {point.details.map((v,i)=><Text key={i} selectable style={{color:c.muted}}>{v}</Text>)}</View>}
  </View>;
@@ -60,6 +78,9 @@ export default function Analytics(){
  const [papers,setPapers]=useState<SavedPaper[]>([]),[orders,setOrders]=useState<OrderData|null>(null),[logs,setLogs]=useState<ScanLog[]>([]);
  const [busy,setBusy]=useState(true),[warnings,setWarnings]=useState<string[]>([]),[refresh,setRefresh]=useState(0);
  const [full,setFull]=useState<Plot|null>(null),[sharing,setSharing]=useState(false);
+ useEffect(()=>onOrdersSaved(()=>{
+   if(tab==="Overview"||tab==="Orders"||tab==="Stock"){setFull(null);setRefresh(n=>n+1);}
+ }),[tab]);
  const valid=validPeriod(period),other=custom??(valid?previous(period):period);
  const start=compare&&other.start<period.start?other.start:period.start,end=compare&&other.end>period.end?other.end:period.end;
  const ready=valid&&(!compare||validPeriod(other));
@@ -147,7 +168,7 @@ export default function Analytics(){
         {chosen&&!options.some(([k])=>k===chosen)&&chip(chosen,()=>setFilter(""),true)}
         {options.map(([key,label])=><View key={key}>{chip(label,()=>setFilter(key),key===chosen)}</View>)}</ScrollView>}
       {warnings.map(w=><Text key={w} style={{color:c.amber}}>{w}</Text>)}
-      {results.some(r=>r.plots.length>0)&&<Text style={{color:c.muted,fontSize:12}}>Swipe charts for more dates. Tap a bar for details.</Text>}
+      {results.some(r=>r.plots.length>0)&&<Text style={{color:c.muted,fontSize:12}}>Tap a bar for details · Dates in DD/MM · — means no reading</Text>}
       {results.some(r=>r.cards.length||r.plots.length)&&<View style={{flexDirection:"row",gap:8}}>{["PDF","CSV","Share"].map(kind=>chip(kind,()=>void send(kind)))}{sharing&&<ActivityIndicator/>}</View>}
       {results.map((r,i)=><View key={JSON.stringify([i,tab,r.period,chosen,refresh])} style={{gap:12}}>
         {compare&&<Text style={{fontSize:17,fontWeight:"800",color:c.ink}}>{i?"Comparison":"Selected"} · {r.period.start} – {r.period.end}</Text>}

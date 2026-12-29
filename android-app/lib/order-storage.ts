@@ -10,9 +10,15 @@ export async function loadOrders(){
   const current=await AsyncStorage.getItem(key);
   return readOrderData(current===null?await AsyncStorage.getItem(legacyKey):current);
 }
+const listeners=new Set<()=>void>();
+export function onOrdersSaved(listener:()=>void){
+  listeners.add(listener);
+  return ()=>{listeners.delete(listener);};
+}
 export function storeOrders(data:OrderData){
   const snapshot=JSON.stringify(data);
   const result=pending.catch(()=>undefined).then(()=>AsyncStorage.setItem(key,snapshot));
   pending=result;
+  void result.then(()=>{if(pending===result)for(const listener of listeners)listener();},()=>{});
   return result;
 }
