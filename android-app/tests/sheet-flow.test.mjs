@@ -34,7 +34,7 @@ const hooks=registerHooks({resolve(spec,ctx,next){
   if(stubs[spec]) return {shortCircuit:true,url:"data:text/javascript,"+encodeURIComponent(stubs[spec])};
   return next(["./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
 }});
-const {scanAndCropSheetLabels}=await import("../lib/barcode-sheet.ts");
+const {scanAndCropSheetLabels,recoveryWindows,retryAt}=await import("../lib/barcode-sheet.ts");
 const {verifiedReading}=await import("../lib/production-core.ts");
 const {groupPapers}=await import("../lib/production-batch.ts");
 const {numberLabels}=await import("../lib/review-display.ts");
@@ -57,12 +57,12 @@ async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,scan,
     failCrop,scan:scan ?? (uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : []),
     read:()=>{reads++;return {text:typeof text==="function"?text(reads):text}},
     context:()=>{
-      let width=1200,height=1600,scaled=false;
+      let width=1200,height=1600,scaled=false,region;
       return {
-        crop(rect){width=rect.width;height=rect.height;return this},
+        crop(rect){region=rect;width=rect.width;height=rect.height;return this},
         resize(size){height=Math.round(height*size.width/width);width=size.width;scaled=true;return this},
         release(){releases++},
-        async renderAsync(){return {release(){releases++},async saveAsync(){return {uri:scaled?"zoom":"tile",width,height}}}}
+        async renderAsync(){return {release(){releases++},async saveAsync(){globalThis.fixture.region={...region,widthOut:width,heightOut:height};return {uri:scaled?"zoom":"tile",width,height}}}}
       };
     }
   };
@@ -252,4 +252,56 @@ test("failed text recognition goes to review while deliberate single-price skips
       assert.equal(entry.confirmed,skipOcr);
     }
   }
+});
+
+test("four distant columns recover top, internal and trailing stickers without duplicating repeated codes",async()=>{
+  const missing=new Set(["0:0","0:4","0:5","2:0","3:2","3:3"]);
+  const all=[7,10,10,4].flatMap((count,col)=>Array.from({length:count},(_,row)=>({
+    col,row,hit:box(95+row*150,barcode,50+col*290,80,25)
+  })));
+  const visible=all.filter(({col,row})=>!missing.has(col+":"+row));
+  assert.equal(visible.length,25);
+  let tight=0;
+  const result=await run("",{skipOcr:true,scan:uri=>{
+    if(uri==="sheet") return visible.map(v=>v.hit);
+    const r=globalThis.fixture.region;
+    if(!r || r.widthOut/r.width<3) return [];
+    tight++;
+    return all.flatMap(({hit})=>{
+      const {x,y,width,height}=hit.boundingBox;
+      const dx=x-r.originX,dy=y-r.originY;
+      if(dx<0 || dy<0 || dx+width>r.width || dy+height>r.height) return [];
+      return [box(dy*r.heightOut/r.height,barcode,dx*r.widthOut/r.width,
+        width*r.widthOut/r.width,height*r.heightOut/r.height)];
+    });
+  }});
+  assert.ok(tight>0 && tight<=12);
+  assert.equal(result.labels.length,31);
+  assert.deepEqual(result.labels.map(l=>[l.column,l.row]),all.map(v=>[v.col+1,v.row+1]));
+  assert.equal(result.reads,0);
+});
+test("tight retries are bounded and never manufacture labels",async()=>{
+  const hits=[100,250,700,850,1000].map(y=>box(y,barcode,100,80,28));
+  const result=await run("",{skipOcr:true,scan:uri=>uri==="sheet"?hits:[]});
+  assert.equal(result.labels.length,5);
+  assert.deepEqual(recoveryWindows([],3000,4000),[]);
+  const areas=recoveryWindows(hits.map(h=>h.boundingBox),1200,1600);
+  assert.ok(areas.length>0 && areas.every(r=>r.originX>=0 && r.originY>=0 && r.originX+r.width<=1200 && r.originY+r.height<=1600));
+});
+test("tap recovery keeps an existing row, inserts between neighbours and retains unreadable photos",async()=>{
+  const positions=[100,500].map((y,i)=>({column:2,row:i+1,bounds:{x:150,y,width:100,height:40}}));
+  globalThis.fixture={scan:()=>[box(500,barcode,616,768,200)]};
+  try{
+    assert.equal(await retryAt("sheet",1200,1600,positions,200,120),null);
+    const read=await retryAt("sheet",1200,1600,positions,200,320);
+    assert.equal(read.barcode,barcode);
+    assert.equal(read.row,2);
+    assert.equal(read.column,2);
+    assert.equal(inspectRead(read,owners,saved,true).state,"review");
+    globalThis.fixture.scan=()=>[];
+    const partial=await retryAt("sheet",1200,1600,positions,200,320);
+    assert.equal(partial.barcode,"");
+    assert.equal(partial.photoUri,"sheet/crop");
+    assert.equal(inspectRead(partial,owners,saved,true).state,"review");
+  }finally{delete globalThis.fixture}
 });

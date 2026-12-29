@@ -10,7 +10,7 @@ type Located = {barcode:string; bounds:Bounds; issue?:string; unsupported?:boole
 export type CroppedSheetLabel = { unsupported?:boolean; issue?:string; barcode: string; photoUri: string; ocrText: string; bounds: Bounds; column: number; row: number; scanOrder: number };
 export type SheetBarcodeBounds = Bounds;
 export type SheetScanProgress =
-  | { phase: "detected"; detections: Located[]; width:number; height:number; uri:string }
+  | { phase: "detected"; detections: Array<Located & {column:number;row:number}>; width:number; height:number; uri:string }
   | { phase: "checked"; label:CroppedSheetLabel }
   | { phase: "recovery"; completed:number; total:number }
   | { phase: "cropping"; current: number; total: number; barcode: string; bounds: Bounds };
@@ -81,6 +81,58 @@ function labelCropRegion(imageWidth: number, imageHeight: number, box: Bounds, o
   right = clamp(right, x + 1, imageWidth);
   bottom = clamp(bottom, y + 1, imageHeight);
   return { originX: x, originY: y, width: right - x, height: bottom - y };
+}
+
+const midX=(b:Bounds)=>b.x+b.width/2;
+const midY=(b:Bounds)=>b.y+b.height/2;
+const median=(values:number[])=>values.sort((a,b)=>a-b)[Math.floor(values.length/2)];
+
+function windowAt(x:number,y:number,w:number,h:number,imageWidth:number,imageHeight:number){
+  const width=Math.min(imageWidth,Math.ceil(w)),height=Math.min(imageHeight,Math.ceil(h));
+  return {originX:Math.max(0,Math.min(imageWidth-width,Math.round(x-width/2))),
+    originY:Math.max(0,Math.min(imageHeight-height,Math.round(y-height/2))),width,height};
+}
+
+// A missing first or last sticker leaves no internal gap. Search the ends
+// of each column too. Estimated positions never become production entries.
+export function recoveryWindows(boxes:Bounds[],width:number,height:number){
+  const bars=boxes.filter(b=>b.width>b.height);
+  if(!bars.length) return [];
+  const size=median(bars.map(b=>b.width));
+  if((bars.length<5 && size>width*.09) || (size>width*.115 && size>=240)) return [];
+  const columns:Bounds[][]=[];
+  for(const b of [...bars].sort((a,b)=>midX(a)-midX(b))){
+    const column=columns.find(c=>Math.abs(midX(c[0])-midX(b))<size*1.4);
+    if(column) column.push(b); else columns.push([b]);
+  }
+  const spacings=columns.flatMap(c=>c.sort((a,b)=>midY(a)-midY(b))
+    .slice(1).map((b,i)=>midY(b)-midY(c[i]))).filter(d=>d>size && d<size*3);
+  const pitch=spacings.length?median(spacings):size*1.85;
+  const gaps:Array<{x:number;y:number;priority:number}>=[];
+  for(const c of columns){
+    for(let i=1;i<c.length;i++){
+      const a=c[i-1],b=c[i],distance=midY(b)-midY(a);
+      if(distance<pitch*1.55) continue;
+      const steps=Math.min(6,Math.round(distance/pitch));
+      for(let j=1;j<steps;j++) gaps.push({x:midX(a)+(midX(b)-midX(a))*j/steps,
+        y:midY(a)+distance*j/steps,priority:0});
+    }
+    for(const direction of [-1,1]){
+      const b=direction<0?c[0]:c[c.length-1];
+      for(let n=1;n<=2;n++){
+        const y=midY(b)+direction*pitch*n;
+        if(y>0 && y<height) gaps.push({x:midX(b),y,priority:n});
+      }
+    }
+  }
+  const windows:ReturnType<typeof windowAt>[]=[];
+  for(const {x,y} of gaps.sort((a,b)=>a.priority-b.priority)){
+    if(windows.some(r=>Math.abs(r.originX+r.width/2-x)<size*.7 &&
+      Math.abs(r.originY+r.height/2-y)<r.height/2-size*.45)) continue;
+    windows.push(windowAt(x,y,size*2.7,pitch*1.65,width,height));
+    if(windows.length===12) break;
+  }
+  return windows;
 }
 
 /** Scans the full image and nine overlapping tiles, maps tile coordinates back to the sheet,
@@ -157,11 +209,14 @@ export async function scanAndCropSheetLabels(
     const originY=Math.max(0,Math.floor(row*imageHeight/n)-dy);
     const width=Math.min(imageWidth,Math.ceil((column+1)*imageWidth/n)+dx)-originX;
     const height=Math.min(imageHeight,Math.ceil((row+1)*imageHeight/n)+dy)-originY;
+    await scanRegion({originX,originY,width,height},retry?2:1,1800);
+  }
+  async function scanRegion({originX,originY,width,height}:ReturnType<typeof windowAt>,zoom:number,limit:number){
     const context=ImageManipulator.ImageManipulator.manipulate(bitmap ?? scanUri);
     try {
       context.crop({originX,originY,width,height});
-      if(retry) {
-        const factor=Math.min(2,1800/Math.max(width,height));
+      if(zoom>1) {
+        const factor=Math.min(zoom,limit/Math.max(width,height));
         if(factor>1) context.resize({width:Math.round(width*factor)});
       }
       const image=await context.renderAsync();
@@ -190,6 +245,12 @@ export async function scanAndCropSheetLabels(
         onProgress?.({phase:"recovery",completed:i,total:4});
         try { await scanTile(i%2,Math.floor(i/2),2,true); } catch { /* Keep earlier reads. */ }
       }
+    }
+    const windows=recoveryWindows(geometryDetections.map(d=>d.bounds),imageWidth,imageHeight);
+    for(const [i,area] of windows.entries()){
+      if(options?.cancelled()) return [];
+      onProgress?.({phase:"recovery",completed:i,total:windows.length});
+      try { await scanRegion(area,4,1280); } catch { /* Retain successful reads. */ }
     }
   } finally { bitmap?.release(); }
   if (options) for (const partial of uncertain) {
@@ -334,4 +395,43 @@ export async function scanAndCropSheetLabels(
     else if (options) finish({...detection,photoUri:"",ocrText:"",issue:detection.issue || "Sticker crop failed · check label"});
   }
   return cropped;
+}
+
+type Positioned={bounds:Bounds;column:number;row:number};
+export function insertionPosition(items:Positioned[],bounds:Bounds){
+  const closest=[...items].sort((a,b)=>Math.abs(midX(a.bounds)-midX(bounds))-Math.abs(midX(b.bounds)-midX(bounds)))[0];
+  const column=closest && Math.abs(midX(closest.bounds)-midX(bounds))<=1.35*Math.max(bounds.width,closest.bounds.width)
+    ? closest.column : Math.max(0,...items.map(d=>d.column))+1;
+  const row=1+items.filter(d=>d.column===column && midY(d.bounds)<midY(bounds)).length;
+  return {column,row};
+}
+
+export async function retryAt(uri:string,width:number,height:number,items:Positioned[],x:number,y:number){
+  const boxes=items.map(d=>d.bounds);
+  const size=median(boxes.map(b=>b.width)) || width*.08;
+  const near=(b:Bounds)=>Math.abs(midX(b)-x)<b.width*.75 && Math.abs(midY(b)-y)<Math.max(b.height,b.width*.45);
+  if(boxes.some(near)) return null;
+  let found:Located|undefined;
+  for(const factor of [2.6,4]){
+    const crop=windowAt(x,y,size*factor,size*factor*.68,width,height);
+    try {
+      const tile=await ImageManipulator.manipulateAsync(uri,[{crop},{resize:{width:Math.min(1440,crop.width*5)}}],
+        {compress:1,format:ImageManipulator.SaveFormat.PNG});
+      const sx=crop.width/tile.width,sy=crop.height/tile.height;
+      const candidates:Located[]=[];
+      for(const item of await readDetections(tile.uri)){
+        const b=item.boundingBox,barcode=String(item.rawValue || item.value || "").trim();
+        if(item.format!==32 || !b || !validLearningBarcode(barcode)) continue;
+        const bounds={x:crop.originX+b.x*sx,y:crop.originY+b.y*sy,width:b.width*sx,height:b.height*sy};
+        if(near(bounds) && !boxes.some(other=>overlapsSameBarcode(other,bounds))) candidates.push({bounds,barcode});
+      }
+      if(candidates.length===1){found=candidates[0];break;}
+    } catch { /* Try a wider crop, then offer a manual row. */ }
+  }
+  const bounds=found?.bounds ?? {x:Math.max(0,Math.min(width-size,x-size/2)),y:Math.max(0,Math.min(height-size*.4,y-size*.2)),width:size,height:size*.4};
+  if(boxes.some(b=>overlapsSameBarcode(b,bounds))) return null;
+  const crop=labelCropRegion(width,height,bounds,boxes);
+  const photo=await ImageManipulator.manipulateAsync(uri,[{crop}],{compress:1,format:ImageManipulator.SaveFormat.JPEG});
+  return {...insertionPosition(items,bounds),bounds,barcode:found?.barcode ?? "",photoUri:photo.uri,
+    issue:found?"Check recovered barcode":"Enter the printed barcode"};
 }
