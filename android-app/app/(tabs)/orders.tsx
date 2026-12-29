@@ -1,3 +1,4 @@
+import {prepareOrderImport} from "../../lib/order-import";
 import {AlhelliSeal} from "../../components/AlhelliSeal";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {ActivityIndicator,Alert,AppState,Keyboard,Linking,Modal,Pressable,ScrollView,Share,StyleSheet,Text,TextInput,View} from "react-native";
@@ -33,6 +34,7 @@ export default function OrdersScreen(){
   const [stockDate,setStockDate]=useState<string|null>(null);
   const [insightTab,setInsightTab]=useState<"stock"|"movement"|"delivery"|"supplier"|"recommended"|"weekly">("stock");
   const [smartMode,setSmartMode]=useState(true);
+  const [batch,setBatch]=useState<string|null>(null);
   const [historyMonth,setHistoryMonth]=useState(()=>monthForOrderDate(today));
   const [reportEnd,setReportEnd]=useState(today),[supplierEnd,setSupplierEnd]=useState(today);
   function openInsights(){Keyboard.dismiss();setInsightTab("stock");setStockDate(today);setReportEnd(today);setSupplierEnd(today);}
@@ -72,7 +74,7 @@ export default function OrdersScreen(){
     canPrevious:shiftOrderDate(end,1-days)>oldest,canNext:end<today
   });
   const previewReview=preview?stockChecks(book,preview.date,preview.values,preview.products).filter(check=>check.status==="review").length:0;
-  const generated=preview?buildOrderMessage(preview.date,preview.values,preview.products,data.format):"";
+  const generated=preview?buildOrderMessage(preview.date,preview.values,preview.products,data.format,preview.imported):"";
   const message=manualMessage??generated;
 
   const refreshDay=useCallback(()=>setToday(bahrainDate()),[]);
@@ -241,6 +243,27 @@ export default function OrdersScreen(){
       }}
     ]);
   }
+  function reviewImport(){
+    Keyboard.dismiss();
+    const current=dataRef.current;
+    try{
+      const {next,added,skipped,missing}=prepareOrderImport(current,batch??"",bahrainDate());
+      if(!added.length){Alert.alert("Already saved","All dates are in Order history.");return;}
+      const details=["Add "+added.map(displayOrderDate).join(", "),
+        skipped.length?"Keep existing "+skipped.map(displayOrderDate).join(", "):"",
+        missing.length?"Unknown quantities\n"+missing.join("\n"):""].filter(Boolean).join("\n\n");
+      Alert.alert("Import "+added.length+" orders?",details,[
+        {text:"Cancel",style:"cancel"},
+        {text:"Import",onPress:()=>{
+          if(current!==dataRef.current){Alert.alert("History changed","Review the import again.");return;}
+          persist(next);
+          setHistoryMonth(monthForOrderDate(added[added.length-1]));
+          setBatch(null);
+          void pending.current.then(()=>Alert.alert("Saved to Order history",added.length+" orders added. "+skipped.length+" skipped."),()=>Alert.alert("Import not saved","Use Retry save in Order history."));
+        }}
+      ]);
+    }catch(error){Alert.alert("Check order block",error instanceof Error?error.message:"Invalid orders");}
+  }
   function openHistoryOrder(date:string){
     const entry=dataRef.current.book[date];
     if(!entry)return;
@@ -262,7 +285,7 @@ export default function OrdersScreen(){
     shareBusy.current=true;setSharing(true);
     let opened=false;
     try{
-      const message=shareOrderText(buildOrderMessage(entry.date,entry.values,entry.products,dataRef.current.format),manualMessage);
+      const message=shareOrderText(buildOrderMessage(entry.date,entry.values,entry.products,dataRef.current.format,entry.imported),manualMessage);
       await pending.current;
       try{
         await Linking.openURL(whatsappOrderUrl(message));opened=true;
@@ -427,7 +450,18 @@ export default function OrdersScreen(){
     <Modal visible={history} animationType="slide" onRequestClose={()=>setHistory(false)}>
       <SafeAreaProvider><SafeAreaView style={s.page}>
         <View style={s.modalHeader}><Text style={s.title}>Order history</Text><Pressable style={s.close} onPress={()=>setHistory(false)} accessibilityLabel="Close order history"><Ionicons name="close" size={25} color={colors.ink}/></Pressable></View>
-        <ScrollView contentContainerStyle={s.content}>
+        <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+          <Pressable style={s.smallButton} onPress={()=>setBatch(batch===null?"":null)}>
+            <Text style={s.link}>{batch===null?"Import past orders":"Cancel import"}</Text>
+          </Pressable>
+          {batch!==null&&<View style={{gap:8}}>
+            <TextInput multiline value={batch} onChangeText={setBatch} accessibilityLabel="Past orders"
+              placeholder="Paste SEEF1 order block" placeholderTextColor={colors.ink}
+              autoCorrect={false} autoCapitalize="none" textAlignVertical="top" style={[s.messageEditor,{minHeight:108,height:130}]}/>
+            <Pressable disabled={loading||saving||saveError||loadError} style={s.primary} onPress={reviewImport}>
+              <Text style={s.primaryText}>Review import</Text>
+            </Pressable>
+          </View>}
           <OrderCalendar data={data} today={today} month={historyMonth} onMonthChange={setHistoryMonth} onSelect={openHistoryOrder}/>
           {!historyEntries.length&&<Text style={s.subtitle}>No saved orders this month.</Text>}
           {saveError&&<View style={s.notice}><Text style={[s.error,{flex:1}]}>History not saved to device.</Text><Pressable onPress={()=>persist(dataRef.current)}><Text style={s.link}>Retry save</Text></Pressable></View>}

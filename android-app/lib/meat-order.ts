@@ -48,7 +48,7 @@ export const fieldKey=(product:string,field:string)=>product+":"+field;
 export const fieldsFor=(products:readonly OrderProduct[])=>products.flatMap(p=>p.fields.map(f=>({...f,key:fieldKey(p.id,f.id),product:p.id})));
 export const orderFields=fieldsFor(orderProducts);
 export type OrderValues=Record<string,string>;
-export type DailyOrder={date:string;updatedAt:number;values:OrderValues;products:readonly OrderProduct[]};
+export type DailyOrder={imported?:boolean;date:string;updatedAt:number;values:OrderValues;products:readonly OrderProduct[]};
 export type OrderBook=Record<string,DailyOrder>;
 export type OrderFormat={header:string;product:string;cuts:string;legOnly:string;shoulderOnly:string};
 type LegacyOrderFormat=Pick<OrderFormat,"header"|"product"|"cuts">;
@@ -166,11 +166,11 @@ export function formatCutOrder(legValue:string|undefined,shoulderValue:string|un
   const parts={leg:leg+" pcs",shoulder:shoulder+" pcs"};
   return renderFormat(leg && shoulder?template.cuts:leg?template.legOnly:template.shoulderOnly,parts);
 }
-export function buildOrderMessage(date:string,values:OrderValues,products:readonly OrderProduct[]=orderProducts,format:OrderFormat|LegacyOrderFormat=defaultOrderFormat){
+export function buildOrderMessage(date:string,values:OrderValues,products:readonly OrderProduct[]=orderProducts,format:OrderFormat|LegacyOrderFormat=defaultOrderFormat,imported=false){
   if(!orderStatus(values,products).ready)throw Error("Correct invalid quantities first.");
   const template=validateOrderFormat(format);
   const rows=products.map(p=>{
-    const formatted=(f:OrderField)=>formatOrderQuantity(values[fieldKey(p.id,f.id)],f.unit);
+    const formatted=(f:OrderField)=>imported&&values[fieldKey(p.id,f.id)]===undefined?"Unknown":formatOrderQuantity(values[fieldKey(p.id,f.id)],f.unit);
     const field=(id:string)=>formatted(p.fields.find(f=>f.id===id)!);
     const order=p.fields.some(f=>f.id==="leg")?
       formatCutOrder(values[fieldKey(p.id,"leg")],values[fieldKey(p.id,"shoulder")],template):field("order");
@@ -222,7 +222,9 @@ export function stockChecks(book:OrderBook,date:string,values:OrderValues,produc
       yesterday={display:amount(old,prior.values,"display"),store:amount(old,prior.values,"store"),order};
     }
     let status:StockCheck["status"]="not-applicable";
-    if(Object.values(today).some(v=>v.value===null))status="invalid";
+    if((book[date]?.imported&&["received","display","store"].some(id=>values[fieldKey(product.id,id)]===undefined))||
+      (prior?.imported&&["display","store"].some(id=>prior.values[fieldKey(product.id,id)]===undefined)))status="not-applicable";
+    else if(Object.values(today).some(v=>v.value===null))status="invalid";
     else if(!yesterday)status="no-history";
     else if(yesterday.display.value===null||yesterday.store.value===null)status="invalid";
     else if(yesterday.display.value===0&&yesterday.store.value===0&&today.received.value===0){
@@ -247,7 +249,7 @@ export function deliveryChecks(book:OrderBook,date:string,products:readonly Orde
   const previousProducts=new Map(prior?.products.map(p=>[p.id,p]));
   return products.map(product=>{
     const old=previousProducts.get(product.id),receivedField=product.fields.find(f=>f.id==="received")!;
-    const received=current?{value:quantity(current.values[fieldKey(product.id,"received")],receivedField.unit),unit:receivedField.unit}:undefined;
+    const received=current&&!(current.imported&&current.values[fieldKey(product.id,"received")]===undefined)?{value:quantity(current.values[fieldKey(product.id,"received")],receivedField.unit),unit:receivedField.unit}:undefined;
     const row:DeliveryCheck={product,ordered:"—",received,difference:null,status:"no-history"};
     if(!prior||!old||old.code!==product.code)return row;
     const requested=old.fields.filter(f=>f.order);
@@ -462,7 +464,7 @@ function readBook(raw:unknown,legacy:boolean):OrderBook{
       if(typeof value!=="string" || value.length>16)throw Error("Invalid saved quantity");
       values[f.key]=value;
     }
-    result[key]={date:key,updatedAt:entry.updatedAt,values,products};
+    result[key]={...(entry.imported===true?{imported:true}:{}),date:key,updatedAt:entry.updatedAt,values,products};
   }
   return result;
 }
