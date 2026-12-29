@@ -27,11 +27,15 @@ export async function alternateDecode(image:Raster){
   const codes=new Set<string>(),votes=new Map<string,number>();
   for(const vertical of [false,true]){
     const span=vertical?h:w,rows=vertical?w:h;
+    const values=new Uint8Array(span),bits=new BitArray(span),reader=new EAN13Reader();
+    const hints=new Map();
+    let lastRow=-1;
     // Dense but bounded scan lines, covering the barcode even when the crop
     // includes a large amount of white paper or is rotated.
     for(let k=1;k<=28;k++){
       const row=Math.min(rows-1,Math.round(rows*k/29));
-      const values=new Uint8Array(span);
+      if(row===lastRow)continue;
+      lastRow=row;
       let min=255,max=0;
       for(let x=0;x<span;x++){
         const i=(vertical?x*w+row:row*w+x)*c;
@@ -42,11 +46,21 @@ export async function alternateDecode(image:Raster){
       const found=new Set<string>();
       for(const f of [.42,.57]){
         const threshold=min+(max-min)*f;
+        // A full EAN-13 has 59 alternating runs. Lines with fewer than
+        // 50 transitions cannot yield a valid code (allow minor noise).
+        let transitions=0,previous=values[0]<threshold;
+        bits.clear();
+        for(let i=0;i<span;i++){
+          const dark=values[i]<threshold;
+          if(i && dark!==previous)transitions++;
+          if(dark)bits.set(i);
+          previous=dark;
+        }
+        if(transitions<50)continue;
         for(const reverse of [false,true]){
-          const bits=new BitArray(span);
-          for(let i=0;i<span;i++)if(values[reverse?span-i-1:i]<threshold)bits.set(i);
+          if(reverse)bits.reverse();
           try{
-            const text=new EAN13Reader().decodeRow(row,bits,new Map()).getText();
+            const text=reader.decodeRow(row,bits,hints).getText();
             if(validLearningBarcode(text))found.add(text);
           }catch{}
         }

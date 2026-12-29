@@ -18,7 +18,7 @@ test("corners and edges clamp; center moves without changing the crop",()=>{
 });
 
 const stubs={
-  "expo-file-system":"export class File {constructor(uri){this.uri=uri} delete(){} async bytes(){return globalThis.fixture.png}}",
+  "expo-file-system":"export class File {constructor(uri){this.uri=uri} delete(){globalThis.fixture?.deleted?.push(this.uri)} async bytes(){return globalThis.fixture.png}}",
   "@react-native-ml-kit/barcode-scanning":"export default {scan:uri=>globalThis.fixture.scan(uri)}",
   "@react-native-ml-kit/text-recognition":"export default {recognize:()=>globalThis.fixture.read()}",
   "expo-image-manipulator":`
@@ -36,7 +36,7 @@ const hooks=registerHooks({resolve(spec,ctx,next){
   if(stubs[spec]) return {shortCircuit:true,url:"data:text/javascript,"+encodeURIComponent(stubs[spec])};
   return next(["./sheet-vision","./vision-photo","./sticker-fields","./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
 }});
-const {scanAndCropSheetLabels,recoveryWindows,retryAt,rescanLabel}=await import("../lib/barcode-sheet.ts");
+const {scanAndCropSheetLabels,recoveryWindows,retryAt,rescanLabel,completeStickerCoverage}=await import("../lib/barcode-sheet.ts");
 const {verifiedReading}=await import("../lib/production-core.ts");
 const {groupPapers}=await import("../lib/production-batch.ts");
 const {numberLabels}=await import("../lib/review-display.ts");
@@ -55,11 +55,11 @@ test("barcode alone or contradictory sticker cannot short circuit OCR",()=>{
   assert.equal(verifiedReading(barcode,recipe,good),true);
 });
 
-async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recover,scan,progress,failCrop=false,visual=false,png,checkStickers}={}) {
+async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recover,scan,progress,failCrop=false,visual=false,png,checkStickers,deleted}={}) {
   let reads=0,tiles=0,releases=0;
   globalThis.fixture={
-    png,failCrop,scan:scan ?? (uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : []),
-    read:()=>{reads++;return {text:typeof text==="function"?text(reads):text}},
+    png,deleted,failCrop,scan:scan ?? (uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : []),
+    read:()=>{reads++;const result=typeof text==="function"?text(reads):text;return typeof result==="string"?{text:result}:result},
     context:()=>{
       let width=1200,height=1600,scaled=false,region;
       return {
@@ -497,4 +497,61 @@ test("rescan falls back to printed EAN and blocks a close-up containing two diff
   assert.equal(result.labels[0].barcode,"");
   assert.ok(result.labels[0].photoUri);
   assert.equal(inspectRead(result.labels[0],owners,saved,true).state,"possible");
+});
+
+test("complete coverage requires a unique match for every independent sticker",()=>{
+  const a={x:100,y:200,width:150,height:50};
+  const b={...a,y:500};
+  assert.equal(completeStickerCoverage([a,b],[{...a,x:105},{...b,y:505}]),true);
+  assert.equal(completeStickerCoverage([a,b],[a]),false);
+  assert.equal(completeStickerCoverage([a,b],[a,{...a,x:106}]),false);
+  assert.equal(completeStickerCoverage([a,{...a,y:250}],[a,{...a,y:250}]),false);
+});
+test("clean tiny-barcode sheet skips speculative native passes only with dual independent coverage",async()=>{
+  const {stickerShapes}=await import("../lib/sheet-vision.ts");
+  const width=600,height=800,data=new Uint8Array(width*height*3).fill(215);
+  for(const top of [100,255,410])for(const left of [60,150])
+    for(let y=top;y<top+40;y++)for(let x=left;x<left+40;x++)data.set([80,120,20],(y*width+x)*3);
+  const image={width,height,data,channels:3};
+  const bounds=stickerShapes(image).map(({bars:b})=>({x:b.x*2,y:b.y*2,width:b.width*2,height:b.height*2}));
+  assert.equal(bounds.length,3);
+  assert.ok(bounds.every(b=>b.width<190));
+  const lines=bounds.map(b=>({text:barcode,frame:{left:b.x,top:b.y+b.height/2+b.width*.14,width:b.width,height:14}}));
+  const png=encode(image);
+  let scans=0;
+  const scan=uri=>{scans++;return uri==="sheet"?bounds.map(boundingBox=>({rawValue:barcode,format:32,boundingBox})):[]};
+  const fast=await run(()=>({blocks:[{lines}]}),{scan,visual:true,png,checkStickers:()=>{},skipOcr:true});
+  assert.equal(fast.labels.length,3);
+  assert.equal(scans,10);
+  scans=0;
+  const fallback=await run("",{scan,visual:true,png,checkStickers:()=>{},skipOcr:true});
+  assert.equal(fallback.labels.length,3);
+  assert.ok(scans>=14);
+});
+test("unread sticker anchors trigger targeted recovery before the broad retry grid",async()=>{
+  let firstZoom;
+  const lines=[{text:barcode,frame:{left:80,top:320,width:150,height:16}}];
+  const result=await run(()=>({blocks:[{lines}]}),{
+    skipOcr:true,checkStickers:()=>{},
+    scan:uri=>{
+      if(uri!=="zoom" || firstZoom)return [];
+      firstZoom={...globalThis.fixture.region};
+      const {originX,originY,width,widthOut,height,heightOut}=firstZoom;
+      const x=155,y=299;
+      return [{format:32,rawValue:barcode,boundingBox:{x:(x-originX)*widthOut/width,y:(y-originY)*heightOut/height,width:120*widthOut/width,height:40*heightOut/height}}];
+    }
+  });
+  assert.ok(firstZoom && firstZoom.width<500,"first recovery is a local crop rather than a sheet quadrant");
+  assert.equal(result.labels.length,1);
+  assert.equal(result.labels[0].barcode,barcode);
+});
+test("unused rotated crops are released without deleting displayed sticker files",async()=>{
+  const deleted=[];
+  const result=await run(n=>n%5===0?good:"",{deleted});
+  assert.ok(deleted.includes("sheet/rotate180"));
+  assert.ok(deleted.includes("sheet/crop/rotate90"));
+  assert.ok(deleted.includes("sheet/crop"));
+  assert.ok(result.labels.every(l=>l.photoUri==="sheet/rotate180/crop"));
+  assert.ok(!deleted.includes("sheet/rotate180/crop"));
+  assert.ok(!deleted.includes("sheet"));
 });
