@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 const items = [
   { name: "index", title: "Desk", icon: "grid-outline", active: "grid" },
   { name: "production", title: "Production", icon: "scale-outline", active: "scale" },
+  { name: "orders", title: "Orders", icon: "clipboard-outline", active: "clipboard" },
   { name: "learning", title: "Products", icon: "pricetag-outline", active: "pricetag" },
   { name: "tools", title: "Records", icon: "library-outline", active: "library" }
 ] as const;
@@ -40,9 +41,9 @@ export default function TabLayout() {
           key={item.name}
           name={item.name}
           options={{
-            title: pulse ? ({index:"Home",production:"Batch",learning:"Products",tools:"Tools"})[item.name] : item.title,
+            title: pulse ? ({index:"Home",production:"Batch",orders:"Orders",learning:"Products",tools:"Tools"})[item.name] : item.title,
             tabBarIcon: ({ color, size, focused }) => pulse ? (
-              <View style={{backgroundColor:focused ? colors.blueSoft : "transparent",width:54,height:31,borderRadius:16,alignItems:"center",justifyContent:"center"}}>
+              <View style={{backgroundColor:focused ? colors.blueSoft : "transparent",width:50,height:31,borderRadius:16,alignItems:"center",justifyContent:"center"}}>
                 <Ionicons name={item.name==="production" ? "scan-outline" : focused ? item.active : item.icon} size={21} color={color}/>
               </View>
             ) : (

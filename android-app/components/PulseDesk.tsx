@@ -33,6 +33,11 @@ export function PulseDesk({version}:{version:string}){
       <Text style={s.heroTitle}>Production</Text>
       <View style={s.cta}><Text style={s.ctaText}>Open batch</Text><Ionicons name="arrow-forward" size={19} color="#10213C"/></View>
     </Pressable>
+    <Pressable accessibilityRole="button" onPress={()=>router.navigate("/(tabs)/orders" as any)} style={({pressed})=>[s.orderHero,pressed&&s.down]}>
+      <View style={[s.icon,{backgroundColor:"#D9F6EF"}]}><Ionicons name="clipboard-outline" size={25} color="#007363"/></View>
+      <View style={{flex:1}}><Text style={s.tileTitle}>Daily meat order</Text><Text style={s.orderDetail}>Seef Arad · WhatsApp</Text></View>
+      <Ionicons name="chevron-forward" color="#475E76" size={21}/>
+    </Pressable>
     <Text style={s.label}>Quick access</Text>
     <View style={s.grid}>{links.map(([title,icon,route,bg,fg])=>
       <Pressable key={route} accessibilityRole="button" onPress={()=>router.navigate(route as any)} style={({pressed})=>[s.tile,pressed&&s.down]}>
@@ -55,6 +60,8 @@ const s=StyleSheet.create({
  heroTitle:{color:"white",fontWeight:"800",fontSize:27,marginTop:14,letterSpacing:-0.6},
  cta:{backgroundColor:"#8BF4D8",borderRadius:15,paddingHorizontal:16,minHeight:49,marginTop:15,alignItems:"center",justifyContent:"space-between",flexDirection:"row"},
  ctaText:{fontSize:15,color:"#10213C",fontWeight:"800"},
+ orderHero:{marginTop:12,padding:14,borderRadius:16,backgroundColor:"white",flexDirection:"row",alignItems:"center",gap:10},
+ orderDetail:{color:"#475E76",fontSize:12,marginTop:3},
  label:{fontWeight:"800",fontSize:18,color:"#10213C",marginTop:16,marginBottom:12},
  grid:{flexDirection:"row",gap:12,flexWrap:"wrap"},
  tile:{flexBasis:"45%",flexGrow:1,backgroundColor:"white",borderRadius:16,padding:13,gap:10},

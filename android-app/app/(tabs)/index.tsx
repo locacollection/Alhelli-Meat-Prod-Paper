@@ -42,6 +42,11 @@ export default function HomeScreen() {
         <Ionicons name="arrow-forward" size={21} color="#FFF8ED"/>
       </Pressable>
 
+      <Pressable onPress={() => open("/(tabs)/orders")} style={({pressed})=>[styles.moduleRow,pressed&&styles.pressed]}>
+        <View style={styles.moduleIcon}><Ionicons name="clipboard-outline" size={20} color={colors.green}/></View>
+        <View style={styles.moduleCopy}><Text style={styles.moduleTitle}>Daily meat order</Text></View>
+        <Ionicons name="arrow-forward" size={18} color={colors.brand}/>
+      </Pressable>
       <Pressable onPress={() => open("/(tabs)/learning")} style={({pressed})=>[styles.moduleRow,pressed&&styles.pressed]}>
         <View style={styles.moduleIcon}><Ionicons name="pricetag-outline" size={20} color={colors.green}/></View>
         <View style={styles.moduleCopy}><Text style={styles.moduleTitle}>Products</Text></View>
