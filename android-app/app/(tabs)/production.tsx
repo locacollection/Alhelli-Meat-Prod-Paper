@@ -19,7 +19,7 @@ import {
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { SheetEditor } from "../../components/SheetEditor";
-import { readStickerDetail, retryAt, scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanProgress } from "../../lib/barcode-sheet";
+import { readStickerDetail, retryAt, scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanMetrics, type SheetScanProgress } from "../../lib/barcode-sheet";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import * as Print from "expo-print";
@@ -56,6 +56,7 @@ type SheetScanStage = {
   tile:number;
   retry?:string;
   elapsed?:string;
+  metrics?:SheetScanMetrics;
   checked:number;
   uri: string;
   width: number;
@@ -685,8 +686,9 @@ function BatchWorkspace() {
             visualRecovery:true,
             recover:label=>recoverSticker(label,owners,(uri,digits,cancel)=>readStickerDetail(uri,digits,cancel,true),()=>stopScan.current),
             checkStickers:ok=>update({stickerCheckFailed:!ok}),
+            metrics:metrics=>update({metrics}),
             cancelled:()=>stopScan.current,
-            tile:tile=>update({tile}),
+            tile:tile=>update({tile,retry:undefined}),
             include:barcode=>!("error" in routeLabel(barcode,owners)),
             skipOcr:barcode=>{
               const result=routeLabel(barcode,owners);
@@ -1525,6 +1527,7 @@ function BatchWorkspace() {
                         #{i+1} · {d.barcode || "Unreadable"} · {d.reason}
                       </Text>)}
                   </ScrollView>}
+                {scanStage.metrics && <Text style={styles.sheetScanSubtitle}>Detection {(scanStage.metrics.detectionMs/1000).toFixed(1)}s · Labels {(scanStage.metrics.labelMs/1000).toFixed(1)}s · {scanStage.metrics.nativeReads} barcode passes</Text>}
                 {scanStage.stickerCheckFailed && <Text style={{color:"#FFD052"}}>Sticker check unavailable · inspect sheet</Text>}
                 <View style={styles.sheetTools}>
                   {scanStage.photoTotal>1 && <Pressable accessibilityLabel="Previous sheet" disabled={retrying || scanStage.photoNumber===1}

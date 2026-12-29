@@ -24,11 +24,13 @@ const stubs={
   "expo-image-manipulator":`
     export const SaveFormat={JPEG:'jpeg',PNG:'png'};
     export const ImageManipulator={manipulate:()=>globalThis.fixture.context()};
-    export const manipulateAsync=async (uri,[action])=>{
+    export const manipulateAsync=async (uri,actions)=>{
+      const action=actions[0];
+      globalThis.fixture.transforms?.push({uri,actions});
       if(action?.crop && globalThis.fixture.failCrop) throw new Error("crop failed");
       return ({
       uri:uri+(action?.rotate?"/rotate"+action.rotate:action?.crop?"/crop":""),
-      width:2000,height:1200
+      width:globalThis.fixture.smallCrop && action?.crop?650:2000,height:globalThis.fixture.smallCrop && action?.crop?400:1200
     });}
   `
 };
@@ -55,10 +57,10 @@ test("barcode alone or contradictory sticker cannot short circuit OCR",()=>{
   assert.equal(verifiedReading(barcode,recipe,good),true);
 });
 
-async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recover,scan,progress,failCrop=false,visual=false,png,checkStickers,deleted}={}) {
+async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recover,scan,progress,failCrop=false,visual=false,png,checkStickers,deleted,metrics,smallCrop,transforms}={}) {
   let reads=0,tiles=0,releases=0;
   globalThis.fixture={
-    png,deleted,failCrop,scan:scan ?? (uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : []),
+    png,deleted,smallCrop,transforms,failCrop,scan:scan ?? (uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : []),
     read:()=>{reads++;const result=typeof text==="function"?text(reads):text;return typeof result==="string"?{text:result}:result},
     context:()=>{
       let width=1200,height=1600,scaled=false,region;
@@ -72,7 +74,7 @@ async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recov
   };
   try {
     const labels=await scanAndCropSheetLabels("sheet",1200,1600,progress,undefined,1,{
-      visualRecovery:visual,checkStickers,recover,skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:typeof include==="function"?include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
+      visualRecovery:visual,checkStickers,metrics,recover,skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:typeof include==="function"?include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
     });
     return {labels,reads,tiles,releases};
   } finally {delete globalThis.fixture}
@@ -554,4 +556,61 @@ test("unused rotated crops are released without deleting displayed sticker files
   assert.ok(result.labels.every(l=>l.photoUri==="sheet/rotate180/crop"));
   assert.ok(!deleted.includes("sheet/rotate180/crop"));
   assert.ok(!deleted.includes("sheet"));
+});
+
+test("large clean full read independently corroborated skips all nine tile passes",async()=>{
+  const {stickerShapes}=await import("../lib/sheet-vision.ts");
+  const width=600,height=800,data=new Uint8Array(width*height*3).fill(215);
+  for(const top of [70,300,530])for(const left of [60,200])
+    for(let y=top;y<top+55;y++)for(let x=left;x<left+65;x++)data.set([80,120,20],(y*width+x)*3);
+  const image={width,height,data,channels:3};
+  const bounds=stickerShapes(image).map(({bars:b})=>({x:b.x*2,y:b.y*2,width:b.width*2,height:b.height*2}));
+  assert.equal(bounds.length,3);
+  assert.ok(bounds.every(b=>b.width>=190));
+  const lines=bounds.map(b=>({text:barcode,frame:{left:b.x,top:b.y+b.height/2+b.width*.14,width:b.width,height:14}}));
+  let scans=0,stats;
+  const result=await run(()=>({blocks:[{lines}]}),{
+    scan:uri=>{scans++;return uri==="sheet"?bounds.map(boundingBox=>({rawValue:barcode,format:32,boundingBox})):[]},
+    visual:true,png:encode(image),checkStickers:()=>{},skipOcr:true,metrics:m=>stats=m
+  });
+  assert.equal(result.labels.length,3);
+  assert.equal(scans,1);
+  assert.equal(stats.nativeReads,1);
+  assert.equal(stats.recoveryReads,0);
+  assert.ok(stats.detectionMs>=stats.stickerCheckMs && stats.labelMs>=0);
+  // Uncorroborated full-image reads must still search the tiles.
+  scans=0;
+  const fallback=await run(()=>({blocks:[{lines:lines.slice(0,2)}]}),{
+    scan:uri=>{scans++;return uri==="sheet"?bounds.map(boundingBox=>({rawValue:barcode,format:32,boundingBox})):[]},
+    visual:true,png:encode(image),checkStickers:()=>{},skipOcr:true
+  });
+  assert.equal(fallback.labels.length,3);
+  assert.equal(scans,10);
+});
+test("noisy sticker evidence cannot stack an unlimited second recovery pass",async()=>{
+  const hits=[100,250,700,850,1000].map(y=>box(y,barcode,100,80,28));
+  const lines=Array.from({length:15},(_,i)=>({text:barcode,frame:{
+    left:450+(i%3)*200,top:100+Math.floor(i/3)*280,width:80,height:10
+  }}));
+  let scans=0,stats;
+  const found=await run(()=>({blocks:[{lines}]}),{
+    skipOcr:true,checkStickers:()=>{},metrics:m=>stats=m,
+    scan:uri=>{scans++;return uri==="sheet"?hits:[]}
+  });
+  assert.ok(scans<=22,"ten initial passes plus no more than twelve total recovery passes");
+  assert.equal(stats.nativeReads,scans);
+  assert.equal(stats.recoveryReads,scans-10);
+  assert.equal(found.labels.filter(l=>l.barcode===barcode).length,hits.length);
+  assert.ok(found.labels.some(l=>l.possible),"unresolved anchors remain visible for review");
+});
+
+test("small sideways OCR retries combine rotate and upscale in one native image operation",async()=>{
+  const transforms=[];
+  const result=await run(n=>n%2===0?good:"",{smallCrop:true,transforms});
+  assert.equal(result.labels.length,3);
+  assert.equal(result.reads,6);
+  const rotations=transforms.filter(c=>c.uri.endsWith("/crop") && c.actions.some(a=>a.rotate));
+  assert.equal(rotations.length,3);
+  assert.ok(rotations.every(c=>c.actions.length===2 && c.actions[1].resize?.width===1800));
+  assert.ok(result.labels.every(l=>l.photoUri==="sheet/crop"));
 });

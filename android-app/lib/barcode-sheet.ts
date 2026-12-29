@@ -14,6 +14,7 @@ type DetectedBarcode = { format: number; value?: string | null; rawValue?: strin
 type Located = {smartText?:string;possible?:boolean;barcode:string; bounds:Bounds; issue?:string; unsupported?:boolean};
 export type CroppedSheetLabel = { smartText?:string;possible?:boolean; unsupported?:boolean; issue?:string; barcode: string; photoUri: string; ocrText: string; bounds: Bounds; column: number; row: number; scanOrder: number };
 export type SheetBarcodeBounds = Bounds;
+export type SheetScanMetrics = { nativeReads:number; recoveryReads:number; detectionMs:number; stickerCheckMs:number; labelMs:number };
 export type SheetScanProgress =
   | { phase: "detected"; detections: Array<Located & {column:number;row:number}>; width:number; height:number; uri:string }
   | { phase: "checked"; label:CroppedSheetLabel }
@@ -229,6 +230,7 @@ export async function scanAndCropSheetLabels(
     visualRecovery?:boolean;
     recover?:(label:CroppedSheetLabel)=>Promise<void>;
     checkStickers?:(ok:boolean)=>void;
+    metrics?:(value:SheetScanMetrics)=>void;
     skipOcr?: (barcode:string)=>boolean;
     accept: (barcode:string,text:string)=>boolean;
     include: (barcode:string)=>boolean;
@@ -237,6 +239,8 @@ export async function scanAndCropSheetLabels(
   }
 ): Promise<CroppedSheetLabel[]> {
   if (imageWidth <= 0 || imageHeight <= 0) return [];
+  const started=Date.now();
+  let nativeReads=0,recoveryReads=0,stickerCheckMs=0;
   // Android's picker reports oriented dimensions and Expo loads the bitmap
   // through Glide. Save the upright pixels without applying a second rotation
   // so the raw barcode decoder and the editor use the same coordinates.
@@ -259,6 +263,7 @@ export async function scanAndCropSheetLabels(
   const geometryDetections: Located[] = [];
   const uncertain: Located[] = [];
   const addDetections = async (scanUri: string, offsetX: number, offsetY: number, scaleX: number, scaleY: number) => {
+    nativeReads++;
     const items = await readDetections(scanUri);
     for (const item of items) {
       // Other linear symbologies are visible in production but never routed as PLUs.
@@ -284,8 +289,18 @@ export async function scanAndCropSheetLabels(
   };
   let failed=false;
   try { await addDetections(scanUri,0,0,1,1); } catch { failed=true; }
-  const source=ImageManipulator.ImageManipulator.manipulate(scanUri);
-  const bitmap=await source.renderAsync().catch(()=>null).finally(()=>source.release());
+  if(options?.cancelled())return [];
+  type SheetBitmap=Awaited<ReturnType<ReturnType<typeof ImageManipulator.ImageManipulator.manipulate>["renderAsync"]>>;
+  let bitmap:SheetBitmap|null=null;
+  let bitmapLoaded=false;
+  async function loadBitmap(){
+    if(!bitmapLoaded){
+      bitmapLoaded=true;
+      const source=ImageManipulator.ImageManipulator.manipulate(scanUri);
+      bitmap=await source.renderAsync().catch(()=>null).finally(()=>source.release());
+    }
+    return bitmap;
+  }
   // A new grid shifts the seams. Scale only the recovery crops, with a
   // bounded longest edge so a dense batch never holds several large tiles.
   async function scanTile(column:number,row:number,n:number,retry:boolean) {
@@ -298,7 +313,7 @@ export async function scanAndCropSheetLabels(
     await scanRegion({originX,originY,width,height},retry?2:1,1800);
   }
   async function scanRegion({originX,originY,width,height}:ReturnType<typeof windowAt>,zoom:number,limit:number){
-    const context=ImageManipulator.ImageManipulator.manipulate(bitmap ?? scanUri);
+    const context=ImageManipulator.ImageManipulator.manipulate(await loadBitmap() ?? scanUri);
     try {
       context.crop({originX,originY,width,height});
       if(zoom>1) {
@@ -318,19 +333,31 @@ export async function scanAndCropSheetLabels(
   let textAnchors:Bounds[]=[];
   let checked=false;
   const unresolvedAnchor=(b:Bounds)=>!geometryDetections.some(d=>sameSticker(d.bounds,b));
-  const clearCoverage=()=>!failed && !geometryDetections.some(d=>d.issue) &&
-    !uncertain.some(u=>!geometryDetections.some(d=>overlapsSameBarcode(d.bounds,u.bounds))) &&
-    completeStickerCoverage(geometryDetections.map(d=>d.bounds),shapes) &&
-    completeStickerCoverage(geometryDetections.map(d=>d.bounds),textAnchors);
+  const resolvedCleanly=()=>!failed && !geometryDetections.some(d=>d.issue) &&
+    !uncertain.some(u=>!geometryDetections.some(d=>overlapsSameBarcode(d.bounds,u.bounds)));
+  const currentBoxes=()=>geometryDetections.map(d=>d.bounds);
+  const refreshAnchors=()=>{textAnchors=stickerCandidates(lines,currentBoxes(),imageWidth,imageHeight,true);};
+  // A large internal gap is still worth searching, even if two independent
+  // detectors cannot read the sticker in the empty-looking region.
+  const hasGap=(boxes:Bounds[])=>boxes.some(a=>boxes.some(b=>{
+    const size=Math.max(a.width,b.width);
+    if(Math.abs(a.x-b.x)>size*.8 || b.y-a.y<size*3.1) return false;
+    return !boxes.some(c=>c.y>a.y && c.y<b.y && Math.abs(c.x-a.x)<size*.8);
+  }));
+  const bothComplete=()=>resolvedCleanly() &&
+    completeStickerCoverage(currentBoxes(),shapes) &&
+    completeStickerCoverage(currentBoxes(),textAnchors) && !hasGap(currentBoxes());
+  // After all nine overlapping tiles, OCR does not have to recognize every
+  // caption: the independent visual check must cover every native read, and
+  // text must not identify a further unread sticker.
+  const tiledComplete=()=>resolvedCleanly() && lines.length>0 &&
+    completeStickerCoverage(currentBoxes(),shapes) &&
+    !textAnchors.some(unresolvedAnchor) && !hasGap(currentBoxes());
   try {
-    for(let i=0;i<9;i++) {
-      if(options?.cancelled()) return [];
-      try { await scanTile(i%3,Math.floor(i/3),3,false); } catch { failed=true; }
-      options?.tile(i+1);
-    }
-    // Discover physical stickers and printed fields once, before expensive
-    // speculative recovery. Target their actual locations first.
+    // Check independent evidence before loading a large editable sheet bitmap.
+    // This also lets us avoid all nine tiles on genuinely complete full reads.
     if(options?.checkStickers && !options.cancelled()){
+      const checkStarted=Date.now();
       onProgress?.({phase:"stickers"});
       if(options.visualRecovery)try{
         shapes=await findStickerShapes(scanUri,imageWidth,imageHeight);
@@ -338,46 +365,86 @@ export async function scanAndCropSheetLabels(
       }catch{/* OCR and grid recovery remain available */}
       if(options.cancelled())return [];
       try{
-        const located=await locateStickers(scanUri,imageWidth,imageHeight,geometryDetections.map(d=>d.bounds));
+        const located=await locateStickers(scanUri,imageWidth,imageHeight,currentBoxes());
         lines=located.lines;
         textAnchors=located.candidates;
         checked=true;
       }catch{/* Retain physical sticker evidence */}
-      const targets:Bounds[]=[];
-      for(const b of [...shapes,...textAnchors]){
-        if(unresolvedAnchor(b) && !targets.some(t=>sameSticker(t,b)))targets.push(b);
-      }
-      // Bound work on noisy photos. Any remaining anchors still appear in review.
-      const targeted=targets.slice(0,12);
-      for(const [i,b] of targeted.entries()){
-        if(options.cancelled())return [];
-        if(!unresolvedAnchor(b))continue;
-        onProgress?.({phase:"recovery",completed:i,total:targeted.length});
-        try{await scanRegion(windowAt(midX(b),midY(b),b.width*2.8,Math.max(b.height*2.4,b.width*1.1),imageWidth,imageHeight),4,1600);}
-        catch{failed=true;}
-      }
+      stickerCheckMs=Date.now()-checkStarted;
     }
-    const boxes=geometryDetections.map(d=>d.bounds);
-    // A gap well beyond normal sticker spacing can hide a missing barcode.
-    const gap=boxes.some(a=>boxes.some(b=>{
-      const size=Math.max(a.width,b.width);
-      if(Math.abs(a.x-b.x)>size*0.8 || b.y-a.y<size*3.1) return false;
-      return !boxes.some(c=>c.y>a.y && c.y<b.y && Math.abs(c.x-a.x)<size*0.8);
-    }));
-    if ((!clearCoverage() || gap) && (failed || boxes.length<3 || gap || uncertain.some(u=>!u.unsupported) || boxes.some(b=>Math.max(b.width,b.height)<190))) {
-      for(let i=0;i<4;i++){
+    if(options?.cancelled())return [];
+    // A full-image read of tiny or distant barcodes still gets all nine
+    // overlapping tiles; skip them only when three or more large, horizontal
+    // labels agree with both independent detection paths.
+    const fullReadLarge=currentBoxes().length>=3 && currentBoxes().every(b=>
+      b.width>b.height && b.width>=Math.max(190,imageWidth*.045));
+    if(fullReadLarge && bothComplete()){
+      options?.tile(9);
+    }else{
+      for(let i=0;i<9;i++) {
         if(options?.cancelled()) return [];
-        onProgress?.({phase:"recovery",completed:i,total:4});
-        try { await scanTile(i%2,Math.floor(i/2),2,true); } catch { /* Keep earlier reads. */ }
+        try { await scanTile(i%3,Math.floor(i/3),3,false); } catch { failed=true; }
+        options?.tile(i+1);
+      }
+      refreshAnchors();
+      if(options?.cancelled())return [];
+      if(!tiledComplete()){
+        const boxes=currentBoxes();
+        const needsGrid=failed || boxes.length<3 || hasGap(boxes) ||
+          uncertain.some(u=>!u.unsupported && !geometryDetections.some(d=>overlapsSameBarcode(d.bounds,u.bounds))) ||
+          boxes.some(b=>Math.max(b.width,b.height)<190);
+        const originalWindows=recoveryWindows(boxes,imageWidth,imageHeight);
+        // Targeted and speculative searches share a single budget rather than
+        // stacking up to twelve extra passes on top of the original retries.
+        // Reserve the full legacy recovery allowance when independent checking
+        // is unavailable; cap production recovery even on very noisy sheets.
+        const targets:Bounds[]=[];
+        for(const b of [...shapes,...textAnchors])
+          if(unresolvedAnchor(b) && !targets.some(t=>sameSticker(t,b)))targets.push(b);
+        const legacyBudget=(needsGrid?4:0)+originalWindows.length;
+        const budget=options?.checkStickers
+          ? Math.min(shapes.length || textAnchors.length?12:16,Math.max(legacyBudget,Math.min(targets.length,2)))
+          : 16;
+        let used=0;
+        const scannedAreas:ReturnType<typeof windowAt>[]=[];
+        const searched=(area:ReturnType<typeof windowAt>)=>scannedAreas.some(old=>
+          Math.abs(old.originX+old.width/2-area.originX-area.width/2)<Math.min(old.width,area.width)*.25 &&
+          Math.abs(old.originY+old.height/2-area.originY-area.height/2)<Math.min(old.height,area.height)*.25);
+        const targeted=targets.slice(0,Math.min(4,budget));
+        for(const b of targeted){
+          if(options?.cancelled())return [];
+          if(!unresolvedAnchor(b))continue;
+          const area=windowAt(midX(b),midY(b),b.width*2.8,Math.max(b.height*2.4,b.width*1.1),imageWidth,imageHeight);
+          if(searched(area))continue;
+          recoveryReads++;
+          onProgress?.({phase:"recovery",completed:used++,total:budget});
+          scannedAreas.push(area);
+          try{await scanRegion(area,4,1280);}catch{failed=true;}
+        }
+        refreshAnchors();
+        if(needsGrid && !tiledComplete()){
+          for(let i=0;i<4 && used<budget;i++){
+            if(options?.cancelled())return [];
+            recoveryReads++;
+            onProgress?.({phase:"recovery",completed:used++,total:budget});
+            try { await scanTile(i%2,Math.floor(i/2),2,true); } catch { failed=true; }
+          }
+        }
+        refreshAnchors();
+        if(!tiledComplete()){
+          for(const area of recoveryWindows(currentBoxes(),imageWidth,imageHeight)){
+            if(used>=budget)break;
+            if(options?.cancelled()) return [];
+            if(searched(area))continue;
+            recoveryReads++;
+            onProgress?.({phase:"recovery",completed:used++,total:budget});
+            scannedAreas.push(area);
+            try { await scanRegion(area,4,1280); } catch { /* Retain successful reads. */ }
+          }
+        }
       }
     }
-    const windows=clearCoverage() && !gap?[]:recoveryWindows(geometryDetections.map(d=>d.bounds),imageWidth,imageHeight);
-    for(const [i,area] of windows.entries()){
-      if(options?.cancelled()) return [];
-      onProgress?.({phase:"recovery",completed:i,total:windows.length});
-      try { await scanRegion(area,4,1280); } catch { /* Retain successful reads. */ }
-    }
-  } finally { bitmap?.release(); }
+  } finally { (bitmap as SheetBitmap|null)?.release(); }
   if(options?.cancelled())return [];
   if (options) for (const partial of uncertain) {
     if (!geometryDetections.some(d=>overlapsSameBarcode(d.bounds,partial.bounds))) geometryDetections.push(partial);
@@ -449,6 +516,8 @@ export async function scanAndCropSheetLabels(
       return photo;
     }
   );
+  const detectionMs=Date.now()-started;
+  const labelStarted=Date.now();
   sheetPublished=!!onProgress;
   onProgress?.({ phase:"detected", detections:orderedDetections, width:imageWidth,height:imageHeight,uri:scanUri });
   function finish(label:CroppedSheetLabel) {
@@ -514,21 +583,21 @@ export async function scanAndCropSheetLabels(
         // Try all four readable orientations after isolating the sticker.
         for (const stickerTurn of [0, 90, 180, 270]) {
           if(options?.cancelled()) return [];
-          const candidate = stickerTurn === 0 ? sticker : await ImageManipulator.manipulateAsync(
-            sticker.uri, [{ rotate: stickerTurn }],
-            { compress: 0.94, format: ImageManipulator.SaveFormat.JPEG }
-          );
-          if(stickerTurn!==0)scratch.add(candidate.uri);
           let score = 0;
           let recognizedText = "";
           try {
-            // Upscale small sticker crops before ML Kit text recognition.
-            const ocrCandidate = candidate.width < 1800
-              ? await ImageManipulator.manipulateAsync(candidate.uri, [{ resize: { width: 1800 } }], {
-                  compress: 1, format: ImageManipulator.SaveFormat.JPEG
-                })
-              : candidate;
-            if(ocrCandidate.uri!==candidate.uri)scratch.add(ocrCandidate.uri);
+            // Rotate and upscale in one native operation. Previously every
+            // sideways retry encoded/decoded two temporary JPEGs.
+            const oddTurn=stickerTurn===90 || stickerTurn===270;
+            const candidateWidth=oddTurn?sticker.height:sticker.width;
+            const candidateHeight=oddTurn?sticker.width:sticker.height;
+            const actions:ImageManipulator.Action[]=[];
+            if(stickerTurn!==0)actions.push({rotate:stickerTurn});
+            if(candidateWidth<1800)actions.push({resize:{width:1800}});
+            const ocrCandidate=actions.length
+              ? await ImageManipulator.manipulateAsync(sticker.uri,actions,{compress:1,format:ImageManipulator.SaveFormat.JPEG})
+              : sticker;
+            if(ocrCandidate.uri!==sticker.uri)scratch.add(ocrCandidate.uri);
             const recognized = await TextRecognition.recognize(ocrCandidate.uri);
             recognizedText = String(recognized.text || "");
             const text = recognizedText.toUpperCase();
@@ -538,7 +607,7 @@ export async function scanAndCropSheetLabels(
               (/TOTAL|إجمالي السعر/.test(text) ? 25 : 0) +
               (/PRICE|BD\s*\/\s*KG|BHD\s*\/\s*KG/.test(text) ? 35 : 0) +
               (/BEEF|PAKISTAN|ALHELLI/.test(text) ? 20 : 0) +
-              (candidate.width >= candidate.height ? 3 : 0);
+              (candidateWidth >= candidateHeight ? 3 : 0);
           } catch { score = 0; }
           if (stickerTurn === 0) {
             const evidence = [/ALHELLI/i,/WEIGHT|الوزن/i,/PRICE/i,/TOTAL/i,/\bKG\b/i]
@@ -588,6 +657,7 @@ export async function scanAndCropSheetLabels(
       for(const path of scratch)if(!keptPreviews.has(path) && !rotationFiles.has(path))discard(path);
     }
   }
+  options?.metrics?.({nativeReads,recoveryReads,detectionMs,stickerCheckMs,labelMs:Date.now()-labelStarted});
   return cropped;
   } finally {
     for(const path of rotationFiles)if(!keptPreviews.has(path))discard(path);
