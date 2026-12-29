@@ -1,3 +1,4 @@
+import {AlhelliSeal} from "../../components/AlhelliSeal";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {ActivityIndicator,Alert,AppState,Keyboard,Linking,Modal,Pressable,ScrollView,Share,StyleSheet,Text,TextInput,View} from "react-native";
 import {useFocusEffect} from "expo-router";
@@ -286,7 +287,7 @@ export default function OrdersScreen(){
   const shareReady=!loading&&!loadError&&!sharing;
   return <View style={[s.page,{paddingTop:insets.top}]}>
     <View style={s.header}>
-      <View style={s.headerIcon}><Ionicons name="clipboard-outline" size={25} color={colors.green}/></View>
+      <AlhelliSeal/>
       <View style={{flex:1}}>
         <Text style={s.title}>Meat order</Text>
         <Text style={s.subtitle}>Seef Arad · {displayOrderDate(today)}</Text>

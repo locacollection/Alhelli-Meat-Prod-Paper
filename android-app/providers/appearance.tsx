@@ -9,13 +9,13 @@ const themes = {
   pulse: {
     pulse:true,
     colors:{
-      canvas:"#EFF4F9", surface:"#FFFFFF", ink:"#10213C", muted:"#475E76",
-      green:"#007363", greenSoft:"#DBF5EE", brand:"#3844BB", line:"#C7D5E4",
-      amber:"#885007", amberSoft:"#FFF0D6", danger:"#BC2449", blue:"#2450B9",
-      blueSoft:"#E4EBFF", overlay:"rgba(9,21,49,0.65)"
+      canvas:"#F3F7F5", surface:"#FFFFFF", ink:"#102E2D", muted:"#496461",
+      green:"#00725D", greenSoft:"#D9F6EA", brand:"#075A53", line:"#CFDCD7",
+      amber:"#85480F", amberSoft:"#FFF0D9", danger:"#B42B39", blue:"#10625F",
+      blueSoft:"#E0F2EE", overlay:"rgba(9,21,49,0.65)"
     },
     spacing:ledger.spacing,
-    radius:{sm:8, md:12, lg:16, pill:999},
+    radius:{sm:10, md:15, lg:20, pill:999},
     type:{...ledger.type,display:"System"}
   }
 };

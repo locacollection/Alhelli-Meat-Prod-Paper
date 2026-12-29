@@ -41,10 +41,10 @@ export default function TabLayout() {
           key={item.name}
           name={item.name}
           options={{
-            title: pulse ? ({index:"Home",production:"Batch",orders:"Orders",learning:"Products",tools:"Tools"})[item.name] : item.title,
+            title: pulse ? ({index:"Home",production:"Scan",orders:"Orders",learning:"Products",tools:"Tools"})[item.name] : item.title,
             tabBarIcon: ({ color, size, focused }) => pulse ? (
-              <View style={{backgroundColor:focused ? colors.blueSoft : "transparent",width:50,height:31,borderRadius:16,alignItems:"center",justifyContent:"center"}}>
-                <Ionicons name={item.name==="production" ? "scan-outline" : focused ? item.active : item.icon} size={21} color={color}/>
+              <View style={{backgroundColor:focused ? colors.brand : "transparent",width:50,height:31,borderRadius:16,alignItems:"center",justifyContent:"center"}}>
+                <Ionicons name={item.name==="production" ? "scan-outline" : focused ? item.active : item.icon} size={21} color={focused?"white":color}/>
               </View>
             ) : (
               <Ionicons name={(focused ? item.active : item.icon) as any} size={focused ? 21 : size - 1} color={color} />

@@ -1,4 +1,6 @@
 import {useSafeAreaInsets} from "react-native-safe-area-context";
+import * as Updates from "expo-updates";
+import Constants from "expo-constants";
 import {useState} from "react";
 import {router} from "expo-router";
 import {Alert,Pressable,ScrollView,StyleSheet,Text,View} from "react-native";
@@ -22,12 +24,12 @@ return <ScrollView style={[styles.page,{marginTop:insets.top}]} contentContainer
     disabled={themeBusy} onPress={()=>choose(id)}
     style={[styles.themeSheet,{borderRadius:pulse?18:3,marginBottom:10,borderWidth:2,borderColor:selected?colors.brand:colors.line}]}>
     <View style={styles.themeHeader}>
-      <View style={{width:63,height:69,backgroundColor:modern?"#E9EEFA":"#F0EBDD",padding:6,gap:4,borderRadius:modern?10:0}}>
-        <View style={{width:34,height:4,backgroundColor:modern?"#142453":"#292820"}}/>
-        <View style={{height:modern?24:14,backgroundColor:modern?"#142453":"#974C38",borderRadius:modern?6:1}}/>
+      <View style={{width:63,height:69,backgroundColor:modern?"#F3F7F5":"#F0EBDD",padding:6,gap:4,borderRadius:modern?10:0}}>
+        <View style={{width:34,height:4,backgroundColor:modern?"#073B39":"#292820"}}/>
+        <View style={{height:modern?24:14,backgroundColor:modern?"#073B39":"#974C38",borderRadius:modern?6:1}}/>
         {[1,2].map(i=><View key={i} style={{flex:1,flexDirection:"row",gap:3}}>
-          <View style={{flex:1,borderRadius:modern?3:0,backgroundColor:modern?"#C4D1FF":"#FBF8F0"}}/>
-          {modern&&<View style={{flex:1,borderRadius:3,backgroundColor:"#92EAD7"}}/>}
+          <View style={{flex:1,borderRadius:modern?3:0,backgroundColor:modern?"#E0F2EE":"#FBF8F0"}}/>
+          {modern&&<View style={{flex:1,borderRadius:3,backgroundColor:"#68E5C3"}}/>}
         </View>)}
       </View>
       <View style={styles.themeCopy}><Text style={[styles.themeName,{fontSize:16}]}>{modern?"Pulse":"Classic"}</Text>
@@ -41,12 +43,12 @@ return <ScrollView style={[styles.page,{marginTop:insets.top}]} contentContainer
 <View style={styles.sectionHead}><Text style={styles.sectionTitle}>Temporary workspace</Text><Text style={styles.sectionNo}>02</Text></View>
 <View style={styles.infoSheet}><View style={styles.connectionHead}><Ionicons name="images-outline" size={20} color={colors.brand}/><View style={styles.themeCopy}><Text style={styles.themeName}>Temporary Files</Text><Text style={styles.themeMeta}>PHOTOS, VIDEOS & DOCUMENTS FOR CHATGPT</Text></View></View><Text style={styles.themeDescription}>A separate temporary space for screenshots, videos, PDFs, ZIP archives and other files. Media is not attached to production papers or saved production records.</Text><Pressable style={styles.signOut} onPress={()=>router.push("/temporary-media")}><Ionicons name="cloud-upload-outline" size={17} color={colors.brand}/><Text style={[styles.signOutText,{color:colors.brand}]}>Open Temporary Files</Text></Pressable></View>
 <View style={styles.sectionHead}><Text style={styles.sectionTitle}>Connection</Text><Text style={styles.sectionNo}>03</Text></View>
-<View style={styles.infoSheet}><View style={styles.connectionHead}><Ionicons name="cloud-outline" size={20} color={colors.green}/><View style={styles.themeCopy}><Text style={styles.themeName}>Cloud workspace</Text><Text style={styles.themeMeta}>SUPABASE CONNECTION</Text></View><View style={[styles.connectionState,!configured&&styles.connectionOff]}><View style={[styles.dot,!configured&&styles.dotOff]}/><Text style={[styles.connectionText,!configured&&styles.connectionTextOff]}>{configured?"Connected":"Not configured"}</Text></View></View>
-<Text style={styles.themeDescription}>{configured?"This device is connected to the existing secure workspace.":"The Supabase URL and publishable key are not configured in this app build."}</Text></View>
+<View style={styles.infoSheet}><View style={styles.connectionHead}><Ionicons name="cloud-outline" size={20} color={colors.green}/><View style={styles.themeCopy}><Text style={styles.themeName}>Cloud workspace</Text><Text style={styles.themeMeta}>SUPABASE CONNECTION</Text></View><View style={[styles.connectionState,!configured&&styles.connectionOff]}><View style={[styles.dot,!configured&&styles.dotOff]}/><Text style={[styles.connectionText,!configured&&styles.connectionTextOff]}>{configured?"Configured":"Not configured"}</Text></View></View>
+<Text style={styles.themeDescription}>{configured?"Cloud access is configured on this device.":"The Supabase URL and publishable key are not configured in this app build."}</Text></View>
 <View style={styles.sectionHead}><Text style={styles.sectionTitle}>Account</Text><Text style={styles.sectionNo}>04</Text></View>
 <View style={styles.infoSheet}>{loading?<Text style={styles.themeDescription}>Checking saved session…</Text>:user?<><Text style={styles.themeMeta}>SIGNED IN AS</Text><Text style={styles.account}>{user.email??"Signed-in account"}</Text>
 <Pressable style={({pressed})=>[styles.signOut,pressed&&styles.pressed]} onPress={handleSignOut} disabled={signingOut}><Ionicons name="log-out-outline" size={17} color={colors.danger}/><Text style={styles.signOutText}>{signingOut?"Signing out…":"Sign out"}</Text></Pressable></>:<Text style={styles.themeDescription}>{configured?"No account is signed in on this device.":"Sign-in will be available when the workspace connection is configured."}</Text>}</View>
-<Text style={styles.footer}>ALHELLI MEAT OPERATIONS</Text>
+<Text style={styles.footer}>Alhelli Meat Production · {Constants.expoConfig?.version} · {Updates.isEnabled && !Updates.isEmbeddedLaunch?"OTA":"APK"} · {process.env.EXPO_PUBLIC_GIT_COMMIT?.slice(0,7)??"Local"}</Text>
 </ScrollView>;
 }
 const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.create({page:{flex:1,backgroundColor:colors.canvas},content:{paddingHorizontal:spacing.lg,paddingTop:22,paddingBottom:36},

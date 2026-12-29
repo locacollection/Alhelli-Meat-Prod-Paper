@@ -17,7 +17,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const open = (route: string) => router.push(route as any);
-  if(pulse) return <PulseDesk version={releaseSource+" · "+appCommit+" · "+(Updates.runtimeVersion ?? "Local")}/>;
+  if(pulse) return <PulseDesk/>;
   return (
     <ScrollView style={[styles.page, {marginTop:insets.top}]} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <View style={styles.topLine}>

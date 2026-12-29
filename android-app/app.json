@@ -20,12 +20,14 @@
     },
     "android": {
       "package": "com.alhelli.meatproduction",
-      "versionCode": 5,
+      "versionCode": 6,
       "permissions": [
         "CAMERA"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#F4F1E9"
+        "backgroundColor": "#073B39",
+        "foregroundImage": "./assets/foreground.png",
+        "monochromeImage": "./assets/mono.png"
       }
     },
     "plugins": [
@@ -48,6 +50,7 @@
     "experiments": {
       "typedRoutes": true
     },
-    "owner": "faizanexpos-team"
+    "owner": "faizanexpos-team",
+    "icon": "./assets/icon.png"
   }
 }

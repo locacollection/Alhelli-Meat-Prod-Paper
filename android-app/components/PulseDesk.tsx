@@ -1,72 +1,99 @@
 import {Ionicons} from "@expo/vector-icons";
-import {useRouter} from "expo-router";
-import {Pressable, ScrollView, StyleSheet, Text, View} from "react-native";
+import {useFocusEffect,useRouter} from "expo-router";
+import {useCallback,useState} from "react";
+import {Pressable,ScrollView,StyleSheet,Text,View} from "react-native";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
+import {useAuth} from "../providers/auth-provider";
+import {listDrafts} from "../lib/local-batches";
+import {loadOrders} from "../lib/order-storage";
+import {bahrainDate,orderStatus,productsForOrder} from "../lib/meat-order";
+import {AlhelliSeal} from "./AlhelliSeal";
 
-const links=[
-  ["Saved papers","documents-outline","/production-history","#DDE6FF","#364AB0"],
-  ["Recipes","book-outline","/recipe-manager","#D9F6EF","#007363"],
-  ["Products","pricetags-outline","/(tabs)/learning","#FFE8D1","#9B4713"],
-  ["Test barcode","barcode-outline","/barcode-tester","#EDE3FF","#6737AC"]
+const shortcuts=[
+  ["Saved papers","documents-outline","/production-history"],
+  ["Recipes","book-outline","/recipe-manager"],
+  ["Products","pricetags-outline","/(tabs)/learning"],
+  ["Barcode tester","scan-outline","/barcode-tester"],
+  ["Barcode catalog","barcode-outline","/barcode-catalog"],
+  ["Temporary files","folder-open-outline","/temporary-media"]
 ] as const;
 
-export function PulseDesk({version}:{version:string}){
+export function PulseDesk(){
   const router=useRouter();
   const insets=useSafeAreaInsets();
-  return <ScrollView style={{flex:1,backgroundColor:"#EFF4F9"}} contentContainerStyle={{padding:18,paddingTop:insets.top+18,paddingBottom:32}}>
-    <View style={s.header}>
+  const {session}=useAuth();
+  const owner=session?.user.id;
+  const [drafts,setDrafts]=useState<number|null>(null);
+  const [order,setOrder]=useState("");
+  const [today,setToday]=useState(bahrainDate);
+  useFocusEffect(useCallback(()=>{
+    let active=true;
+    const day=bahrainDate();
+    setToday(day);
+    setDrafts(null);
+    setOrder("");
+    if(owner) listDrafts(owner).then(rows=>{if(active)setDrafts(rows.length);}).catch(()=>{});
+    loadOrders().then(data=>{
+      if(!active)return;
+      const saved=data.book[day];
+      const status=orderStatus(saved?.values??{},productsForOrder(data,day));
+      const count=data.shares?.[day]?.count;
+      setOrder(!saved?"Start today’s order":status.ordered+" items to order"+(count?" · Share opened ×"+count:""));
+    }).catch(()=>{if(active)setOrder("Open orders to check status");});
+    return ()=>{active=false;};
+  },[owner]));
+  return <ScrollView style={s.page} contentContainerStyle={{padding:16,paddingTop:insets.top+14,paddingBottom:24}}>
+    <View style={s.row}>
+      <AlhelliSeal size="large"/>
       <View style={{flex:1}}>
-        <Text style={s.brand}>ALHELLI  /  MEAT</Text>
-        <Text style={s.headline}>Workspace</Text>
+        <Text style={s.brand}>ALHELLI</Text>
+        <Text adjustsFontSizeToFit numberOfLines={1} style={s.headline}>Meat Production</Text>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={()=>router.navigate("/(tabs)/settings")} style={s.gear}>
-        <Ionicons name="settings-outline" size={23} color="#10213C"/>
+      <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={()=>router.navigate("/(tabs)/settings")} style={s.icon}>
+        <Ionicons name="settings-outline" size={23} color="#073B39"/>
       </Pressable>
     </View>
+    <View style={[s.row,{marginVertical:16}]}>
+      <Text style={[s.title,{flex:1}]}>Seef Arad</Text>
+      <Text style={s.detail}>{new Date(today+"T12:00:00Z").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",timeZone:"UTC"})}</Text>
+    </View>
     <Pressable accessibilityRole="button" onPress={()=>router.navigate("/(tabs)/production")} style={({pressed})=>[s.hero,pressed&&s.down]}>
-      <View pointerEvents="none" style={s.orbit}/>
-      <View pointerEvents="none" style={[s.orbit,{right:-102,top:-85,borderColor:"#4748C9"}]}/>
-      <View style={s.header}>
-        <Ionicons name="scan-outline" size={38} color="#8BF4D8"/>
-        <Text style={s.date}>{new Date().toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})}</Text>
+      <View style={s.row}>
+        <Ionicons name="scan-outline" size={32} color="#68E5C3"/>
+        <Text style={[s.title,{flex:1,color:"white",fontSize:21}]}>Production batch</Text>
       </View>
-      <Text style={s.heroTitle}>Production</Text>
-      <View style={s.cta}><Text style={s.ctaText}>Open batch</Text><Ionicons name="arrow-forward" size={19} color="#10213C"/></View>
+      {!!drafts && <Text style={{color:"#D3F4E9",marginTop:10}}>{drafts} saved {drafts===1?"draft":"drafts"} on this device</Text>}
+      <View style={[s.row,s.cta]}>
+        <Text style={[s.title,{flex:1}]}>{drafts?"Open batches":"Scan labels"}</Text>
+        <Ionicons name="arrow-forward" size={20} color="#073B39"/>
+      </View>
     </Pressable>
-    <Pressable accessibilityRole="button" onPress={()=>router.navigate("/(tabs)/orders" as any)} style={({pressed})=>[s.orderHero,pressed&&s.down]}>
-      <View style={[s.icon,{backgroundColor:"#D9F6EF"}]}><Ionicons name="clipboard-outline" size={25} color="#007363"/></View>
-      <View style={{flex:1}}><Text style={s.tileTitle}>Daily meat order</Text><Text style={s.orderDetail}>Seef Arad · WhatsApp</Text></View>
-      <Ionicons name="chevron-forward" color="#475E76" size={21}/>
+    <Pressable accessibilityRole="button" onPress={()=>router.navigate("/(tabs)/orders")} style={({pressed})=>[s.row,s.order,pressed&&s.down]}>
+      <View style={[s.icon,{backgroundColor:"#FFE8DF"}]}><Ionicons name="clipboard-outline" size={24} color="#A53625"/></View>
+      <View style={{flex:1,gap:4}}><Text style={s.title}>Daily meat order</Text><Text style={s.detail}>{order||"Seef Arad"}</Text></View>
+      <Ionicons name="chevron-forward" color="#496461" size={20}/>
     </Pressable>
-    <Text style={s.label}>Quick access</Text>
-    <View style={s.grid}>{links.map(([title,icon,route,bg,fg])=>
-      <Pressable key={route} accessibilityRole="button" onPress={()=>router.navigate(route as any)} style={({pressed})=>[s.tile,pressed&&s.down]}>
-        <View style={s.header}><View style={[s.icon,{backgroundColor:bg}]}><Ionicons name={icon} size={23} color={fg}/></View>
-        <Ionicons name="arrow-forward" size={16} color="#475E76"/></View>
-        <Text style={s.tileTitle}>{title}</Text>
+    <Text style={[s.title,{fontSize:18,marginTop:20,marginBottom:10}]}>Quick access</Text>
+    <View style={s.grid}>{shortcuts.map(([title,icon,route])=>
+      <Pressable key={route} accessibilityRole="button" onPress={()=>router.navigate(route)} style={({pressed})=>[s.tile,pressed&&s.down]}>
+        <Ionicons name={icon} size={23} color="#075A53"/>
+        <Text style={[s.title,{fontSize:14}]}>{title}</Text>
       </Pressable>)}</View>
-    <Text selectable style={s.build}>{version}</Text>
   </ScrollView>;
 }
 
 const s=StyleSheet.create({
- header:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8},
- brand:{color:"#3844BB",fontWeight:"900",letterSpacing:2,fontSize:10},
- headline:{fontSize:29,letterSpacing:-1,fontWeight:"800",color:"#10213C",marginTop:4},
- gear:{width:48,height:48,alignItems:"center",justifyContent:"center",backgroundColor:"white",borderRadius:17},
- hero:{padding:17,backgroundColor:"#142453",borderRadius:26,overflow:"hidden",marginTop:14},
- orbit:{position:"absolute",height:245,width:245,borderWidth:32,borderRadius:130,borderColor:"#263977",right:-81,top:-69},
- date:{color:"white",fontWeight:"700",fontSize:13,backgroundColor:"#142453",borderRadius:20,paddingHorizontal:12,paddingVertical:6},
- heroTitle:{color:"white",fontWeight:"800",fontSize:27,marginTop:14,letterSpacing:-0.6},
- cta:{backgroundColor:"#8BF4D8",borderRadius:15,paddingHorizontal:16,minHeight:49,marginTop:15,alignItems:"center",justifyContent:"space-between",flexDirection:"row"},
- ctaText:{fontSize:15,color:"#10213C",fontWeight:"800"},
- orderHero:{marginTop:12,padding:14,borderRadius:16,backgroundColor:"white",flexDirection:"row",alignItems:"center",gap:10},
- orderDetail:{color:"#475E76",fontSize:12,marginTop:3},
- label:{fontWeight:"800",fontSize:18,color:"#10213C",marginTop:16,marginBottom:12},
- grid:{flexDirection:"row",gap:12,flexWrap:"wrap"},
- tile:{flexBasis:"45%",flexGrow:1,backgroundColor:"white",borderRadius:16,padding:13,gap:10},
- tileTitle:{fontWeight:"700",color:"#10213C",fontSize:15},
- icon:{width:43,height:43,borderRadius:14,alignItems:"center",justifyContent:"center"},
- down:{opacity:0.78},
- build:{color:"#475E76",fontSize:12,textAlign:"center",marginTop:22}
+ page:{flex:1,backgroundColor:"#F3F7F5"},
+ row:{flexDirection:"row",alignItems:"center",gap:11},
+ brand:{color:"#075A53",fontWeight:"900",letterSpacing:2,fontSize:11},
+ headline:{fontSize:23,letterSpacing:-0.7,fontWeight:"800",color:"#102E2D",marginTop:2},
+ hero:{padding:18,backgroundColor:"#073B39",borderRadius:21},
+ cta:{backgroundColor:"#68E5C3",borderRadius:12,paddingHorizontal:16,minHeight:50,marginTop:17},
+ order:{marginTop:12,padding:14,borderRadius:16,backgroundColor:"white",borderWidth:1,borderColor:"#CFDCD7"},
+ detail:{color:"#496461",fontSize:13},
+ grid:{flexDirection:"row",gap:10,flexWrap:"wrap"},
+ tile:{flexBasis:"45%",flexGrow:1,backgroundColor:"white",borderWidth:1,borderColor:"#DDE7E3",borderRadius:15,padding:14,gap:10},
+ title:{fontWeight:"700",color:"#102E2D",fontSize:16},
+ icon:{width:46,height:46,borderRadius:14,alignItems:"center",justifyContent:"center",backgroundColor:"white"},
+ down:{opacity:0.76}
 });
