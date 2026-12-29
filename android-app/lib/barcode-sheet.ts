@@ -6,12 +6,13 @@ import { createSheetRotationCache, type SheetQuarterTurn } from "./sheet-rotatio
 
 type Bounds = { x: number; y: number; width: number; height: number };
 type DetectedBarcode = { format: number; value?: string | null; rawValue?: string | null; boundingBox?: Bounds | null };
-type Located = {barcode:string; bounds:Bounds; issue?:string; unsupported?:boolean};
-export type CroppedSheetLabel = { unsupported?:boolean; issue?:string; barcode: string; photoUri: string; ocrText: string; bounds: Bounds; column: number; row: number; scanOrder: number };
+type Located = {possible?:boolean;barcode:string; bounds:Bounds; issue?:string; unsupported?:boolean};
+export type CroppedSheetLabel = { possible?:boolean; unsupported?:boolean; issue?:string; barcode: string; photoUri: string; ocrText: string; bounds: Bounds; column: number; row: number; scanOrder: number };
 export type SheetBarcodeBounds = Bounds;
 export type SheetScanProgress =
   | { phase: "detected"; detections: Array<Located & {column:number;row:number}>; width:number; height:number; uri:string }
   | { phase: "checked"; label:CroppedSheetLabel }
+  | { phase: "stickers" }
   | { phase: "recovery"; completed:number; total:number }
   | { phase: "cropping"; current: number; total: number; barcode: string; bounds: Bounds };
 
@@ -135,6 +136,52 @@ export function recoveryWindows(boxes:Bounds[],width:number,height:number){
   return windows;
 }
 
+// Locate the printed sticker independently of barcode decoding. The wordmark
+// and field captions sit at predictable offsets from the bars on AlHelli labels.
+type PrintedLine={text:string;frame?:{left:number;top:number;width:number;height:number}};
+export function stickerCandidates(lines:PrintedLine[],known:Bounds[],width:number,height:number){
+  const found:Bounds[]=[];
+  const typical=median(known.filter(b=>b.width>b.height).map(b=>b.width));
+  const anchors: {x:number;y:number;size:number;rank:number}[]=[];
+  for(const {text,frame:f} of lines){
+    if(!f || !(f.width>0 && f.height>0)) continue;
+    const word=text.toUpperCase().replace(/[^A-Z0-9]/g,"");
+    const brand=/^(ALHELL[I1L]|SUPERMARKET)$/.test(word);
+    const weight=/^WE[I1]GHT$/.test(word);
+    const total=word==="TOTALPRICE";
+    if(!brand && !weight && !total) continue;
+    const estimate=f.width*(brand?1.55:weight?2.5:2.05);
+    const size=typical || estimate;
+    if(!Number.isFinite(size) || size<16 || size>width*.65 || estimate<size*.45 || estimate>size*2.2) continue;
+    const x=f.left+f.width/2+size*(brand ? 0.02:weight ? 0.37:-.92);
+    const y=f.top+f.height/2+size*(brand?(word==="SUPERMARKET"?1.19:1.34):weight ? 0.51:.02);
+    if(x<size*.2 || y<size*.12 || x>=width || y>=height) continue;
+    anchors.push({x,y,size,rank:brand?0:weight?1:2});
+  }
+  for(const {x,y,size} of anchors.sort((a,b)=>a.rank-b.rank)){
+    if([...known,...found].some(b=>Math.abs(midX(b)-x)<size*.93 && Math.abs(midY(b)-y)<size*.83)) continue;
+    const box=windowAt(x,y,size,size*.4,width,height);
+    found.push({x:box.originX,y:box.originY,width:box.width,height:box.height});
+  }
+  return found;
+}
+
+async function locateStickers(uri:string,width:number,height:number,known:Bounds[]){
+  const photo=Math.max(width,height)>2600 ? await ImageManipulator.manipulateAsync(uri,
+    [{resize:width>height?{width:2600}:{height:2600}}],{format:ImageManipulator.SaveFormat.JPEG,compress:1}) : {uri,width,height};
+  const result=await TextRecognition.recognize(photo.uri);
+  const sx=width/photo.width,sy=height/photo.height;
+  const lines:PrintedLine[]=[];
+  for(const block of result.blocks ?? []) for(const line of block.lines){
+    for(const item of [line,...(line.elements ?? [])]){
+      const f=item.frame;
+      if(f) lines.push({text:item.text,frame:{left:f.left*sx,top:f.top*sy,width:f.width*sx,height:f.height*sy}});
+    }
+  }
+  if(!lines.length) throw Error("No readable sticker captions");
+  return stickerCandidates(lines,known,width,height);
+}
+
 /** Scans the full image and nine overlapping tiles, maps tile coordinates back to the sheet,
  * deduplicates overlapping detections, and crops one complete sticker per barcode.
  */
@@ -146,6 +193,7 @@ export async function scanAndCropSheetLabels(
   expectedPrefix?: string,
   exifOrientation = 1,
   options?: {
+    checkStickers?:(ok:boolean)=>void;
     skipOcr?: (barcode:string)=>boolean;
     accept: (barcode:string,text:string)=>boolean;
     include: (barcode:string)=>boolean;
@@ -255,6 +303,14 @@ export async function scanAndCropSheetLabels(
   } finally { bitmap?.release(); }
   if (options) for (const partial of uncertain) {
     if (!geometryDetections.some(d=>overlapsSameBarcode(d.bounds,partial.bounds))) geometryDetections.push(partial);
+  }
+  if(options?.checkStickers && !options.cancelled()){
+    onProgress?.({phase:"stickers"});
+    try {
+      const candidates=await locateStickers(scanUri,imageWidth,imageHeight,geometryDetections.map(d=>d.bounds));
+      for(const bounds of candidates) geometryDetections.push({bounds,barcode:"",possible:true,issue:"Possible missed sticker · enter barcode or remove"});
+      options.checkStickers(true);
+    } catch { options.checkStickers(false); }
   }
   const detections=geometryDetections.filter(d=>
     (!expectedPrefix || d.barcode.startsWith(expectedPrefix)) && (!d.issue || options));

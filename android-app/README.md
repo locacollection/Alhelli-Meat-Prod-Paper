@@ -16,20 +16,22 @@ The ML Kit still-image barcode scanner uses native Android code. Expo Go is not 
 
 - Individual EAN-13 scanning is available in the live camera view.
 - A sheet photo can be taken or selected from the gallery. ML Kit scans multiple EAN-13 barcodes from the still image on-device.
-- Photo scanning currently accepts normal output labels only. If a recipe-input barcode is found, the entire photo is rejected so an input/output pair cannot be calculated in the wrong order.
-- Detected output labels are added as unconfirmed entries. A unique weight and unit-price combination may be inferred from the saved recipe's historical rates and the barcode's encoded total. Ambiguous values remain blank for manual correction.
-- Staff must compare each label with its physical sticker and explicitly confirm it. Only confirmed labels contribute to production totals.
-- Input-to-output batch sheets must still be scanned one sticker at a time so the physical pairing order is preserved.
+- The scanner pairs each input with the next output below it in the same column. Standalone cuts contribute their own weight to the input. Only confirmed rows contribute to totals.
+- Green markers are verified. Yellow means check the sticker. Red marks exclusions. Orange means the independent text pass saw a sticker caption without a corresponding barcode. Check the crop in Review and enter the printed EAN or dismiss a false suggestion. Tapping unmarked bars retries a small region.
+- The text pass depends on legible AlHelli branding or field captions. Always compare the count with the sheet.
 
-## Current limitations
+## Drafts and recovery
 
-- The photo scanner does not yet provide manual region selection, label OCR, or ordered input/output pairing.
-- Completed production papers can be saved to the existing `meat_production_papers` table under the signed-in staff account. The app uses the table's existing per-user RLS policies and does not upload sticker photos.
-- Production paper PDF export is available. Browsing and reopening saved paper history in the Android app is not implemented yet.
-- A successful TypeScript workflow check does not replace an Android native build or physical-device test. Those remain required before operational use.
+Each completed sheet and committed label edit updates the active account’s local draft. Wait for **Saved on device** before closing. Resume a draft from the Batch screen. Drafts include sheet and sticker photos. An offline draft can be inspected with a cached session. Refresh prices before continuing work. Successful cloud saves and explicit draft deletion remove local draft files.
 
-The Android release workflow runs a standalone release APK build on pushes to the android-native-app branch. The Temporary Files screen lists photo links instead of automatically decoding every full-resolution image, reducing memory use on Android devices.
+Saved papers support preview and PDF export. Newly deleted papers can be restored on the same device and account from **Recently deleted** for 30 days. Expired recovery copies are cleaned when the archive loads. Uninstalling the app or clearing app data can erase local drafts and recovery copies.
 
+## Finish checks
+
+- Exact repeat images are skipped within a batch. Different sheets with the same list of two or more barcodes need review. Identical EANs at different sticker positions remain distinct.
+- Resolve invalid labels, missing pairs, impossible totals, reused positions and invalid or future dates before saving or exporting. Check older dates, unusual paired loss (below 1% or above 30%) and suspected duplicates explicitly.
+- The comparison uses up to 40 recent saved papers. A PLU with at least ten previous weights is flagged outside one quarter to four times its median. These thresholds are review prompts only.
+- Run the tests and TypeScript checks before publishing. Test camera and storage behavior separately on an Android device.
 
 ## Temporary Media in the Android app
 

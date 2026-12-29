@@ -305,3 +305,34 @@ test("tap recovery keeps an existing row, inserts between neighbours and retains
     assert.equal(inspectRead(partial,owners,saved,true).state,"review");
   }finally{delete globalThis.fixture}
 });
+
+test("independent sticker pass finds printed branding with no barcode and collapses repeated captions",async()=>{
+  const lines=[
+    {text:"AlHelli",frame:{left:120,top:100,width:100,height:23}},
+    {text:"SUPERMARKET",frame:{left:120,top:120,width:102,height:18}},
+    {text:"AlHelli",frame:{left:120,top:410,width:100,height:23}}
+  ];
+  let ok=false;
+  globalThis.fixture={
+    scan:uri=>uri==="sheet"?[box(290,barcode,100,155,60)]:[],
+    read:()=>({blocks:[{lines}]}),context:()=>({release(){},crop(){},resize(){},async renderAsync(){
+      return {release(){},async saveAsync(){return {uri:"tile",width:400,height:400}}};
+    }})
+  };
+  try{
+    const found=await scanAndCropSheetLabels("sheet",1200,1600,undefined,undefined,1,{
+      include:()=>true,skipOcr:()=>true,accept:()=>false,cancelled:()=>false,tile:()=>{},checkStickers:value=>{ok=value;}
+    });
+    assert.ok(ok);
+    assert.equal(found.length,2);
+    const maybe=found[1];
+    assert.equal(maybe.barcode,"");
+    assert.equal(maybe.photoUri,"sheet/crop");
+    const mark=inspectRead(maybe,owners,saved,true);
+    assert.equal(mark.state,"possible");
+    const entry=scanEntry(maybe,mark,owners,recipe,{id:"2",sheetId:"one"});
+    assert.equal(entry.confirmed,false);
+    assert.equal(numberLabels([entry]).review.length,1);
+    assert.equal(entry.weight,"");
+  }finally{delete globalThis.fixture;}
+});

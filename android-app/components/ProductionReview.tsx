@@ -41,6 +41,7 @@ export function ReviewCard({entry,recipe,number,correct,edit,confirm,remove}:Car
   const [details,setDetails]=useState(false);
   const [raw,setRaw]=useState(entry.barcode);
   const invalid="error" in decodeBarcode(entry.barcode,recipe);
+  const possible=entry.reviewReason?.startsWith("Possible missed");
   const conflict=entry.reviewReason?.startsWith("Conflicting reads");
   const check=verifyProductionLabel(entry,recipe);
   const code=entry.barcode.slice(2,6);
@@ -55,7 +56,7 @@ export function ReviewCard({entry,recipe,number,correct,edit,confirm,remove}:Car
   return <View style={s.card}>
     <View style={s.row}>
       <View style={{flex:1}}>
-        <Text style={s.heading}><Text style={s.link}>#{number}  </Text>{product?.name ?? "Unknown product"}</Text>
+        <Text style={s.heading}><Text style={s.link}>#{number}  </Text>{possible?"Possible missed sticker":product?.name ?? "Unknown product"}</Text>
         <Text style={s.detail}>{entry.barcode} · {entry.kind==="input"?"Input":"Output"}{entry.sheetColumn ? " · C"+entry.sheetColumn+" R"+(entry.sheetRow??"–"):""}</Text>
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel={"Remove label "+number} style={s.icon} onPress={remove}>
@@ -79,7 +80,7 @@ export function ReviewCard({entry,recipe,number,correct,edit,confirm,remove}:Car
       onPress={()=>setDetails(!details)} style={s.warning}>
       <View style={{flexDirection:"row",alignItems:"center",gap:5}}>
         <Ionicons name="alert-circle-outline" color={colors.amber} size={17}/>
-        <Text style={[s.reason,{flex:1}]}>{conflict?"Conflicting reads · check barcode":check.ok?"Check printed values":shortIssue(warning)}</Text>
+        <Text style={[s.reason,{flex:1}]}>{possible?"Enter barcode or remove if empty":conflict?"Conflicting reads · check barcode":check.ok?"Check printed values":shortIssue(warning)}</Text>
         <Ionicons name={details?"chevron-up":"chevron-down"} color={colors.amber} size={16}/>
       </View>
       {details && <Text style={s.detail}>{warning}</Text>}

@@ -1,3 +1,4 @@
+import {backupPaper,deletedPapers,forgetPaper} from "../lib/local-batches";
 import { masthead } from "../lib/paper-logo";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useState } from "react";
@@ -17,13 +18,21 @@ import { savedForm, type SavedPaper as Paper } from "../lib/saved-paper";
 const kg = (grams: number) => (grams / 1000).toFixed(3);
 const money = (fils: number) => (fils / 1000).toFixed(3) + " BD";
 
-export default function ProductionHistoryScreen() {
+export default function ProductionHistoryScreen(){
+  const {user}=useAuth();
+  return <Archive key={user?.id ?? "signed-out"}/>;
+}
+
+function Archive() {
   const {mode,colors,pulse}=useAppearance();
   const styles=getStyles(mode);
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();
   const [papers, setPapers] = useState<Paper[]>([]);
+  const [trash,setTrash]=useState<Paper[]>([]);
+  const [showTrash,setShowTrash]=useState(false);
+  const [restoring,setRestoring]=useState(false);
   const [search,setSearch]=useState("");
   const [previewId,setPreviewId]=useState<string|null>(null);
   const [exporting,setExporting]=useState<string|null>(null);
@@ -39,7 +48,7 @@ export default function ProductionHistoryScreen() {
 
   const load = useCallback(async (refresh = false) => {
     if (!supabase || !user) {
-      setPapers([]);
+      setPapers([]);setTrash([]);
       setLoading(false);
       setRefreshing(false);
       return;
@@ -50,10 +59,14 @@ export default function ProductionHistoryScreen() {
       const { data, error } = await supabase
         .from("meat_production_papers")
         .select("id,production_date,plant,staff_name,paper_reference,issue_weight_grams,minced_weight_grams,boneless_weight_grams,wastage_weight_grams,finished_value_fils,label_count,label_details,created_at")
+        .eq("owner_id",user.id)
         .order("production_date", { ascending: false })
         .limit(100);
       if (error) throw error;
-      setPapers((data ?? []) as Paper[]);
+      const active=(data ?? []) as Paper[];
+      setPapers(active);
+      const deleted=await deletedPapers(user.id);
+      setTrash(deleted.filter(item=>!active.some(p=>p.id===item.id)));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load production history.");
     } finally {
@@ -87,15 +100,30 @@ export default function ProductionHistoryScreen() {
     </Pressable>;
   }
 
+  async function restorePaper(paper:Paper){
+    if(!user || !supabase || restoring) return;
+    setRestoring(true);
+    try{
+      const {error}=await supabase.from("meat_production_papers").insert({...paper,owner_id:user.id});
+      if(error){Alert.alert("Could not restore",error.message);return;}
+      setPapers(current=>[paper,...current]);
+      setTrash(current=>current.filter(item=>item.id!==paper.id));
+      await forgetPaper(user.id,paper.id);
+    }catch{Alert.alert("Check saved papers","Refresh before trying again.");}
+    finally{setRestoring(false);}
+  }
+
   async function deletePaper(paper: Paper) {
     if (!supabase || !user?.id) return;
     const db = supabase;
     const ownerId = user.id;
-    Alert.alert("Delete production paper?", "This permanently deletes this saved paper and its stored label details.", [
+    Alert.alert("Delete production paper?", "A recovery copy will stay on this device for 30 days.", [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: async () => {
-        const { error } = await db.from("meat_production_papers").delete().eq("id", paper.id).eq("owner_id", ownerId);
+        try{await backupPaper(ownerId,paper);}catch{Alert.alert("Could not create a recovery copy","Paper kept.");return;}
+        const { error } = await db.from("meat_production_papers").delete().eq("id", paper.id).eq("owner_id", ownerId).select("id").single();
         if (error) { setError(error.message); return; }
+        setTrash(current=>[paper,...current.filter(item=>item.id!==paper.id)]);
         setPapers(current => current.filter(item => item.id !== paper.id));
         if (expanded === paper.id) setExpanded(null);
       }}
@@ -108,6 +136,16 @@ export default function ProductionHistoryScreen() {
     <ScrollView style={[styles.page, { marginTop: insets.top }]} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.green} />}>
       <Pressable style={styles.back} onPress={() => router.back()}><Ionicons name="arrow-back" size={17} color={colors.brand}/><Text style={styles.backText}>Back</Text></Pressable>
       <View style={styles.masthead}><AlhelliSeal/><View style={{flex:1}}><Text style={styles.eyebrow}>ALHELLI  /  ARCHIVE</Text><Text style={styles.title}>Saved papers</Text></View></View>
+      {!!trash.length && <View style={styles.card}>
+        <Pressable style={styles.cardHeader} onPress={()=>setShowTrash(v=>!v)}>
+          <Ionicons name="trash-outline" size={18} color={colors.muted}/><Text style={[styles.date,{flex:1}]}>Recently deleted ({trash.length})</Text>
+          <Ionicons name={showTrash?"chevron-up":"chevron-down"} size={18} color={colors.muted}/>
+        </Pressable>
+        {showTrash && trash.map(item=><View key={item.id} style={styles.valueRow}>
+          <Text style={[styles.detailLine,{flex:1}]}>{item.production_date} · {item.label_count} labels · {money(item.finished_value_fils)}</Text>
+          <Pressable disabled={restoring} style={{padding:10}} onPress={()=>void restorePaper(item)}><Text style={styles.retry}>Restore</Text></Pressable>
+        </View>)}
+      </View>}
       {loading ? <View style={styles.loading}><ActivityIndicator color={colors.green} /><Text style={styles.muted}>Loading papers…</Text></View> : null}
       {!!error && <View style={styles.error}><Text style={styles.errorText}>{error}</Text><Pressable onPress={() => void load()}><Text style={styles.retry}>Try again</Text></Pressable></View>}
       {!loading && !error && papers.length === 0 && <View style={styles.empty}><Ionicons name="document-text-outline" size={34} color={colors.muted} /><Text style={styles.emptyTitle}>No saved production papers</Text></View>}
