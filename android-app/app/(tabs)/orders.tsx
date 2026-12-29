@@ -4,10 +4,12 @@ import {useFocusEffect} from "expo-router";
 import {Ionicons} from "@expo/vector-icons";
 import {SafeAreaProvider,SafeAreaView,useSafeAreaInsets} from "react-native-safe-area-context";
 import {screenStyles,useAppearance} from "../../providers/appearance";
+import {OrderDeliveryHistory,RecommendedOrders} from "../../components/OrderInsights";
+import {OrderStockChecks} from "../../components/OrderStockChecks";
 import {OrderProductEditor} from "../../components/OrderProductEditor";
 import {OrderFormatEditor,OrderMessageText} from "../../components/OrderFormatEditor";
-import {bahrainDate,blankOrderData,buildOrderMessage,cleanOrderInput,compatibleValues,displayOrderDate,displayUnit,fieldKey,fieldsFor,
-  orderStatus,previousOrder,productsForOrder,putOrderProduct,quantity,replaceOrderCatalog,saveOrderValues,setOrderDisplayUnit,shareOrderText,whatsappOrderUrl,
+import {bahrainDate,blankOrderData,buildOrderMessage,cleanOrderInput,copyPreviousRequests,deliveryChecks,displayOrderDate,displayUnit,fieldKey,fieldsFor,
+  orderRecommendations,orderStatus,previousOrder,productsForOrder,putOrderProduct,quantity,replaceOrderCatalog,saveOrderValues,setOrderDisplayUnit,setOrderPlanningValue,shareOrderText,stockChecks,whatsappOrderUrl,
   type DailyOrder,type OrderData,type OrderFormat,type OrderProduct,type OrderUnit,type OrderValues} from "../../lib/meat-order";
 import {loadOrders,storeOrders} from "../../lib/order-storage";
 
@@ -25,6 +27,9 @@ export default function OrdersScreen(){
   const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState(false);
   const [attempted,setAttempted]=useState(false),[history,setHistory]=useState(false);
   const [catalogue,setCatalogue]=useState(false);
+  const [stockDate,setStockDate]=useState<string|null>(null);
+  const [insightTab,setInsightTab]=useState<"stock"|"delivery"|"recommended">("stock");
+  function openInsights(){Keyboard.dismiss();setInsightTab("stock");setStockDate(today);}
   const [editing,setEditing]=useState<OrderProduct|null|undefined>(undefined);
   const [preview,setPreview]=useState<DailyOrder|null>(null);
   const [formatting,setFormatting]=useState(false);
@@ -39,6 +44,15 @@ export default function OrdersScreen(){
   const values=book[today]?.values??empty;
   const status=orderStatus(values,products);
   const previous=previousOrder(book,today);
+  const checks=stockChecks(book,today,values,products);
+  const checksById=new Map(checks.map(check=>[check.product.id,check.status]));
+  const reviewCount=checks.filter(check=>check.status==="review").length;
+  const stockDates=[today,...Object.keys(book).filter(date=>date<today).sort((a,b)=>b.localeCompare(a))];
+  const viewedDate=stockDate??today;
+  const viewedChecks=viewedDate===today?checks:stockChecks(book,viewedDate,book[viewedDate]?.values??empty,productsForOrder(data,viewedDate));
+  const viewedDeliveries=stockDate!==null&&insightTab==="delivery"?deliveryChecks(book,viewedDate,productsForOrder(data,viewedDate)):[];
+  const recommendations=stockDate!==null&&insightTab==="recommended"?orderRecommendations(data,today):[];
+  const previewReview=preview?stockChecks(book,preview.date,preview.values,preview.products).filter(check=>check.status==="review").length:0;
   const generated=preview?buildOrderMessage(preview.date,preview.values,preview.products,data.format):"";
   const message=manualMessage??generated;
 
@@ -49,7 +63,7 @@ export default function OrdersScreen(){
     const foreground=AppState.addEventListener("change",state=>{if(state==="active")refreshDay();});
     return ()=>{clearInterval(timer);foreground.remove();};
   },[refreshDay]));
-  useEffect(()=>{setAttempted(false);setPreview(null);setManualMessage(null);setMessageDraft(null);},[today]);
+  useEffect(()=>{setAttempted(false);setPreview(null);setManualMessage(null);setMessageDraft(null);setStockDate(null);},[today]);
   async function load(){
     setLoading(true);setLoadError(false);
     try{const stored=await loadOrders();dataRef.current=stored;setData(stored);}
@@ -82,6 +96,29 @@ export default function OrdersScreen(){
     const next={...(dataRef.current.book[today]?.values??empty),[key]:cleanOrderInput(value)};
     update(next);
   }
+  function editPlanning(key:string,kind:"target"|"count",value:string){
+    if(bahrainDate()!==today){refreshDay();return;}
+    persist(setOrderPlanningValue(dataRef.current,today,key,kind,value));
+  }
+  function useRecommendation(key:string){
+    Keyboard.dismiss();
+    if(bahrainDate()!==today){refreshDay();return;}
+    const live=dataRef.current,row=orderRecommendations(live,today).find(r=>r.key===key);
+    if(!row||row.recommended===null)return;
+    const field=fieldKey(row.product.id,row.field.id);
+    const apply=()=>{
+      if(bahrainDate()!==today){refreshDay();return;}
+      const latest=dataRef.current,current=orderRecommendations(latest,today).find(r=>r.key===key);
+      if(!current||current.recommended===null)return;
+      update({...latest.book[today]?.values,[field]:String(current.recommended)});
+    };
+    const existing=live.book[today]?.values[field];
+    if(existing?.trim()&&quantity(existing,row.field.unit)!==row.recommended){
+      Alert.alert("Replace order quantity?","Use "+row.recommended+" "+row.field.unit+" for "+row.product.name+"?",[
+        {text:"Cancel",style:"cancel"},{text:"Use recommendation",onPress:apply}
+      ]);
+    }else apply();
+  }
   function changeDisplayUnit(product:OrderProduct){
     const selected:OrderUnit=displayUnit(product)==="kg"?"pcs":"kg";
     const key=fieldKey(product.id,"display");
@@ -99,8 +136,11 @@ export default function OrdersScreen(){
   }
   function usePrevious(){
     if(!previous)return;
-    Alert.alert("Use previous order?","Copy quantities from "+displayOrderDate(previous.date)+" into today's order. Check them before sharing.",[
-      {text:"Cancel",style:"cancel"},{text:"Copy quantities",onPress:()=>update(compatibleValues(previous.values,previous.products,productsForOrder(dataRef.current,today)))}
+    Alert.alert("Use previous order?","Copy requested quantities from "+displayOrderDate(previous.date)+". Today's received quantities and balances stay unchanged.",[
+      {text:"Cancel",style:"cancel"},{text:"Copy requests",onPress:()=>{
+        const live=dataRef.current;
+        update(copyPreviousRequests(live.book[today]?.values??empty,previous,productsForOrder(live,today)));
+      }}
     ]);
   }
   function saveProduct(product:OrderProduct){
@@ -219,20 +259,28 @@ export default function OrdersScreen(){
           <Pressable style={s.smallButton} onPress={()=>{Keyboard.dismiss();setFormatting(true);}} accessibilityLabel="Edit export format">
             <Ionicons name="document-text-outline" size={17} color={colors.brand}/><Text style={s.link}>Format</Text>
           </Pressable>
+          <Pressable style={s.smallButton} onPress={openInsights} accessibilityLabel="View order insights">
+            <Ionicons name="analytics-outline" size={17} color={reviewCount?colors.amber:colors.brand}/><Text style={[s.link,reviewCount>0&&{color:colors.amber}]}>Order insights{reviewCount? " ("+reviewCount+")":""}</Text>
+          </Pressable>
           <Pressable style={s.smallButton} onPress={reset} accessibilityLabel="Clear today's order"><Ionicons name="refresh-outline" color={colors.danger} size={17}/><Text style={[s.link,{color:colors.danger}]}>Clear</Text></Pressable>
         </View>
         <Text style={s.subtitle}>Blank quantities = No</Text>
         {saveError && <View style={s.notice}><Text style={[s.error,{flex:1}]}>Order not saved to device.</Text><Pressable onPress={()=>persist(dataRef.current)}><Text style={s.link}>Retry save</Text></Pressable></View>}
         {attempted && !status.ready && <Text style={s.error}>Check the highlighted quantities.</Text>}
         {products.map(product=>{
+          const stock=checksById.get(product.id);
           const complete=!status.invalid.some(k=>k.startsWith(product.id+":"));
           const entered=product.fields.some(f=>values[fieldKey(product.id,f.id)]?.trim());
-          return <View key={product.id} onLayout={e=>{offsets.current[product.id]=e.nativeEvent.layout.y;}} style={s.card}>
+          return <View key={product.id} onLayout={e=>{offsets.current[product.id]=e.nativeEvent.layout.y;}} style={[s.card,stock==="review"&&{borderColor:colors.amber}]}>
             <View style={s.cardHeading}>
               <View style={s.codeBadge}><Text style={s.codeText}>{product.code}</Text></View>
               <Text style={[s.productName,{flex:1}]}>{product.name}</Text>
               {complete&&entered&&<Ionicons name="checkmark-circle" size={19} color={colors.green} accessibilityLabel="Product complete"/>}
             </View>
+            {(stock==="zero"||stock==="review")&&<Pressable style={[s.stockMark,{backgroundColor:stock==="review"?colors.amberSoft:colors.greenSoft}]} onPress={openInsights} accessibilityLabel={product.name+" "+(stock==="review"?"Check balance":"Zero balance")}>
+              <Ionicons name={stock==="review"?"alert-circle-outline":"checkmark-circle-outline"} size={15} color={stock==="review"?colors.amber:colors.green}/>
+              <Text style={[s.link,{color:stock==="review"?colors.amber:colors.green}]}>{stock==="review"?"Check balance · expected 0":"Zero balance"}</Text>
+            </Pressable>}
             <View style={s.fields}>{product.fields.map(field=>{
               const key=fieldKey(product.id,field.id),value=values[key]??"";
               const invalid=quantity(value,field.unit)===null;
@@ -268,6 +316,21 @@ export default function OrdersScreen(){
         </Pressable>
       </View>
     </>}
+    <Modal visible={stockDate!==null} animationType="slide" onRequestClose={()=>setStockDate(null)}>
+      <SafeAreaProvider><SafeAreaView style={s.page}>
+        <View style={s.modalHeader}><Text style={s.title}>Order insights</Text><Pressable style={s.close} onPress={()=>setStockDate(null)} accessibilityLabel="Close order insights"><Ionicons name="close" size={25} color={colors.ink}/></Pressable></View>
+        <View style={s.insightTabs}>
+          {([["stock","Stock checks"],["delivery","Delivery history"],["recommended","Recommended order"]] as const).map(([key,label])=>
+            <Pressable key={key} accessibilityRole="tab" accessibilityState={{selected:insightTab===key}} onPress={()=>{Keyboard.dismiss();setInsightTab(key);}} style={[s.insightTab,insightTab===key&&{backgroundColor:colors.greenSoft,borderColor:colors.green}]}>
+              <Text style={[s.insightText,insightTab===key&&{color:colors.green}]}>{label}</Text>
+            </Pressable>)}
+        </View>
+        {saveError&&<View style={[s.notice,{marginHorizontal:14,marginBottom:8,backgroundColor:colors.amberSoft}]}><Text style={[s.error,{flex:1}]}>Order planning not saved to device.</Text><Pressable onPress={()=>persist(dataRef.current)}><Text style={s.link}>Retry save</Text></Pressable></View>}
+        {stockDate!==null&&(insightTab==="stock"?<OrderStockChecks checks={viewedChecks} date={viewedDate} dates={stockDates} onDateChange={setStockDate}/>
+          :insightTab==="delivery"?<OrderDeliveryHistory checks={viewedDeliveries} date={viewedDate} dates={stockDates} onDateChange={setStockDate}/>
+          :<RecommendedOrders rows={recommendations} date={today} onEdit={editPlanning} onApply={useRecommendation}/>)}
+      </SafeAreaView></SafeAreaProvider>
+    </Modal>
     <Modal visible={formatting} animationType="slide" onRequestClose={()=>setFormatting(false)}>
       <SafeAreaProvider><SafeAreaView style={s.page}>
         <View style={s.modalHeader}><Text style={s.title}>Export format</Text><Pressable style={s.close} onPress={()=>setFormatting(false)} accessibilityLabel="Close format editor"><Ionicons name="close" size={25} color={colors.ink}/></Pressable></View>
@@ -356,6 +419,7 @@ export default function OrdersScreen(){
                   <Ionicons name="refresh-outline" color={colors.brand} size={17}/><Text style={s.link}>Reset text</Text>
                 </Pressable>}
               </View>
+              {previewReview>0&&<View style={[s.notice,{backgroundColor:colors.amberSoft}]}><Ionicons name="alert-circle-outline" size={20} color={colors.amber}/><Text style={[s.subtitle,{flex:1,color:colors.ink}]}>{previewReview} {previewReview===1?"balance needs":"balances need"} review. Sharing is still available.</Text></View>}
               <View style={s.message}><OrderMessageText selectable style={s.messageText} message={message}/></View>
               {preview.date!==today && <Text style={s.error}>Archived order · {displayOrderDate(preview.date)}</Text>}
               {manualMessage!==null&&<Text style={s.subtitle}>Edited for this share only</Text>}
@@ -394,6 +458,7 @@ const styles=screenStyles(({colors,radius})=>StyleSheet.create({
   productName:{fontWeight:"800",fontSize:14,color:colors.ink,flexShrink:1},
   fields:{flexDirection:"row",flexWrap:"wrap",gap:8},
   field:{flexBasis:"46%",flexGrow:1,minWidth:125,gap:4,padding:5,borderRadius:radius.sm},
+  stockMark:{alignSelf:"flex-start",flexDirection:"row",alignItems:"center",gap:5,paddingHorizontal:7,paddingVertical:5,borderRadius:radius.sm},
   orderField:{backgroundColor:colors.greenSoft},
   fieldLabel:{fontSize:11,fontWeight:"700",color:colors.muted},
   inputRow:{flexDirection:"row",alignItems:"center",minHeight:43,borderWidth:1,borderColor:colors.line,backgroundColor:colors.surface,borderRadius:radius.sm,overflow:"hidden"},
@@ -410,6 +475,9 @@ const styles=screenStyles(({colors,radius})=>StyleSheet.create({
   primaryText:{fontWeight:"800",color:"white",fontSize:16},
   localStatus:{textAlign:"center",fontSize:11,color:colors.muted},
   center:{flex:1,alignItems:"center",justifyContent:"center",padding:20,gap:10},
+  insightTabs:{flexDirection:"row",gap:5,paddingHorizontal:14,paddingBottom:12},
+  insightTab:{flex:1,minWidth:0,borderWidth:1,borderColor:colors.line,borderRadius:radius.md,backgroundColor:colors.surface,minHeight:47,paddingHorizontal:5,paddingVertical:6,alignItems:"center",justifyContent:"center"},
+  insightText:{fontSize:11,fontWeight:"800",color:colors.muted,textAlign:"center"},
   modalHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",paddingHorizontal:16,paddingVertical:10},
   close:{width:44,height:44,alignItems:"center",justifyContent:"center"},
   notice:{flexDirection:"row",alignItems:"center",gap:8,padding:10,backgroundColor:colors.greenSoft,borderRadius:radius.md},

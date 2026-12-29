@@ -287,3 +287,73 @@ test("catalogue edits preserve daily display overrides, update defaults for futu
   assert.equal(final.book[date].values["kenya:display"],"3.5");
   assert.deepEqual(readOrderData(JSON.stringify(final)),final);
 });
+
+test("stock check uses the exact previous Bahrain calendar day and never guesses from an older order", async()=>{
+  const {stockChecks,yesterdayOrderDate}=await import("../lib/meat-order.ts");
+  assert.equal(yesterdayOrderDate("2027-01-01"),"2026-12-31");
+  assert.equal(yesterdayOrderDate("2028-03-01"),"2028-02-29");
+  const book=saveOrderValues({},"2026-12-27",{},orderProducts);
+  assert.ok(stockChecks(book,"2026-12-29",{},orderProducts).every(c=>c.status==="no-history"));
+  const exact=saveOrderValues(book,"2026-12-28",{},orderProducts);
+  assert.ok(stockChecks(exact,"2026-12-29",{},orderProducts).every(c=>c.status==="zero"));
+});
+
+test("zero previous display and store plus no receipt marks expected zero without changing the message",async()=>{
+  const {stockChecks}=await import("../lib/meat-order.ts");
+  const date="2026-12-29",previousDate="2026-12-28";
+  const yesterday={"kenya:display":"0","kenya:store":"No","kenya:order":"5"};
+  const values={"kenya:received":"0","kenya:display":"0","kenya:store":"0"};
+  const book=saveOrderValues({},previousDate,yesterday);
+  const check=stockChecks(book,date,values,orderProducts)[0];
+  assert.equal(check.status,"zero");
+  assert.equal(check.yesterday.order,"5 pcs");
+  assert.equal(check.today.display.value,0);
+  assert.equal(check.today.store.value,0);
+  assert.match(buildOrderMessage(date,values,orderProducts),/\*KENYA MUTTON\*\nReceived: No\nDisplay balance: No\nStore balance: No\n\*Order:\* No/);
+  assert.equal(orderStatus(values).ready,true);
+});
+
+test("unexpected nonzero stock is a non-blocking advisory, including manual orders, and does not mutate values",async()=>{
+  const {stockChecks}=await import("../lib/meat-order.ts");
+  const date="2026-12-29",book=saveOrderValues({},"2026-12-28",{},orderProducts);
+  const values={"pakistani:received":"0","pakistani:display":"3.250","pakistani:store":"2","pakistani:leg":"1"};
+  const before=JSON.stringify({book,values});
+  const message=buildOrderMessage(date,values,orderProducts);
+  const check=stockChecks(book,date,values,orderProducts).find(c=>c.product.id==="pakistani");
+  assert.equal(check.status,"review");
+  assert.equal(check.today.display.value,3.25);
+  assert.equal(check.today.store.value,2);
+  assert.equal(orderStatus(values).ready,true);
+  assert.match(message,/Display balance: 3.250 kg\nStore balance: 2 pcs\n\*Order:\* 1 pcs Leg/);
+  assert.equal(shareOrderText(message,null),message);
+  assert.equal(new URL(whatsappOrderUrl(message)).searchParams.get("text"),message);
+  assert.equal(JSON.stringify({book,values}),before);
+});
+
+test("receipts with no recorded order, previous stock, mixed units and missing product history are handled conservatively",async()=>{
+  const {stockChecks}=await import("../lib/meat-order.ts");
+  const date="2026-12-29",prev="2026-12-28";
+  const book=saveOrderValues({},prev,{"kenya:display":"2"},orderProducts);
+  const checks=stockChecks(book,date,{"pakistani:received":"2","pakistani:display":"15"},orderProducts);
+  assert.equal(checks.find(c=>c.product.id==="kenya").status,"not-applicable");
+  assert.equal(checks.find(c=>c.product.id==="pakistani").status,"not-applicable");
+  const old={...blankOrderData(),book};
+  const updated=setOrderDisplayUnit(old,date,"pakistani","pcs");
+  const switched=stockChecks(book,date,{"pakistani:display":"3"},productsForOrder(updated,date)).find(c=>c.product.id==="pakistani");
+  assert.equal(switched.status,"review");
+  assert.equal(switched.yesterday.display.unit,"kg");
+  assert.equal(switched.today.display.unit,"pcs");
+  const changed=makeOrderProduct("kenya",{...productConfig(orderProducts[0]),code:"9999"});
+  const added=makeOrderProduct("new",customConfig);
+  assert.deepEqual(stockChecks(book,date,{},[changed,added]).map(c=>c.status),["no-history","no-history"]);
+});
+
+test("invalid stock inputs are never read as zero and remain ordinary validation errors",async()=>{
+  const {stockChecks}=await import("../lib/meat-order.ts");
+  const date="2026-12-29",book=saveOrderValues({},"2026-12-28",{"kenya:store":"1.5"});
+  const values={"pakistani:display":"invalid"};
+  const checks=stockChecks(book,date,values,orderProducts);
+  assert.equal(checks.find(c=>c.product.id==="kenya").status,"invalid");
+  assert.equal(checks.find(c=>c.product.id==="pakistani").status,"invalid");
+  assert.equal(orderStatus(values).ready,false);
+});

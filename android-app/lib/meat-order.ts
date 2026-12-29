@@ -60,7 +60,11 @@ export const defaultOrderFormat:OrderFormat={
   legOnly:"{leg} Leg",
   shoulderOnly:"{shoulder} Shoulder"
 };
-export type OrderData={version:2;products:readonly OrderProduct[];book:OrderBook;format:OrderFormat};
+export type OrderPlanning={
+  targets:Record<string,string>;
+  counts:Record<string,Record<string,{value:string;basis:string}>>;
+};
+export type OrderData={version:2;products:readonly OrderProduct[];book:OrderBook;format:OrderFormat;planning?:OrderPlanning};
 export function blankOrderData():OrderData{return {version:2,products:orderProducts,book:{},format:{...defaultOrderFormat}};}
 
 // Keep automatically generated values in the format. The user can freely
@@ -183,6 +187,158 @@ export function previousOrder(book:OrderBook,today:string){
   return Object.values(book).filter(entry=>entry.date<today)
     .sort((a,b)=>b.date.localeCompare(a.date))[0];
 }
+// Advisory only: never use stock findings as order validation or mutate the
+// entered quantities. External/manual orders may explain discrepancies.
+export type StockAmount={value:number|null;unit:OrderUnit};
+export type StockCheck={
+  product:OrderProduct;
+  yesterday:{display:StockAmount;store:StockAmount;order:string}|null;
+  today:{received:StockAmount;display:StockAmount;store:StockAmount};
+  status:"zero"|"review"|"no-history"|"invalid"|"not-applicable";
+};
+export function yesterdayOrderDate(date:string){
+  if(!validOrderDate(date))throw Error("Invalid order date");
+  return new Date(Date.parse(date+"T00:00:00Z")-86400000).toISOString().slice(0,10);
+}
+export function stockChecks(book:OrderBook,date:string,values:OrderValues,products:readonly OrderProduct[]):StockCheck[]{
+  const prior=book[yesterdayOrderDate(date)];
+  // Use the exact previous calendar day, not the latest available order.
+  const byId=new Map(prior?.products.map(product=>[product.id,product]));
+  const amount=(p:OrderProduct,v:OrderValues,id:string):StockAmount=>{
+    const f=p.fields.find(field=>field.id===id)!;
+    return {value:quantity(v[fieldKey(p.id,id)],f.unit),unit:f.unit};
+  };
+  return products.map(product=>{
+    const old=byId.get(product.id);
+    const today={received:amount(product,values,"received"),display:amount(product,values,"display"),store:amount(product,values,"store")};
+    let yesterday:StockCheck["yesterday"]=null;
+    if(prior && old && old.code===product.code){
+      const requested=old.fields.filter(f=>f.order);
+      const valid=requested.every(f=>quantity(prior.values[fieldKey(old.id,f.id)],f.unit)!==null);
+      const order=valid?(old.fields.some(f=>f.id==="leg")
+        ?formatCutOrder(prior.values[fieldKey(old.id,"leg")],prior.values[fieldKey(old.id,"shoulder")])
+        :formatOrderQuantity(prior.values[fieldKey(old.id,"order")],requested[0].unit)):"Invalid";
+      yesterday={display:amount(old,prior.values,"display"),store:amount(old,prior.values,"store"),order};
+    }
+    let status:StockCheck["status"]="not-applicable";
+    if(Object.values(today).some(v=>v.value===null))status="invalid";
+    else if(!yesterday)status="no-history";
+    else if(yesterday.display.value===null||yesterday.store.value===null)status="invalid";
+    else if(yesterday.display.value===0&&yesterday.store.value===0&&today.received.value===0){
+      status=today.display.value===0&&today.store.value===0?"zero":"review";
+    }
+    return {product,yesterday,today,status};
+  });
+}
+// Compare recorded requests to actual receipts as informational supplier
+// variations. Never feed these differences into validation or next-day orders.
+export type DeliveryStatus="matched"|"short"|"extra"|"not-received"|"unplanned"|"none"|"no-history"|"not-entered"|"not-comparable"|"invalid";
+export type DeliveryCheck={
+  product:OrderProduct;
+  ordered:string;
+  received:StockAmount|undefined;
+  difference:number|null;
+  status:DeliveryStatus;
+};
+const precise=(n:number)=>Math.round(n*1000)/1000;
+export function deliveryChecks(book:OrderBook,date:string,products:readonly OrderProduct[]):DeliveryCheck[]{
+  const prior=book[yesterdayOrderDate(date)],current=book[date];
+  const previousProducts=new Map(prior?.products.map(p=>[p.id,p]));
+  return products.map(product=>{
+    const old=previousProducts.get(product.id),receivedField=product.fields.find(f=>f.id==="received")!;
+    const received=current?{value:quantity(current.values[fieldKey(product.id,"received")],receivedField.unit),unit:receivedField.unit}:undefined;
+    const row:DeliveryCheck={product,ordered:"—",received,difference:null,status:"no-history"};
+    if(!prior||!old||old.code!==product.code)return row;
+    const requested=old.fields.filter(f=>f.order);
+    const amounts=requested.map(f=>quantity(prior.values[fieldKey(old.id,f.id)],f.unit));
+    if(amounts.some(n=>n===null)){row.ordered="Invalid";row.status="invalid";return row;}
+    const cuts=requested.length>1;
+    const none=amounts.every(value=>value===0);
+    row.ordered=none?"0 "+requested[0].unit:cuts?formatCutOrder(prior.values[fieldKey(old.id,"leg")],prior.values[fieldKey(old.id,"shoulder")])
+      :formatOrderQuantity(prior.values[fieldKey(old.id,requested[0].id)],requested[0].unit);
+    if(!received){row.status="not-entered";return row;}
+    if(received.value===null){row.status="invalid";return row;}
+    // A zero can be identified regardless of unit. Nonzero cut/whole-piece
+    // and kg/pcs quantities cannot be compared without knowing their equivalence.
+    const comparable=!cuts&&requested[0].unit===received.unit;
+    if(comparable)row.difference=precise(received.value-(amounts[0]??0));
+    if(none)row.status=received.value===0?"none":"unplanned";
+    else if(received.value===0)row.status="not-received";
+    else if(!comparable)row.status="not-comparable";
+    else row.status=row.difference===0?"matched":row.difference! < 0?"short":"extra";
+    return row;
+  });
+}
+
+export type Recommendation={
+  product:OrderProduct;field:OrderField;key:string;
+  targetInput:string;countInput:string;remaining:number|null;recommended:number|null;
+  needsCount:boolean;reason:string|null;
+};
+const planningKey=(p:OrderProduct,f:OrderField)=>p.id+":"+p.code+":"+f.id+":"+f.unit;
+const countBasis=(p:OrderProduct,v:OrderValues)=>JSON.stringify(p.fields.filter(f=>!f.order).map(f=>[f.id,f.unit,v[fieldKey(p.id,f.id)]??""]));
+const planningAmount=(v:string|undefined,u:OrderUnit)=>v?.trim()?quantity(v,u):null;
+export function orderRecommendations(data:OrderData,date:string):Recommendation[]{
+  const products=productsForOrder(data,date),values=data.book[date]?.values??{};
+  return products.flatMap(product=>{
+    const balanceFields=product.fields.filter(f=>f.id==="display"||f.id==="store");
+    const balances=balanceFields.map(f=>planningAmount(values[fieldKey(product.id,f.id)],f.unit));
+    const cutOrder=product.fields.filter(f=>f.order).length>1;
+    const basis=countBasis(product,values);
+    return product.fields.filter(f=>f.order).map(field=>{
+      const key=planningKey(product,field);
+      const targetInput=data.planning?.targets[key]??"",target=planningAmount(targetInput,field.unit);
+      const counted=data.planning?.counts[date]?.[key];
+      const countInput=counted?.basis===basis?counted.value:"";
+      const invalid=balanceFields.some((f,i)=>Boolean(values[fieldKey(product.id,f.id)]?.trim())&&balances[i]===null);
+      const needsCount=cutOrder||balanceFields.some((f,i)=>f.unit!==field.unit&&balances[i]!==0);
+      // The closing display + store balances already contain any real receipts;
+      // adding receipts again (or yesterday's undelivered order) double-counts stock.
+      const remaining=invalid?null:needsCount?planningAmount(countInput,field.unit):
+        balances.every(n=>n!==null)?precise(balances.reduce<number>((sum,n)=>sum+(n??0),0)):null;
+      const reason=invalid?"Correct invalid stock quantity":
+        target===null?(targetInput?"Invalid target":"Set target stock"):
+        remaining===null?(needsCount?(countInput?"Invalid actual stock count":"Enter actual stock in "+field.unit):"Enter both balances (0 if none)"):null;
+      return {product,field,key,targetInput,countInput,remaining,recommended:reason===null?precise(Math.max(0,target!-remaining!)):null,needsCount,reason};
+    });
+  });
+}
+export function setOrderPlanningValue(data:OrderData,date:string,key:string,kind:"target"|"count",value:string):OrderData{
+  const row=orderRecommendations(data,date).find(r=>r.key===key);
+  if(!row)throw Error("Order product not found");
+  const text=cleanOrderInput(value).slice(0,16);
+  const planning=data.planning??{targets:{},counts:{}};
+  if(kind==="target"){
+    const targets={...planning.targets};
+    if(text)targets[key]=text;else delete targets[key];
+    return {...data,planning:{...planning,targets}};
+  }
+  const counts={...planning.counts},day={...counts[date]};
+  if(text)day[key]={value:text,basis:countBasis(row.product,data.book[date]?.values??{})};else delete day[key];
+  counts[date]=day;
+  return {...data,planning:{...planning,counts}};
+}
+// Planning is an optional, advisory layer. Ignore malformed auxiliary entries
+// rather than preventing access to existing order quantities or sharing.
+function readOrderPlanning(raw:unknown):OrderPlanning|undefined{
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))return undefined;
+  const r=raw as Partial<OrderPlanning>;
+  const targets:OrderPlanning["targets"]={},counts:OrderPlanning["counts"]={};
+  const goodKey=(key:string)=>/^[a-z0-9-]+:\d{1,12}:(order|leg|shoulder):(pcs|kg)$/.test(key);
+  const goodValue=(v:unknown):v is string=>typeof v==="string"&&v.length<=16;
+  if(r.targets&&typeof r.targets==="object"&&!Array.isArray(r.targets))for(const [key,value] of Object.entries(r.targets)){
+    if(goodKey(key)&&goodValue(value))targets[key]=value;
+  }
+  if(r.counts&&typeof r.counts==="object"&&!Array.isArray(r.counts))for(const [date,day] of Object.entries(r.counts)){
+    if(!validOrderDate(date)||!day||typeof day!=="object"||Array.isArray(day))continue;
+    const saved:OrderPlanning["counts"][string]={};
+    for(const [key,entry] of Object.entries(day)){
+      if(goodKey(key)&&entry&&goodValue(entry.value)&&typeof entry.basis==="string"&&entry.basis.length<512)saved[key]={value:entry.value,basis:entry.basis};
+    }
+    counts[date]=saved;
+  }
+  return {targets,counts};
+}
 // A quantity is copied only if the same product, field and unit still exist.
 export function compatibleValues(values:OrderValues,from:readonly OrderProduct[],to:readonly OrderProduct[]):OrderValues{
   const before=new Map(fieldsFor(from).map(f=>[f.key,f.unit]));
@@ -191,6 +347,21 @@ export function compatibleValues(values:OrderValues,from:readonly OrderProduct[]
     if(before.get(f.key)===f.unit && values[f.key]!==undefined)next[f.key]=values[f.key];
   }
   return next;
+}
+// Explicitly reusing a prior request must not copy yesterday's actual receipt
+// or closing balance into today. Keep today's physical counts intact.
+export function copyPreviousRequests(current:OrderValues,previous:DailyOrder,products:readonly OrderProduct[]):OrderValues{
+  const result={...current};
+  for(const product of products){
+    const old=previous.products.find(p=>p.id===product.id&&p.code===product.code);
+    if(!old)continue;
+    for(const field of product.fields){
+      if(!field.order||!old.fields.some(f=>f.order&&f.id===field.id&&f.unit===field.unit))continue;
+      const key=fieldKey(product.id,field.id),value=previous.values[key];
+      if(value===undefined)delete result[key];else result[key]=value;
+    }
+  }
+  return result;
 }
 export function saveOrderValues(book:OrderBook,date:string,values:OrderValues,
   products:readonly OrderProduct[]=orderProducts,now=Date.now()):OrderBook{
@@ -279,8 +450,11 @@ export function readOrderData(raw:string|null):OrderData{
   if(raw===null)return blankOrderData();
   const data=JSON.parse(raw);
   if(!data || typeof data!=="object" || Array.isArray(data))throw Error("Invalid orders");
-  if(data.version===2)return {version:2,products:readCatalogue(data.products),book:readBook(data.book,false),
-    format:data.format===undefined?{...defaultOrderFormat}:validateOrderFormat(data.format)};
+  if(data.version===2){
+    const planning=readOrderPlanning(data.planning);
+    return {version:2,products:readCatalogue(data.products),book:readBook(data.book,false),
+      format:data.format===undefined?{...defaultOrderFormat}:validateOrderFormat(data.format),...(planning?{planning}:{})};
+  }
   if("version" in data)throw Error("Unsupported order format");
   return {version:2,products:orderProducts,book:readBook(data,true),format:{...defaultOrderFormat}};
 }
