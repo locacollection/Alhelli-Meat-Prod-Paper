@@ -6,7 +6,7 @@ import type {ImagePickerAsset as Photo} from "expo-image-picker";
 import {manipulateAsync,SaveFormat,type Action} from "expo-image-manipulator";
 import {adjust,fit,grip,pixels,type Frame,type Grip} from "../lib/crop-frame";
 
-type Props = {photos:Photo[]; cancel:()=>void; scan:(photos:Photo[])=>void};
+type Props = {photos:Photo[]; cancel:()=>void; scan:(photos:Photo[],deep:boolean)=>void};
 const full = ({width,height}:Photo) => ({x:0,y:0,width,height});
 
 export function SheetEditor({photos,cancel,scan}:Props) {
@@ -15,6 +15,7 @@ export function SheetEditor({photos,cancel,scan}:Props) {
   const [rect,setRect]=useState(()=>full(photo));
   const [area,setArea]=useState({width:0,height:0});
   const [busy,setBusy]=useState(false);
+  const [deep,setDeep]=useState(false);
   const lock=useRef(false);
   const prepared=useRef<Photo[]>([]);
   const drag=useRef<{rect:Frame;handle:Grip;x:number;y:number}|null>(null);
@@ -39,7 +40,7 @@ export function SheetEditor({photos,cancel,scan}:Props) {
         return;
       }
       prepared.current[index]=result;
-      if(last || action==="all") scan([...prepared.current,...photos.slice(index+1)]);
+      if(last || action==="all") scan([...prepared.current,...photos.slice(index+1)],deep);
       else {
         setIndex(index+1);
         setPhoto(photos[index+1]);
@@ -78,6 +79,13 @@ export function SheetEditor({photos,cancel,scan}:Props) {
       </View>
       <Text style={s.note}>Drag edges or corners · Move inside</Text>
       <Text style={s.note}>{crop.width} × {crop.height} px</Text>
+      <View style={[s.row,{paddingVertical:4}]}>
+        {([false,true] as const).map(value=><Pressable key={String(value)} disabled={busy}
+          accessibilityRole="radio" accessibilityState={{checked:deep===value}}
+          style={[s.mode,deep===value && s.modeActive]} onPress={()=>setDeep(value)}>
+          <Text style={s.label}>{value?"Deep scan (slower)":"Fast scan"}</Text>
+        </Pressable>)}
+      </View>
       <View style={s.row}>
         <Pressable disabled={busy} style={s.tool} onPress={()=>{setPhoto(photos[index]);setRect(full(photos[index]))}}><Text style={s.label}>Reset</Text></Pressable>
         <Pressable disabled={busy} style={s.tool} onPress={()=>void apply("rotate")}><Ionicons name="refresh" size={18} color="white"/><Text style={s.label}>Rotate</Text></Pressable>
@@ -94,5 +102,6 @@ const s=StyleSheet.create({
   rule:{position:"absolute",backgroundColor:"#ffffff80"},
   handle:{position:"absolute",borderRadius:8,width:16,height:16,backgroundColor:"white",borderColor:"#087b67",borderWidth:2},
   tool:{flex:1,flexDirection:"row",gap:5,alignItems:"center",justifyContent:"center",backgroundColor:"#243750",borderRadius:12,minHeight:48},
+  mode:{flex:1,minHeight:40,borderRadius:10,alignItems:"center",justifyContent:"center",backgroundColor:"#243750"},modeActive:{backgroundColor:"#087b67"},
   label:{color:"white",fontSize:14,fontWeight:"700"},skip:{minHeight:48,alignItems:"center",justifyContent:"center"}
 });

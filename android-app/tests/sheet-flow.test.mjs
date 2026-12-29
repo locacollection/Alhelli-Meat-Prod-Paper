@@ -18,7 +18,7 @@ test("corners and edges clamp; center moves without changing the crop",()=>{
 });
 
 const stubs={
-  "expo-file-system":"export class File {constructor(uri){this.uri=uri} delete(){globalThis.fixture?.deleted?.push(this.uri)} async bytes(){return globalThis.fixture.png}}",
+  "expo-file-system":"export class File {constructor(uri){this.uri=uri} delete(){globalThis.fixture?.deleted?.push(this.uri)} async bytes(){globalThis.fixture.onBytes?.();return globalThis.fixture.png}}",
   "@react-native-ml-kit/barcode-scanning":"export default {scan:uri=>globalThis.fixture.scan(uri)}",
   "@react-native-ml-kit/text-recognition":"export default {recognize:()=>globalThis.fixture.read()}",
   "expo-image-manipulator":`
@@ -28,6 +28,10 @@ const stubs={
       const action=actions[0];
       globalThis.fixture.transforms?.push({uri,actions});
       if(action?.crop && globalThis.fixture.failCrop) throw new Error("crop failed");
+      if(uri==="sheet" && action?.resize && globalThis.fixture.fast){
+        const factor=action.resize.height?action.resize.height/1600:action.resize.width/1200;
+        return {uri:uri+"/resized",width:Math.round(1200*factor),height:Math.round(1600*factor)};
+      }
       return ({
       uri:uri+(action?.rotate?"/rotate"+action.rotate:action?.crop?"/crop":""),
       width:globalThis.fixture.smallCrop && action?.crop?650:2000,height:globalThis.fixture.smallCrop && action?.crop?400:1200
@@ -36,9 +40,9 @@ const stubs={
 };
 const hooks=registerHooks({resolve(spec,ctx,next){
   if(stubs[spec]) return {shortCircuit:true,url:"data:text/javascript,"+encodeURIComponent(stubs[spec])};
-  return next(["./sheet-vision","./vision-photo","./sticker-fields","./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
+  return next(["./sheet-vision","./native-sticker-fields","./vision-photo","./sticker-fields","./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
 }});
-const {scanAndCropSheetLabels,recoveryWindows,retryAt,rescanLabel,completeStickerCoverage,stickerCheckSizes}=await import("../lib/barcode-sheet.ts");
+const {scanAndCropSheetLabels,recoveryWindows,retryAt,rescanLabel,completeStickerCoverage,stickerCheckSizes,stickerCandidates}=await import("../lib/barcode-sheet.ts");
 const {verifiedReading}=await import("../lib/production-core.ts");
 const {groupPapers}=await import("../lib/production-batch.ts");
 const {numberLabels}=await import("../lib/review-display.ts");
@@ -57,10 +61,10 @@ test("barcode alone or contradictory sticker cannot short circuit OCR",()=>{
   assert.equal(verifiedReading(barcode,recipe,good),true);
 });
 
-async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recover,scan,progress,failCrop=false,visual=false,png,checkStickers,deleted,metrics,smallCrop,transforms}={}) {
+async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recover,scan,progress,failCrop=false,visual=false,png,checkStickers,deleted,metrics,smallCrop,transforms,fast=false,fastRecover,onBytes}={}) {
   let reads=0,tiles=0,releases=0;
   globalThis.fixture={
-    png,deleted,smallCrop,transforms,failCrop,scan:scan ?? (uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : []),
+    png,deleted,smallCrop,transforms,onBytes,fast,failCrop,scan:scan ?? (uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : []),
     read:()=>{reads++;const result=typeof text==="function"?text(reads):text;return typeof result==="string"?{text:result}:result},
     context:()=>{
       let width=1200,height=1600,scaled=false,region;
@@ -74,7 +78,7 @@ async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recov
   };
   try {
     const labels=await scanAndCropSheetLabels("sheet",1200,1600,progress,undefined,1,{
-      visualRecovery:visual,checkStickers,metrics,recover,skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:typeof include==="function"?include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
+      visualRecovery:visual,checkStickers,metrics,recover,fastScan:fast,fastRecover,skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:typeof include==="function"?include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
     });
     return {labels,reads,tiles,releases};
   } finally {delete globalThis.fixture}
@@ -649,4 +653,55 @@ test("adaptive sticker image analysis keeps dense and distant labels at higher r
   assert.deepEqual(stickerCheckSizes(3000,4000,[box(240),box(250),box(300)]),{visual:1000,text:1700});
   assert.deepEqual(stickerCheckSizes(3000,4000,[box(65),box(72),box(90)]),{visual:1400,text:2400});
   assert.deepEqual(stickerCheckSizes(3000,4000,[]),{visual:1400,text:2400});
+});
+
+test("fast scan uses native OCR once per sticker and never enters JS pixel recovery",async()=>{
+  const ratio=1400/1600;
+  const lines=[300,600,900].map(y=>({text:barcode,frame:{left:300*ratio,top:(y+50)*ratio,width:150*ratio,height:15*ratio}}));
+  let bytes=0,deepCalls=0,fastCalls=0,stats;
+  const transforms=[];
+  const result=await run(n=>n===1?{blocks:[{lines}]}:"",{
+    fast:true,visual:true,checkStickers:()=>{},metrics:m=>stats=m,
+    onBytes:()=>bytes++,recover:async()=>{deepCalls++;},fastRecover:async()=>{fastCalls++;},transforms,smallCrop:true
+  });
+  assert.equal(result.labels.length,3);
+  assert.equal(result.reads,4,"one whole-sheet OCR and one OCR per label");
+  assert.equal(stats.labelOcrReads,3);
+  assert.equal(stats.mode,"fast");
+  assert.equal(stats.visualMs,0);
+  assert.equal(bytes,0,"no PNG decode, secondary reader, or perspective processing");
+  assert.equal(deepCalls,0);
+  assert.equal(fastCalls,3);
+  assert.ok(result.labels.every(l=>l.issue?.includes("unreadable")));
+  assert.ok(!transforms.some(t=>t.actions.some(a=>a.rotate)));
+});
+test("fast scan preserves independent OCR-only missed labels without expensive recovery",async()=>{
+  const lines=[
+    {text:"AlHelli",frame:{left:105,top:87.5,width:87.5,height:20.125}},
+    {text:"AlHelli",frame:{left:105,top:603.75,width:87.5,height:20.125}}
+  ];
+  let bytes=0,deepCalls=0,stats;
+  const result=await run(n=>n===1?{blocks:[{lines}]}:"",{
+    fast:true,visual:true,checkStickers:()=>{},skipOcr:false,metrics:m=>stats=m,
+    scan:uri=>uri==="sheet"?[box(290,barcode,100,155,60)]:[],
+    onBytes:()=>bytes++,recover:async()=>{deepCalls++;}
+  });
+  assert.equal(result.labels.length,2);
+  assert.equal(result.labels.filter(l=>l.possible).length,1);
+  assert.equal(result.labels.find(l=>l.possible).barcode,"");
+  assert.equal(bytes,0);
+  assert.equal(deepCalls,0);
+  assert.ok(stats.labelOcrReads<=2);
+});
+test("captions already inside decoded sticker crops cannot create giant overlapping missed markers",()=>{
+  const known=[{x:350,y:285,width:210,height:60},{x:360,y:680,width:210,height:60}];
+  const lines=[
+    {text:"ALHELLI",frame:{left:420,top:20,width:140,height:24}},
+    {text:"WEIGHT",frame:{left:370,top:140,width:86,height:16}},
+    {text:"ALHELLI",frame:{left:420,top:425,width:140,height:24}},
+    {text:"ALHELLI",frame:{left:420,top:1120,width:140,height:24}}
+  ];
+  const anchors=stickerCandidates(lines,known,1200,1600);
+  assert.equal(anchors.length,1);
+  assert.ok(anchors[0].y>1200);
 });

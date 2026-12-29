@@ -627,7 +627,7 @@ function BatchWorkspace() {
     }
   }
 
-  async function processSheetAssets(assets: ImagePicker.ImagePickerAsset[]) {
+  async function processSheetAssets(assets: ImagePicker.ImagePickerAsset[],deep=false) {
     if (!selectedRecipe || !assets.length) {
       setSheetScanning(false);
       return;
@@ -687,6 +687,8 @@ function BatchWorkspace() {
           Number(asset.exif?.Orientation ?? 1),
           {
             visualRecovery:true,
+            fastScan:!deep,
+            fastRecover:label=>recoverSticker(label,owners,async()=>"",()=>stopScan.current),
             recover:label=>recoverSticker(label,owners,(uri,digits,cancel)=>readStickerDetail(uri,digits,cancel,true),()=>stopScan.current),
             checkStickers:ok=>update({stickerCheckFailed:!ok}),
             metrics:metrics=>update({metrics}),
@@ -1451,7 +1453,7 @@ function BatchWorkspace() {
       {guided && <GuidedCamera cancel={()=>{setGuided(false);setSheetScanning(false);}}
         accept={photo=>{setGuided(false);setPhotoEditorAssets([photo]);}}/>}
       {photoEditorAssets.length > 0 && <SheetEditor photos={photoEditorAssets} cancel={cancelPhotoEditing}
-        scan={photos => { setPhotoEditorAssets([]); void processSheetAssets(photos); }} />}
+        scan={(photos,deep) => { setPhotoEditorAssets([]); void processSheetAssets(photos,deep); }} />}
 
       <Modal visible={!!scanStage} animationType="fade" onRequestClose={cancelScan}>
         <View style={[styles.sheetScanScreen,{paddingTop:insets.top+14,paddingBottom:insets.bottom+16}]}>
@@ -1517,7 +1519,8 @@ function BatchWorkspace() {
                         #{i+1} · {d.barcode || "Unreadable"} · {d.reason}
                       </Text>)}
                   </ScrollView>}
-                {scanStage.metrics && <Text style={styles.sheetScanSubtitle}>Detection {(scanStage.metrics.detectionMs/1000).toFixed(1)}s · Stickers {(scanStage.metrics.stickerCheckMs/1000).toFixed(1)}s · Labels {(scanStage.metrics.labelMs/1000).toFixed(1)}s · {scanStage.metrics.nativeReads} barcode passes</Text>}
+                {scanStage.metrics && <Text style={styles.sheetScanSubtitle}>{scanStage.metrics.mode==="fast"?"Fast · ":scanStage.metrics.mode==="deep"?"Deep · ":""}Detection {(scanStage.metrics.detectionMs/1000).toFixed(1)}s · Stickers {(scanStage.metrics.stickerCheckMs/1000).toFixed(1)}s · Labels {(scanStage.metrics.labelMs/1000).toFixed(1)}s · {scanStage.metrics.nativeReads} barcode passes</Text>}
+                {scanStage.metrics?.labelOcrReads!==undefined && <Text style={styles.sheetScanSubtitle}>Label OCR {scanStage.metrics.labelOcrReads} · {((scanStage.metrics.labelOcrMs??0)/1000).toFixed(1)}s · Recovery {((scanStage.metrics.labelRecoveryMs??0)/1000).toFixed(1)}s</Text>}
                 {scanStage.stickerCheckFailed && <Text style={{color:"#FFD052"}}>Sticker check unavailable · inspect sheet</Text>}
                 <View style={styles.sheetTools}>
                   {scanStage.photoTotal>1 && <Pressable accessibilityLabel="Previous sheet" disabled={retrying || scanStage.photoNumber===1}
