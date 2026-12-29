@@ -1,16 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {bahrainDate,buildOrderMessage,cleanOrderInput,displayOrderDate,fieldKey,fillOrderBlanks,formatOrderQuantity,
-  orderFields,orderProducts,orderStatus,previousOrder,quantity,readOrderBook,saveOrderValues,validOrderDate,whatsappOrderUrl} from "../lib/meat-order.ts";
+import {bahrainDate,blankOrderData,buildOrderMessage,cleanOrderInput,compatibleValues,displayOrderDate,fieldKey,
+ formatOrderQuantity,makeOrderProduct,orderFields,orderProducts,orderStatus,previousOrder,productConfig,putOrderProduct,
+ quantity,readOrderData,replaceOrderCatalog,saveOrderValues,validOrderDate,whatsappOrderUrl} from "../lib/meat-order.ts";
+
 const k=fieldKey;
 const sample={
-  [k("kenya","received")]:"10",[k("kenya","display")]:"4",[k("kenya","store")]:"13",[k("kenya","order")]:"0",
-  [k("droper","received")]:"0",[k("droper","display")]:"0",[k("droper","store")]:"0",[k("droper","order")]:"0",
-  [k("pakistani","received")]:"2",[k("pakistani","display")]:"55",[k("pakistani","store")]:"0",
-  [k("pakistani","leg")]:"0",[k("pakistani","shoulder")]:"0",
-  [k("arabic-mutton","received")]:"0",[k("arabic-mutton","display")]:"4.500",[k("arabic-mutton","store")]:"0",[k("arabic-mutton","order")]:"0",
-  [k("arabic-veal","received")]:"0",[k("arabic-veal","display")]:"11",[k("arabic-veal","store")]:"0",[k("arabic-veal","leg")]:"1",
-  [k("veal-liver","received")]:"0",[k("veal-liver","display")]:"0",[k("veal-liver","order")]:"5"
+  [k("kenya","received")]:"10",[k("kenya","display")]:"4",[k("kenya","store")]:"13",
+  [k("pakistani","received")]:"2",[k("pakistani","display")]:"55",
+  [k("arabic-mutton","display")]:"4.500",
+  [k("arabic-veal","display")]:"11",[k("arabic-veal","leg")]:"1",
+  [k("veal-liver","order")]:"5"
 };
 test("daily date follows Bahrain midnight regardless of host timezone",()=>{
   assert.equal(bahrainDate(new Date("2026-12-28T20:59:59Z")),"2026-12-28");
@@ -20,50 +20,61 @@ test("daily date follows Bahrain midnight regardless of host timezone",()=>{
   assert.equal(validOrderDate("2026-02-29"),false);
   assert.equal(validOrderDate("2028-02-29"),true);
 });
-test("six independent products generate the user's WhatsApp format with stock balance, cuts and kg precision",()=>{
-  assert.equal(orderProducts.length,6);
-  assert.deepEqual(orderStatus(sample),{invalid:[],completed:6,ordered:2,filled:24,total:24,ready:true});
-  assert.equal(buildOrderMessage("2026-12-28",sample),`MEAT.ORDER.SEEF.ARAD
-DATE:  28/12/2026
+test("six requested product codes, tidy WhatsApp formatting, blank No values and both beef cuts",()=>{
+  assert.deepEqual(orderProducts.map(p=>p.code),["7187","6773","6777","5060","5876","5088"]);
+  assert.deepEqual(orderStatus(sample),{invalid:[],completed:6,ordered:2,filled:9,total:26,ready:true});
+  assert.equal(buildOrderMessage("2026-12-28",sample),`*MEAT.ORDER.SEEF.ARAD*
+*Date:* 28/12/2026
 
-KENYA MUTTON
-Received : 10 pcs
-BALANCE in Display : 4 pcs
-Balance in store : 13 pcs
-ORDER : no pcs
+*7187 — KENYA MUTTON*
+Received: 10 pcs
+Display balance: 4 pcs
+Store balance: 13 pcs
+*Order:* No
 
-AFRICAN DROPER LAMB
-Received : no pcs
-BALANCE in Display : no kg
-Balance in store : no pcs
-ORDER : no pcs
+*6773 — AFRICAN DROPER LAMB*
+Received: No
+Display balance: No
+Store balance: No
+*Order:* No
 
-PAKISTANI BEEF
-Received : 2 pcs
-BALANCE in Display : 55 kg
-Balance in store : no pcs
-ORDER : no pcs leg, no pcs shoulder
+*6777 — PAKISTANI BEEF*
+Received: 2 pcs
+Display balance: 55 kg
+Store balance: No
+*Order:* Leg: No · Shoulder: No
 
-ARABIC MUTTON
-Received : no pcs
-BALANCE in Display : 4.500 kg
-Balance in store : no pcs
-ORDER : no pcs
+*5060 — ARABIC MUTTON*
+Received: No
+Display balance: 4.500 kg
+Store balance: No
+*Order:* No
 
-ARABIC VEAL BEEF
-Received : no pcs
-BALANCE in Display : 11 kg
-Balance in store : no pcs
-ORDER : 1 pcs leg
+*5876 — ARABIC VEAL BEEF*
+Received: No
+Display balance: 11 kg
+Store balance: No
+*Order:* Leg: 1 pc · Shoulder: No
 
-ARABIC VEAL LIVER
-Received : no kg
-BALANCE : no kg
-ORDER : 5 kg`);
+*5088 — ARABIC VEAL LIVER*
+Received: No
+Display balance: No
+Store balance: No
+*Order:* 5 kg`);
+  assert.match(buildOrderMessage("2026-12-29",{...sample,"arabic-veal:shoulder":"2"}),/\*Order:\* Leg: 1 pc · Shoulder: 2 pcs/);
 });
-test("weights and piece counts keep units and cannot silently convert blank, invalid or fractional pieces",()=>{
-  assert.equal(quantity("", "pcs"),null);
+test("entire untouched order shares as No without falsely counting edited fields",()=>{
+  const status=orderStatus({});
+  assert.deepEqual(status,{invalid:[],completed:6,ordered:0,filled:0,total:26,ready:true});
+  const message=buildOrderMessage("2026-12-29",{});
+  assert.equal((message.match(/Received: No/g)??[]).length,6);
+  assert.equal((message.match(/Store balance: No/g)??[]).length,6);
+  assert.match(message,/\*Order:\* Leg: No · Shoulder: No/);
+});
+test("zero, no and empty quantities are No, while invalid entries still block sharing",()=>{
+  for(const value of [""," ","0","No",undefined])assert.equal(quantity(value,"pcs"),0);
   assert.equal(quantity("-", "kg"),null);
+  assert.equal(quantity(".", "kg"),null);
   assert.equal(quantity("1.5","pcs"),null);
   assert.equal(quantity("4.5001","kg"),null);
   assert.equal(quantity("1e5","kg"),null);
@@ -71,38 +82,75 @@ test("weights and piece counts keep units and cannot silently convert blank, inv
   assert.equal(quantity(".5","kg"),.5);
   assert.equal(cleanOrderInput("٤٫٥٠٠"),"4.500");
   assert.equal(cleanOrderInput("۱,۵۰۰"),"1.500");
-  assert.equal(formatOrderQuantity("0","kg"),"no kg");
+  assert.equal(formatOrderQuantity("0","kg"),"No");
   assert.equal(formatOrderQuantity(".5","kg"),"0.500 kg");
   assert.equal(formatOrderQuantity("55","kg"),"55 kg");
-  assert.throws(()=>buildOrderMessage("2026-12-28",{...sample,"kenya:received":""}),/Complete/);
-  assert.throws(()=>buildOrderMessage("2026-12-28",{...sample,"kenya:received":"1.5"}),/Complete/);
+  assert.equal(formatOrderQuantity("1","pcs"),"1 pc");
+  assert.throws(()=>buildOrderMessage("2026-12-28",{...sample,"kenya:received":"1.5"}),/Correct/);
 });
-test("blank-to-No is explicit and preserves all entered amounts, invalid entries and optional liver store",()=>{
-  const partial={"kenya:received":"10","kenya:display":"1.5"};
-  assert.equal(orderStatus(partial).ready,false);
-  const filled=fillOrderBlanks(partial);
-  assert.equal(filled["kenya:received"],"10");
-  assert.equal(filled["kenya:display"],"1.5");
-  assert.equal(filled["kenya:store"],"0");
-  assert.equal(filled["veal-liver:store"],undefined);
-  assert.equal(orderStatus(filled).ready,false);
-  assert.equal(orderStatus(fillOrderBlanks({})).ready,true);
-  assert.equal(orderStatus({...sample,"veal-liver:store":"3.750"}).ready,true);
-  assert.match(buildOrderMessage("2026-12-29",{...sample,"veal-liver:store":"3.750"}),/ARABIC VEAL LIVER\nReceived : no kg\nBALANCE : no kg\nBalance in store : 3.750 kg/);
+const customConfig={code:"01234",name:"Fresh Chicken",received:"kg",display:"pcs",store:"kg",orderUnit:"kg",orderType:"quantity"};
+test("custom product code, name, independent units and order type generate correct fields and formatted output",()=>{
+  const product=makeOrderProduct("custom-1",customConfig);
+  const products=putOrderProduct(orderProducts,product);
+  assert.equal(products.length,7);
+  assert.equal(product.code,"01234");
+  assert.equal(product.name,"FRESH CHICKEN");
+  assert.deepEqual(product.fields.map(f=>f.unit),["kg","pcs","kg","kg"]);
+  assert.match(buildOrderMessage("2026-12-29",{"custom-1:received":"2.5","custom-1:display":"3","custom-1:order":"1.125"},products),
+    /\*01234 — FRESH CHICKEN\*\nReceived: 2.500 kg\nDisplay balance: 3 pcs\nStore balance: No\n\*Order:\* 1.125 kg/);
+  const cuts=makeOrderProduct("custom-cuts",{...customConfig,code:"1111",orderType:"cuts"});
+  assert.deepEqual(cuts.fields.filter(f=>f.order).map(f=>[f.id,f.unit]),[["leg","pcs"],["shoulder","pcs"]]);
+  assert.throws(()=>putOrderProduct(products,makeOrderProduct("another",{...customConfig,code:"7187"})),/already exists/);
+  assert.throws(()=>makeOrderProduct("x",{...customConfig,code:"abc"}),/numeric/);
+  assert.throws(()=>makeOrderProduct("x",{...customConfig,name:"CHICKEN\nFORGED"}),/valid product name/);
 });
-test("today is a distinct record and copying an older order never changes or overwrites history",()=>{
-  const first=saveOrderValues({},"2026-12-28",sample,100);
-  const previous=previousOrder(first,"2026-12-29");
-  const next=saveOrderValues(first,"2026-12-29",{...previous.values,"kenya:order":"3"},200);
-  assert.equal(next["2026-12-28"].values["kenya:order"],"0");
-  assert.equal(next["2026-12-29"].values["kenya:order"],"3");
-  assert.equal(previousOrder(next,"2026-12-29").date,"2026-12-28");
-  assert.match(buildOrderMessage("2026-12-29",next["2026-12-29"].values),/DATE:  29\/12\/2026/);
-  assert.deepEqual(readOrderBook(JSON.stringify(next)),next);
-  assert.throws(()=>readOrderBook('{"nonsense":{}}'),/Invalid/);
-  assert.deepEqual(readOrderBook(null),{});
+test("V1 orders migrate all original values and codes, including blank new shoulder, with no silent conversion",()=>{
+  const legacy={"2026-12-28":{date:"2026-12-28",updatedAt:100,values:{...sample,"veal-liver:store":"3.75","kenya:order":"0"}}};
+  const data=readOrderData(JSON.stringify(legacy));
+  assert.equal(data.version,2);
+  const entry=data.book["2026-12-28"];
+  assert.deepEqual(entry.values,legacy["2026-12-28"].values);
+  assert.match(buildOrderMessage(entry.date,entry.values,entry.products),/\*5876 — ARABIC VEAL BEEF\*[\s\S]*Leg: 1 pc · Shoulder: No/);
+  assert.match(buildOrderMessage(entry.date,entry.values,entry.products),/Store balance: 3.750 kg/);
+  assert.deepEqual(readOrderData(JSON.stringify(data)),data);
+  assert.deepEqual(readOrderData(null),blankOrderData());
+  assert.throws(()=>readOrderData('{"nonsense":{}}'),/Invalid/);
+  assert.throws(()=>readOrderData('{"version":3}'),/Unsupported/);
 });
-test("WhatsApp deep link carries the complete encoded message including line breaks and special characters",()=>{
+test("saved dates snapshot their catalog, adding/removing/editing products only changes today",()=>{
+  const oldDate="2026-12-28",today="2026-12-29";
+  const initial={...blankOrderData(),book:saveOrderValues({},oldDate,sample,orderProducts,100)};
+  const custom=makeOrderProduct("custom-1",customConfig);
+  const seven=putOrderProduct(initial.products,custom);
+  const todayBook=saveOrderValues(initial.book,today,{"kenya:received":"8","kenya:display":"2","custom-1:order":"2.500"},seven,200);
+  const current={...initial,products:seven,book:todayBook};
+  const changed=makeOrderProduct("kenya",{...productConfig(seven[0]),display:"kg",name:"Kenya Mutton New"});
+  const revised=replaceOrderCatalog(current,today,putOrderProduct(seven,changed));
+  assert.equal(revised.book[oldDate].products[0].name,"KENYA MUTTON");
+  assert.equal(revised.book[today].products[0].name,"KENYA MUTTON NEW");
+  assert.equal(revised.book[today].values["kenya:received"],"8");
+  assert.equal(revised.book[today].values["kenya:display"],undefined);
+  assert.equal(revised.book[today].values["custom-1:order"],"2.500");
+  const removed=replaceOrderCatalog(revised,today,revised.products.filter(p=>p.id!=="custom-1"));
+  assert.equal(removed.book[today].values["custom-1:order"],undefined);
+  assert.equal(removed.book[oldDate].products.length,6);
+  assert.deepEqual(readOrderData(JSON.stringify(removed)),removed);
+  assert.throws(()=>replaceOrderCatalog(current,today,[]),/at least one/);
+});
+test("previous-order copy only copies matching fields and units instead of mixing piece and kg counts",()=>{
+  const previous=saveOrderValues({},"2026-12-28",sample,orderProducts,100)["2026-12-28"];
+  const changed=makeOrderProduct("kenya",{...productConfig(orderProducts[0]),display:"kg"});
+  const products=putOrderProduct(orderProducts,changed);
+  const copied=compatibleValues(previous.values,previous.products,products);
+  assert.equal(copied["kenya:received"],"10");
+  assert.equal(copied["kenya:display"],undefined);
+  assert.equal(copied["arabic-veal:leg"],"1");
+  const book=saveOrderValues({[previous.date]:previous},"2026-12-29",copied,products,200);
+  assert.equal(book["2026-12-28"].values["kenya:display"],"4");
+  assert.equal(previousOrder(book,"2026-12-29").date,"2026-12-28");
+  assert.match(buildOrderMessage("2026-12-29",copied,products),/\*Date:\* 29\/12\/2026/);
+});
+test("WhatsApp deep link carries bold markers and full encoded message",()=>{
   const text=buildOrderMessage("2026-12-28",sample);
   const url=new URL(whatsappOrderUrl(text));
   assert.equal(url.protocol,"whatsapp:");

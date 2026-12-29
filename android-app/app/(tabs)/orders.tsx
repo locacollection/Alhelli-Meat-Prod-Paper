@@ -4,9 +4,10 @@ import {useFocusEffect} from "expo-router";
 import {Ionicons} from "@expo/vector-icons";
 import {SafeAreaProvider,SafeAreaView,useSafeAreaInsets} from "react-native-safe-area-context";
 import {screenStyles,useAppearance} from "../../providers/appearance";
-import {bahrainDate,buildOrderMessage,cleanOrderInput,displayOrderDate,fieldKey,fillOrderBlanks,orderFields,
-  orderProducts,orderStatus,previousOrder,quantity,saveOrderValues,whatsappOrderUrl,
-  type DailyOrder,type OrderBook,type OrderValues} from "../../lib/meat-order";
+import {OrderProductEditor} from "../../components/OrderProductEditor";
+import {bahrainDate,blankOrderData,buildOrderMessage,cleanOrderInput,compatibleValues,displayOrderDate,fieldKey,fieldsFor,
+  orderStatus,previousOrder,putOrderProduct,quantity,replaceOrderCatalog,saveOrderValues,whatsappOrderUrl,
+  type DailyOrder,type OrderData,type OrderProduct,type OrderValues} from "../../lib/meat-order";
 import {loadOrders,storeOrders} from "../../lib/order-storage";
 
 const empty:OrderValues={};
@@ -14,11 +15,15 @@ const empty:OrderValues={};
 export default function OrdersScreen(){
   const {mode,colors}=useAppearance(),s=styles(mode),insets=useSafeAreaInsets();
   const [today,setToday]=useState(bahrainDate);
-  const [book,setBook]=useState<OrderBook>({});
-  const bookRef=useRef<OrderBook>({});
+  const [data,setData]=useState<OrderData>(blankOrderData);
+  const dataRef=useRef<OrderData>(data);
+  const {book,products}=data;
+  const orderFields=fieldsFor(products);
   const [loading,setLoading]=useState(true),[loadError,setLoadError]=useState(false);
   const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState(false);
   const [attempted,setAttempted]=useState(false),[history,setHistory]=useState(false);
+  const [catalogue,setCatalogue]=useState(false);
+  const [editing,setEditing]=useState<OrderProduct|null|undefined>(undefined);
   const [preview,setPreview]=useState<DailyOrder|null>(null);
   const [sharing,setSharing]=useState(false);
   const pending=useRef<Promise<void>>(Promise.resolve());
@@ -27,7 +32,7 @@ export default function OrdersScreen(){
   const inputs=useRef<Record<string,TextInput|null>>({});
   const offsets=useRef<Record<string,number>>({});
   const values=book[today]?.values??empty;
-  const status=orderStatus(values);
+  const status=orderStatus(values,products);
   const previous=previousOrder(book,today);
 
   const refreshDay=useCallback(()=>setToday(bahrainDate()),[]);
@@ -40,14 +45,14 @@ export default function OrdersScreen(){
   useEffect(()=>{setAttempted(false);setPreview(null);},[today]);
   async function load(){
     setLoading(true);setLoadError(false);
-    try{const stored=await loadOrders();bookRef.current=stored;setBook(stored);}
+    try{const stored=await loadOrders();dataRef.current=stored;setData(stored);}
     catch{setLoadError(true);}
     finally{setLoading(false);}
   }
   useEffect(()=>{void load();},[]);
-  function persist(next:OrderBook){
+  function persist(next:OrderData){
     const sequence=++revision.current;
-    bookRef.current=next;setBook(next);setSaving(true);setSaveError(false);
+    dataRef.current=next;setData(next);setSaving(true);setSaveError(false);
     const task=storeOrders(next);
     pending.current=task;
     void task.then(()=>{
@@ -63,23 +68,49 @@ export default function OrdersScreen(){
       Alert.alert("New day","Today's order is ready. Enter the new quantities.");
       return;
     }
-    persist(saveOrderValues(bookRef.current,today,next));
+    const current=dataRef.current;
+    persist({...current,book:saveOrderValues(current.book,today,next,current.products)});
   }
   function edit(key:string,value:string){
-    const next={...(bookRef.current[today]?.values??empty),[key]:cleanOrderInput(value)};
+    const next={...(dataRef.current.book[today]?.values??empty),[key]:cleanOrderInput(value)};
     update(next);
   }
   function usePrevious(){
     if(!previous)return;
     Alert.alert("Use previous order?","Copy quantities from "+displayOrderDate(previous.date)+" into today's order. Check them before sharing.",[
-      {text:"Cancel",style:"cancel"},{text:"Copy quantities",onPress:()=>update({...previous.values})}
+      {text:"Cancel",style:"cancel"},{text:"Copy quantities",onPress:()=>update(compatibleValues(previous.values,previous.products,dataRef.current.products))}
     ]);
   }
-  function setBlanks(){
-    const current=bookRef.current[today]?.values??empty;
-    Alert.alert("Set blank quantities to No?","Use this only if all remaining blank quantities are zero. Existing amounts will stay unchanged.",[
-      {text:"Cancel",style:"cancel"},{text:"Set to No",onPress:()=>update(fillOrderBlanks(current))}
+  function saveProduct(product:OrderProduct){
+    const current=dataRef.current;
+    const next=putOrderProduct(current.products,product);
+    const apply=()=>{
+      const live=dataRef.current;
+      const date=bahrainDate();
+      persist(replaceOrderCatalog(live,date,putOrderProduct(live.products,product)));
+      refreshDay();setEditing(undefined);
+    };
+    const existing=current.book[today]?.values??empty;
+    const kept=compatibleValues(existing,current.products,next);
+    if(Object.keys(existing).some(k=>existing[k]?.trim() && kept[k]===undefined)){
+      Alert.alert("Update product?","Changing a unit or order type clears the affected quantities for today only. Saved orders stay unchanged.",[
+        {text:"Cancel",style:"cancel"},{text:"Update",onPress:apply}
+      ]);
+    }else apply();
+  }
+  function removeProduct(product:OrderProduct){
+    if(dataRef.current.products.length<=1){Alert.alert("Keep one product","Add another order product first.");return;}
+    Alert.alert("Remove "+product.name+"?","This removes the product and its quantities from today and future orders. Older orders stay in history.",[
+      {text:"Cancel",style:"cancel"},{text:"Remove",style:"destructive",onPress:()=>{
+        const live=dataRef.current;
+        persist(replaceOrderCatalog(live,bahrainDate(),live.products.filter(p=>p.id!==product.id)));
+        refreshDay();setEditing(undefined);
+      }}
     ]);
+  }
+  function closeCatalogue(){
+    if(editing!==undefined)setEditing(undefined);
+    else setCatalogue(false);
   }
   function reset(){
     Alert.alert("Clear today's order?","All entered quantities for today will be cleared. Previous orders stay saved.",[
@@ -89,7 +120,9 @@ export default function OrdersScreen(){
   function openPreview(){
     Keyboard.dismiss();
     if(bahrainDate()!==today){refreshDay();return;}
-    const check=orderStatus(bookRef.current[today]?.values??empty);
+    const current=dataRef.current;
+    const draft=current.book[today]?.values??empty;
+    const check=orderStatus(draft,current.products);
     if(!check.ready){
       setAttempted(true);
       const first=check.invalid[0];
@@ -97,15 +130,16 @@ export default function OrdersScreen(){
       inputs.current[first]?.focus();
       return;
     }
-    const entry=bookRef.current[today];
-    if(entry)setPreview({...entry,values:{...entry.values}});
+    const updated=saveOrderValues(current.book,today,draft,current.products);
+    persist({...current,book:updated});
+    setPreview(updated[today]);
   }
   async function share(entry:DailyOrder){
     if(sharing)return;
     if(entry.date===today && bahrainDate()!==today){setPreview(null);refreshDay();Alert.alert("Date changed","Please review today's new order.");return;}
     setSharing(true);
     try{
-      const message=buildOrderMessage(entry.date,entry.values);
+      const message=buildOrderMessage(entry.date,entry.values,entry.products);
       // Wait for the current local draft to be saved before leaving the app.
       await pending.current;
       try{
@@ -118,7 +152,7 @@ export default function OrdersScreen(){
       Alert.alert("Could not share order","Check that the order is saved and WhatsApp is available, then try again.");
     }finally{setSharing(false);}
   }
-  const historyEntries=Object.values(book).filter(e=>Object.values(e.values).some(v=>v.trim()))
+  const historyEntries=Object.values(book)
     .sort((a,b)=>b.date.localeCompare(a.date));
   const shareReady=!loading&&!loadError&&!sharing;
   return <View style={[s.page,{paddingTop:insets.top}]}>
@@ -137,43 +171,43 @@ export default function OrdersScreen(){
     : <>
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={s.content}>
         <View style={s.summary}>
-          <View style={s.stat}><Text style={s.statNumber}>{status.completed}/{orderProducts.length}</Text><Text style={s.subtitle}>Products ready</Text></View>
+          <View style={s.stat}><Text style={s.statNumber}>{products.length}</Text><Text style={s.subtitle}>Products</Text></View>
           <View style={s.statDivider}/>
           <View style={s.stat}><Text style={[s.statNumber,{color:colors.green}]}>{status.ordered}</Text><Text style={s.subtitle}>Items to order</Text></View>
-          <View style={s.statDivider}/>
-          <View style={s.stat}><Text style={s.statNumber}>{status.filled}/{status.total}</Text><Text style={s.subtitle}>Fields entered</Text></View>
         </View>
-        <View style={s.progress}><View style={[s.progressFill,{width:`${100*status.filled/status.total}%`}]}/></View>
         <View style={s.toolbar}>
           {previous && <Pressable style={s.smallButton} onPress={usePrevious}><Ionicons name="copy-outline" size={15} color={colors.brand}/><Text style={s.link}>Use previous</Text></Pressable>}
-          <Pressable style={s.smallButton} onPress={setBlanks}><Ionicons name="checkmark-done-outline" size={17} color={colors.brand}/><Text style={s.link}>Blanks to No</Text></Pressable>
+          <Pressable style={s.smallButton} onPress={()=>{Keyboard.dismiss();setEditing(undefined);setCatalogue(true);}}><Ionicons name="pricetags-outline" size={17} color={colors.brand}/><Text style={s.link}>Order products</Text></Pressable>
           <Pressable style={s.smallButton} onPress={reset} accessibilityLabel="Clear today's order"><Ionicons name="refresh-outline" color={colors.danger} size={17}/><Text style={[s.link,{color:colors.danger}]}>Clear</Text></Pressable>
         </View>
-        {saveError && <View style={s.notice}><Text style={[s.error,{flex:1}]}>Order not saved to device.</Text><Pressable onPress={()=>persist(bookRef.current)}><Text style={s.link}>Retry save</Text></Pressable></View>}
-        {attempted && !status.ready && <Text style={s.error}>Enter the remaining quantities or use No for zero.</Text>}
-        {orderProducts.map(product=>{
+        <Text style={s.subtitle}>Blank quantities = No</Text>
+        {saveError && <View style={s.notice}><Text style={[s.error,{flex:1}]}>Order not saved to device.</Text><Pressable onPress={()=>persist(dataRef.current)}><Text style={s.link}>Retry save</Text></Pressable></View>}
+        {attempted && !status.ready && <Text style={s.error}>Check the highlighted quantities.</Text>}
+        {products.map(product=>{
           const complete=!status.invalid.some(k=>k.startsWith(product.id+":"));
+          const entered=product.fields.some(f=>values[fieldKey(product.id,f.id)]?.trim());
           return <View key={product.id} onLayout={e=>{offsets.current[product.id]=e.nativeEvent.layout.y;}} style={s.card}>
             <View style={s.cardHeading}>
-              <Text style={s.productName}>{product.name}</Text>
-              {complete&&<Ionicons name="checkmark-circle" size={19} color={colors.green} accessibilityLabel="Product complete"/>}
+              <View style={s.codeBadge}><Text style={s.codeText}>{product.code}</Text></View>
+              <Text style={[s.productName,{flex:1}]}>{product.name}</Text>
+              {complete&&entered&&<Ionicons name="checkmark-circle" size={19} color={colors.green} accessibilityLabel="Product complete"/>}
             </View>
             <View style={s.fields}>{product.fields.map(field=>{
               const key=fieldKey(product.id,field.id),value=values[key]??"";
-              const invalid=quantity(value,field.unit)===null && (value!=="" || (attempted && !field.optional));
+              const invalid=quantity(value,field.unit)===null;
               const index=orderFields.findIndex(f=>f.key===key);
-              return <View key={key} style={[s.field,product.id==="pakistani" && field.id==="store" && {flexBasis:"100%"},field.order && s.orderField]}>
-                <Text style={[s.fieldLabel,field.order&&{color:colors.green,fontWeight:"800"}]}>{field.label}{field.optional?" (optional)":""}</Text>
+              return <View key={key} style={[s.field,product.fields.some(f=>f.id==="leg") && field.id==="store" && {flexBasis:"100%"},field.order && s.orderField]}>
+                <Text style={[s.fieldLabel,field.order&&{color:colors.green,fontWeight:"800"}]}>{field.label}</Text>
                 <View style={[s.inputRow,invalid&&{borderColor:colors.danger}]}>
                   <TextInput ref={ref=>{inputs.current[key]=ref;}} accessibilityLabel={product.name+" "+field.label+" "+field.unit}
-                    value={value} onChangeText={value=>edit(key,value)} placeholder="—" placeholderTextColor={colors.muted}
+                    value={value} onChangeText={value=>edit(key,value)} placeholder="0" placeholderTextColor={colors.muted}
                     keyboardType={field.unit==="pcs"?"number-pad":"decimal-pad"} returnKeyType={index<orderFields.length-1?"next":"done"}
                     submitBehavior="submit" onSubmitEditing={()=>{const next=orderFields[index+1];if(next)inputs.current[next.key]?.focus();else Keyboard.dismiss();}}
                     selectTextOnFocus maxLength={10} style={s.input}/>
                   <Text style={s.unit}>{field.unit}</Text>
                   <Pressable accessibilityRole="button" accessibilityLabel={"Set "+product.name+" "+field.label+" to no "+field.unit}
-                    onPress={()=>edit(key,"0")} style={[s.no,quantity(value,field.unit)===0&&{backgroundColor:colors.greenSoft}]}>
-                    <Text style={[s.noText,quantity(value,field.unit)===0&&{color:colors.green}]}>No</Text>
+                    onPress={()=>edit(key,"0")} style={[s.no,value.trim()!==""&&quantity(value,field.unit)===0&&{backgroundColor:colors.greenSoft}]}>
+                    <Text style={[s.noText,value.trim()!==""&&quantity(value,field.unit)===0&&{color:colors.green}]}>No</Text>
                   </Pressable>
                 </View>
                 {invalid && <Text style={s.fieldError}>{field.unit==="pcs"?"Whole pieces":"Up to 3 decimals"}</Text>}
@@ -190,21 +224,52 @@ export default function OrdersScreen(){
         </Pressable>
       </View>
     </>}
+    <Modal visible={catalogue} animationType="slide" onRequestClose={closeCatalogue}>
+      <SafeAreaProvider><SafeAreaView style={s.page}>
+        <View style={s.modalHeader}>
+          <Text style={[s.title,{flex:1}]}>{editing===undefined?"Order products":editing?"Edit product":"Add product"}</Text>
+          <Pressable style={s.close} onPress={closeCatalogue} accessibilityLabel={editing===undefined?"Close order products":"Back to product list"}>
+            <Ionicons name={editing===undefined?"close":"arrow-back"} size={25} color={colors.ink}/>
+          </Pressable>
+        </View>
+        {editing!==undefined ? <OrderProductEditor key={editing?.id??"new"} product={editing} products={products}
+          save={saveProduct} cancel={()=>setEditing(undefined)}/> : <>
+          <ScrollView contentContainerStyle={s.content}>
+            {products.map(product=><View key={product.id} style={s.historyRow}>
+              <View style={s.codeBadge}><Text style={s.codeText}>{product.code}</Text></View>
+              <Pressable style={{flex:1,paddingVertical:5}} onPress={()=>setEditing(product)} accessibilityLabel={"Edit "+product.name}>
+                <Text style={s.productName}>{product.name}</Text>
+                <Text style={s.subtitle}>{product.fields.some(f=>f.id==="leg")?"Leg + shoulder":product.fields.find(f=>f.order)?.unit+" order"}</Text>
+              </Pressable>
+              <Pressable accessibilityLabel={"Edit "+product.name} onPress={()=>setEditing(product)} style={{padding:7}}>
+                <Ionicons name="pencil-outline" color={colors.brand} size={19}/>
+              </Pressable>
+              <Pressable accessibilityLabel={"Remove "+product.name} onPress={()=>removeProduct(product)} style={{padding:7}}>
+                <Ionicons name="trash-outline" color={colors.danger} size={19}/>
+              </Pressable>
+            </View>)}
+          </ScrollView>
+          <View style={s.footer}>
+            <Pressable onPress={()=>setEditing(null)} style={s.primary}><Ionicons name="add" size={23} color="white"/><Text style={s.primaryText}>Add product</Text></Pressable>
+          </View>
+        </>}
+      </SafeAreaView></SafeAreaProvider>
+    </Modal>
     <Modal visible={history} animationType="slide" onRequestClose={()=>setHistory(false)}>
       <SafeAreaProvider><SafeAreaView style={s.page}>
         <View style={s.modalHeader}><Text style={s.title}>Order history</Text><Pressable style={s.close} onPress={()=>setHistory(false)} accessibilityLabel="Close order history"><Ionicons name="close" size={25} color={colors.ink}/></Pressable></View>
         <ScrollView contentContainerStyle={s.content}>
           {!historyEntries.length&&<Text style={s.subtitle}>No saved daily orders yet.</Text>}
           {historyEntries.map(entry=>{
-            const state=orderStatus(entry.values);
+            const state=orderStatus(entry.values,entry.products);
             return <Pressable key={entry.date} style={s.historyRow} onPress={()=>{
               setHistory(false);
               if(entry.date===today){if(state.ready)setPreview(entry);return;}
-              if(state.ready)setPreview(entry);else Alert.alert("Incomplete order","This order was saved with missing or invalid quantities.");
+              if(state.ready)setPreview(entry);else Alert.alert("Incomplete order","This order was saved with invalid quantities.");
             }}>
               <View style={s.headerIcon}><Ionicons name="calendar-outline" size={20} color={colors.green}/></View>
               <View style={{flex:1}}><Text style={s.productName}>{displayOrderDate(entry.date)}{entry.date===today?" · Today":""}</Text>
-                <Text style={s.subtitle}>{state.ready?state.ordered+" items to order":state.completed+"/"+orderProducts.length+" products ready"}</Text></View>
+                <Text style={s.subtitle}>{state.ready?state.ordered+" items to order":state.completed+"/"+entry.products.length+" products valid"}</Text></View>
               <Ionicons name="chevron-forward" size={20} color={colors.muted}/>
             </Pressable>;
           })}
@@ -217,7 +282,7 @@ export default function OrdersScreen(){
         <ScrollView contentContainerStyle={s.content}>
           {preview && <>
             <View style={s.notice}><Ionicons name="logo-whatsapp" size={20} color={colors.green}/><Text style={[s.subtitle,{flex:1}]}>Choose the Seef Arad group in WhatsApp, then tap Send.</Text></View>
-            <View style={s.message}><Text selectable style={s.messageText}>{buildOrderMessage(preview.date,preview.values)}</Text></View>
+            <View style={s.message}><Text selectable style={s.messageText}>{buildOrderMessage(preview.date,preview.values,preview.products).split("*").map((part,i)=><Text key={i} style={i%2?{fontWeight:"800"}:undefined}>{part}</Text>)}</Text></View>
             {preview.date!==today && <Text style={s.error}>Archived order · {displayOrderDate(preview.date)}</Text>}
           </>}
         </ScrollView>
@@ -243,13 +308,13 @@ const styles=screenStyles(({colors,radius})=>StyleSheet.create({
   stat:{flex:1,alignItems:"center",justifyContent:"center",paddingHorizontal:3},
   statDivider:{width:1,backgroundColor:colors.line,marginVertical:5},
   statNumber:{fontSize:21,fontWeight:"800",color:colors.ink,fontVariant:["tabular-nums"]},
-  progress:{height:5,borderRadius:5,backgroundColor:colors.line,overflow:"hidden"},
-  progressFill:{height:"100%",backgroundColor:colors.green,borderRadius:5},
   toolbar:{flexDirection:"row",flexWrap:"wrap",gap:7},
   smallButton:{minHeight:40,borderRadius:radius.md,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.line,paddingHorizontal:9,flexDirection:"row",alignItems:"center",justifyContent:"center",gap:5},
   link:{fontWeight:"700",fontSize:12,color:colors.brand},
   card:{borderRadius:radius.lg,backgroundColor:colors.surface,borderColor:colors.line,borderWidth:1,padding:11,gap:10},
   cardHeading:{flexDirection:"row",alignItems:"center",gap:7},
+  codeBadge:{backgroundColor:colors.blueSoft,borderRadius:radius.sm,paddingHorizontal:7,paddingVertical:5},
+  codeText:{fontSize:12,fontWeight:"800",color:colors.brand,fontVariant:["tabular-nums"]},
   productName:{fontWeight:"800",fontSize:14,color:colors.ink,flexShrink:1},
   fields:{flexDirection:"row",flexWrap:"wrap",gap:8},
   field:{flexBasis:"46%",flexGrow:1,minWidth:125,gap:4,padding:5,borderRadius:radius.sm},
@@ -272,5 +337,6 @@ const styles=screenStyles(({colors,radius})=>StyleSheet.create({
   notice:{flexDirection:"row",alignItems:"center",gap:8,padding:10,backgroundColor:colors.greenSoft,borderRadius:radius.md},
   message:{borderWidth:1,borderColor:colors.line,borderRadius:radius.lg,backgroundColor:colors.surface,padding:14},
   messageText:{fontSize:14,lineHeight:21,color:colors.ink},
+  catalogueIcon:{width:38,height:44,alignItems:"center",justifyContent:"center"},
   historyRow:{flexDirection:"row",alignItems:"center",padding:12,gap:10,borderColor:colors.line,borderWidth:1,borderRadius:radius.md,backgroundColor:colors.surface}
 }));

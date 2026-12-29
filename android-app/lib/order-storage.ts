@@ -1,15 +1,17 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import {readOrderBook,type OrderBook} from "./meat-order";
+import {readOrderData,type OrderData} from "./meat-order";
 
-// Device-only and separate from authentication and production data.
-const key="alhelli.daily-orders.v1";
+// Keep the legacy store untouched. The first new save writes the migrated
+// catalogue and order snapshots to v2, so an interrupted upgrade is recoverable.
+const key="alhelli.daily-orders.v2",legacyKey="alhelli.daily-orders.v1";
 let pending:Promise<unknown>=Promise.resolve();
 export async function loadOrders(){
   await pending.catch(()=>undefined);
-  return readOrderBook(await AsyncStorage.getItem(key));
+  const current=await AsyncStorage.getItem(key);
+  return readOrderData(current===null?await AsyncStorage.getItem(legacyKey):current);
 }
-export function storeOrders(book:OrderBook){
-  const snapshot=JSON.stringify(book);
+export function storeOrders(data:OrderData){
+  const snapshot=JSON.stringify(data);
   const result=pending.catch(()=>undefined).then(()=>AsyncStorage.setItem(key,snapshot));
   pending=result;
   return result;

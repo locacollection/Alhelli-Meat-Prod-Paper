@@ -1,36 +1,59 @@
-// The daily WhatsApp order is intentionally independent of production recipes,
-// PLUs, production labels and the production paper database.
+// Daily WhatsApp orders have an independent product catalogue and archive.
+// A saved order carries the product definitions used on that date.
 export type OrderUnit="pcs"|"kg";
-export type OrderField={id:string;label:string;unit:OrderUnit;optional?:boolean;order?:boolean};
-export type OrderProduct={id:string;name:string;fields:readonly OrderField[]};
-const stock=(display:OrderUnit,received:OrderUnit="pcs",store:OrderUnit="pcs"):OrderField[]=>[
-  {id:"received",label:"Received",unit:received},
-  {id:"display",label:"Display balance",unit:display},
-  {id:"store",label:"Store balance",unit:store}
-];
-const order=(unit:OrderUnit="pcs"):OrderField=>({id:"order",label:"Order",unit,order:true});
-export const orderProducts:readonly OrderProduct[]=[
-  {id:"kenya",name:"KENYA MUTTON",fields:[...stock("pcs"),order()]},
-  {id:"droper",name:"AFRICAN DROPER LAMB",fields:[...stock("kg"),order()]},
-  {id:"pakistani",name:"PAKISTANI BEEF",fields:[...stock("kg"),
+export type OrderField={id:string;label:string;unit:OrderUnit;order?:boolean};
+export type OrderProduct={id:string;code:string;name:string;fields:readonly OrderField[]};
+export type ProductConfig={
+  code:string;name:string;received:OrderUnit;display:OrderUnit;store:OrderUnit;
+  orderUnit:OrderUnit;orderType:"quantity"|"cuts";
+};
+
+const unit=(value:unknown):value is OrderUnit=>value==="pcs" || value==="kg";
+export function makeOrderProduct(id:string,config:ProductConfig):OrderProduct{
+  const code=config.code.trim(),name=config.name.trim().replace(/ +/g," ").toUpperCase();
+  if(!/^[a-z0-9-]+$/.test(id))throw Error("Invalid product ID");
+  if(!/^\d{1,12}$/.test(code))throw Error("Enter a numeric product code (up to 12 digits).");
+  if(!name || name.length>80 || /[\r\n*_`~\u0000-\u001f]/.test(name))throw Error("Enter a valid product name (up to 80 characters).");
+  if(![config.received,config.display,config.store,config.orderUnit].every(unit) ||
+    !["quantity","cuts"].includes(config.orderType))throw Error("Select valid quantity units.");
+  const fields:OrderField[]=[
+    {id:"received",label:"Received",unit:config.received},
+    {id:"display",label:"Display balance",unit:config.display},
+    {id:"store",label:"Store balance",unit:config.store}
+  ];
+  if(config.orderType==="cuts")fields.push(
     {id:"leg",label:"Order · leg",unit:"pcs",order:true},
-    {id:"shoulder",label:"Order · shoulder",unit:"pcs",order:true}]},
-  {id:"arabic-mutton",name:"ARABIC MUTTON",fields:[...stock("kg"),order()]},
-  {id:"arabic-veal",name:"ARABIC VEAL BEEF",fields:[...stock("kg"),
-    {id:"leg",label:"Order · leg",unit:"pcs",order:true}]},
-  {id:"veal-liver",name:"ARABIC VEAL LIVER",fields:[
-    {id:"received",label:"Received",unit:"kg"},
-    {id:"display",label:"Display balance",unit:"kg"},
-    {id:"store",label:"Store balance",unit:"kg",optional:true},order("kg")]}
+    {id:"shoulder",label:"Order · shoulder",unit:"pcs",order:true}
+  );
+  else fields.push({id:"order",label:"Order",unit:config.orderUnit,order:true});
+  return {id,code,name,fields};
+}
+export function productConfig(product:OrderProduct):ProductConfig{
+  const get=(field:string)=>product.fields.find(f=>f.id===field)?.unit??"pcs";
+  return {code:product.code,name:product.name,received:get("received"),display:get("display"),store:get("store"),
+    orderUnit:get("order"),orderType:product.fields.some(f=>f.id==="leg")?"cuts":"quantity"};
+}
+const preset=(id:string,code:string,name:string,display:OrderUnit,orderType:ProductConfig["orderType"]="quantity",
+  received:OrderUnit="pcs",store:OrderUnit="pcs",orderUnit:OrderUnit="pcs")=>
+    makeOrderProduct(id,{code,name,received,display,store,orderUnit,orderType});
+export const orderProducts:readonly OrderProduct[]=[
+  preset("kenya","7187","KENYA MUTTON","pcs"),
+  preset("droper","6773","AFRICAN DROPER LAMB","kg"),
+  preset("pakistani","6777","PAKISTANI BEEF","kg","cuts"),
+  preset("arabic-mutton","5060","ARABIC MUTTON","kg"),
+  preset("arabic-veal","5876","ARABIC VEAL BEEF","kg","cuts"),
+  preset("veal-liver","5088","ARABIC VEAL LIVER","kg","quantity","kg","kg","kg")
 ];
 export const fieldKey=(product:string,field:string)=>product+":"+field;
-export const orderFields=orderProducts.flatMap(p=>p.fields.map(f=>({...f,key:fieldKey(p.id,f.id),product:p.id})));
+export const fieldsFor=(products:readonly OrderProduct[])=>products.flatMap(p=>p.fields.map(f=>({...f,key:fieldKey(p.id,f.id),product:p.id})));
+export const orderFields=fieldsFor(orderProducts);
 export type OrderValues=Record<string,string>;
-export type DailyOrder={date:string;updatedAt:number;values:OrderValues};
+export type DailyOrder={date:string;updatedAt:number;values:OrderValues;products:readonly OrderProduct[]};
 export type OrderBook=Record<string,DailyOrder>;
+export type OrderData={version:2;products:readonly OrderProduct[];book:OrderBook};
+export function blankOrderData():OrderData{return {version:2,products:orderProducts,book:{}};}
 
-// Fixed UTC+03:00 for Bahrain, irrespective of device timezone or daylight
-// saving in the user's travel location.
+// Fixed UTC+03:00 for Bahrain, regardless of device timezone.
 export function bahrainDate(now:Date|number=new Date()){
   return new Date(Number(now)+3*60*60*1000).toISOString().slice(0,10);
 }
@@ -48,6 +71,9 @@ export const cleanOrderInput=(text:string)=>text.trim().replace(/[٠-٩]/g,d=>St
   .replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٫,]/g,".");
 export function quantity(value:string|undefined,unit:OrderUnit):number|null{
   const v=cleanOrderInput(value??"");
+  // An untouched quantity explicitly means no stock / no order. Invalid
+  // typed values are still rejected, never silently converted to zero.
+  if(!v || /^no$/i.test(v))return 0;
   if(unit==="pcs" ? !/^\d{1,6}$/.test(v) : !/^(?:\d{1,6}(?:\.\d{1,3})?|\.\d{1,3})$/.test(v))return null;
   const number=Number(v);
   return Number.isFinite(number) && number>=0 && number<=999999 ? number:null;
@@ -55,74 +81,113 @@ export function quantity(value:string|undefined,unit:OrderUnit):number|null{
 export function formatOrderQuantity(value:string|undefined,unit:OrderUnit){
   const n=quantity(value,unit);
   if(n===null)throw Error("Enter a valid "+unit+" quantity");
-  if(n===0)return "no "+unit;
-  return (unit==="kg" && !Number.isInteger(n)?n.toFixed(3):String(n))+" "+unit;
+  if(n===0)return "No";
+  return (unit==="kg" && !Number.isInteger(n)?n.toFixed(3):String(n))+" "+(unit==="pcs" && n===1?"pc":unit);
 }
-export function orderStatus(values:OrderValues){
+export function orderStatus(values:OrderValues,products:readonly OrderProduct[]=orderProducts){
   const invalid:string[]=[];
-  let completed=0,ordered=0,filled=0;
-  for(const p of orderProducts){
+  let completed=0,ordered=0,filled=0,total=0;
+  for(const p of products){
     let okay=true,positive=false;
     for(const f of p.fields){
       const key=fieldKey(p.id,f.id),value=values[key];
-      if(f.optional && !value?.trim())continue;
+      total++;
       const n=quantity(value,f.unit);
       if(n===null){invalid.push(key);okay=false;}
-      else{if(!f.optional)filled++;if(f.order && n>0)positive=true;}
+      else {if(value?.trim())filled++;if(f.order && n>0)positive=true;}
     }
     if(okay)completed++;
     if(positive)ordered++;
   }
-  return {invalid,completed,ordered,filled,total:orderFields.filter(f=>!f.optional).length,ready:!invalid.length};
+  return {invalid,completed,ordered,filled,total,ready:!invalid.length};
 }
-export function fillOrderBlanks(values:OrderValues):OrderValues{
-  const next={...values};
-  for(const f of orderFields)if(!f.optional && !next[f.key]?.trim())next[f.key]="0";
-  return next;
-}
-export function buildOrderMessage(date:string,values:OrderValues){
-  if(!orderStatus(values).ready)throw Error("Complete all required quantities first.");
-  const rows=orderProducts.map(p=>{
-    const value=(id:string)=>values[fieldKey(p.id,id)];
-    const formatted=(id:string)=>formatOrderQuantity(value(id),p.fields.find(f=>f.id===id)!.unit);
-    const text=[p.name,"Received : "+formatted("received"),
-      (p.id==="veal-liver"?"BALANCE":"BALANCE in Display")+" : "+formatted("display")];
-    if(p.id!=="veal-liver" || value("store")?.trim())text.push("Balance in store : "+formatted("store"));
-    const orders=p.fields.filter(f=>f.order).map(f=>formatted(f.id)+(f.id==="leg"?" leg":f.id==="shoulder"?" shoulder":""));
-    text.push("ORDER : "+orders.join(", "));
+export function buildOrderMessage(date:string,values:OrderValues,products:readonly OrderProduct[]=orderProducts){
+  if(!orderStatus(values,products).ready)throw Error("Correct invalid quantities first.");
+  const rows=products.map(p=>{
+    const formatted=(f:OrderField)=>formatOrderQuantity(values[fieldKey(p.id,f.id)],f.unit);
+    const field=(id:string)=>formatted(p.fields.find(f=>f.id===id)!);
+    const text=["*"+p.code+" — "+p.name+"*","Received: "+field("received"),
+      "Display balance: "+field("display"),"Store balance: "+field("store")];
+    if(p.fields.some(f=>f.id==="leg")){
+      text.push("*Order:* Leg: "+field("leg")+" · Shoulder: "+field("shoulder"));
+    }else text.push("*Order:* "+field("order"));
     return text.join("\n");
   });
-  return ["MEAT.ORDER.SEEF.ARAD\nDATE:  "+displayOrderDate(date),...rows].join("\n\n");
+  return ["*MEAT.ORDER.SEEF.ARAD*\n*Date:* "+displayOrderDate(date),...rows].join("\n\n");
 }
-// Copy amounts only, never the archived date. Previous-day drafts including
-// incomplete values remain editable without inventing missing stock.
 export function previousOrder(book:OrderBook,today:string){
   return Object.values(book).filter(entry=>entry.date<today)
     .sort((a,b)=>b.date.localeCompare(a.date))[0];
 }
-export function saveOrderValues(book:OrderBook,date:string,values:OrderValues,now=Date.now()):OrderBook{
-  if(!validOrderDate(date))throw Error("Invalid order date");
-  return {...book,[date]:{date,updatedAt:now,values:{...values}}};
+// A quantity is copied only if the same product, field and unit still exist.
+export function compatibleValues(values:OrderValues,from:readonly OrderProduct[],to:readonly OrderProduct[]):OrderValues{
+  const before=new Map(fieldsFor(from).map(f=>[f.key,f.unit]));
+  const next:OrderValues={};
+  for(const f of fieldsFor(to)){
+    if(before.get(f.key)===f.unit && values[f.key]!==undefined)next[f.key]=values[f.key];
+  }
+  return next;
 }
-export function readOrderBook(raw:string|null):OrderBook{
-  if(raw===null)return {};
-  const data:unknown=JSON.parse(raw);
-  if(!data || typeof data!=="object" || Array.isArray(data))throw Error("Invalid orders");
+export function saveOrderValues(book:OrderBook,date:string,values:OrderValues,
+  products:readonly OrderProduct[]=orderProducts,now=Date.now()):OrderBook{
+  if(!validOrderDate(date))throw Error("Invalid order date");
+  return {...book,[date]:{date,updatedAt:now,values:{...values},products:products.map(p=>({...p,fields:p.fields.map(f=>({...f}))}))}};
+}
+export function putOrderProduct(products:readonly OrderProduct[],product:OrderProduct):readonly OrderProduct[]{
+  if(products.some(p=>p.id!==product.id && p.code===product.code))throw Error("A product with this code already exists.");
+  return products.some(p=>p.id===product.id)?products.map(p=>p.id===product.id?product:p):[...products,product];
+}
+export function replaceOrderCatalog(data:OrderData,date:string,products:readonly OrderProduct[]):OrderData{
+  if(!products.length)throw Error("Keep at least one order product.");
+  const entry=data.book[date];
+  const book=entry?saveOrderValues(data.book,date,compatibleValues(entry.values,entry.products,products),products):data.book;
+  return {version:2,products,book};
+}
+function readCatalogue(raw:unknown):readonly OrderProduct[]{
+  if(!Array.isArray(raw) || !raw.length)throw Error("Invalid order product list");
+  const list:OrderProduct[]=[];
+  for(const p of raw){
+    if(!p || typeof p.id!=="string" || typeof p.code!=="string" || typeof p.name!=="string" || !Array.isArray(p.fields))throw Error("Invalid saved product");
+    const get=(id:string)=>p.fields.find((f:OrderField)=>f?.id===id)?.unit;
+    const isCuts=Boolean(p.fields.some((f:OrderField)=>f?.id==="leg"));
+    const config:ProductConfig={code:p.code,name:p.name,received:get("received"),display:get("display"),
+      store:get("store"),orderUnit:isCuts?"pcs":get("order"),orderType:isCuts?"cuts":"quantity"};
+    const product=makeOrderProduct(p.id,config);
+    if(list.some(old=>old.id===product.id || old.code===product.code))throw Error("Duplicate saved order product");
+    // Reject incompatible snapshots instead of silently changing units.
+    if(product.fields.length!==p.fields.length || product.fields.some(f=>get(f.id)!==f.unit))throw Error("Invalid saved product units");
+    list.push(product);
+  }
+  return list;
+}
+function readBook(raw:unknown,legacy:boolean):OrderBook{
+  if(!raw || typeof raw!=="object" || Array.isArray(raw))throw Error("Invalid orders");
   const result:OrderBook={};
-  for(const [key,entry] of Object.entries(data)){
+  for(const [key,entry] of Object.entries(raw)){
     if(!validOrderDate(key) || !entry || typeof entry!=="object" || entry.date!==key ||
       !Number.isFinite(entry.updatedAt) || !entry.values || typeof entry.values!=="object" || Array.isArray(entry.values))
       throw Error("Invalid saved order");
+    // V1 had no product snapshots and no Arabic Veal shoulder field. Stable
+    // IDs preserve every old quantity; the added field simply defaults to No.
+    const products=legacy?orderProducts:readCatalogue(entry.products);
     const values:OrderValues={};
-    for(const f of orderFields){
+    for(const f of fieldsFor(products)){
       const value=entry.values[f.key];
       if(value===undefined)continue;
       if(typeof value!=="string" || value.length>16)throw Error("Invalid saved quantity");
       values[f.key]=value;
     }
-    result[key]={date:key,updatedAt:entry.updatedAt,values};
+    result[key]={date:key,updatedAt:entry.updatedAt,values,products};
   }
   return result;
+}
+export function readOrderData(raw:string|null):OrderData{
+  if(raw===null)return blankOrderData();
+  const data=JSON.parse(raw);
+  if(!data || typeof data!=="object" || Array.isArray(data))throw Error("Invalid orders");
+  if(data.version===2)return {version:2,products:readCatalogue(data.products),book:readBook(data.book,false)};
+  if("version" in data)throw Error("Unsupported order format");
+  return {version:2,products:orderProducts,book:readBook(data,true)};
 }
 export function whatsappOrderUrl(message:string){
   return "whatsapp://send?text="+encodeURIComponent(message);
