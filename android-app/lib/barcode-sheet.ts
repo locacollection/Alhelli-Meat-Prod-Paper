@@ -36,7 +36,7 @@ function overlapsSameBarcode(a: Bounds, b: Bounds): boolean {
  * at the midpoint to neighbouring barcodes. Near-duplicate detections never
  * shrink a label to a thin strip.
  */
-function labelCropRegion(imageWidth: number, imageHeight: number, box: Bounds, otherBoxes: Bounds[]) {
+function labelCropRegion(imageWidth: number, imageHeight: number, box: Bounds, otherBoxes: Bounds[],possible=false) {
   const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
   const realWidth = Math.max(1, Number(box.width));
   const width = Math.max(realWidth, Math.min(imageWidth * 0.075, imageHeight * 0.11));
@@ -44,7 +44,7 @@ function labelCropRegion(imageWidth: number, imageHeight: number, box: Bounds, o
     x: clamp(Math.floor(box.x - 0.38 * width), 0, imageWidth),
     y: clamp(Math.floor(box.y - 1.68 * width), 0, imageHeight),
     right: clamp(Math.ceil(box.x + 2.73 * width), 0, imageWidth),
-    bottom: clamp(Math.ceil(box.y + Math.max(box.height, 0.46 * width)), 0, imageHeight)
+    bottom: clamp(Math.ceil(box.y + Math.max(box.height, (possible ? .68 : .46) * width)), 0, imageHeight)
   };
   let { x, y, right, bottom } = raw;
   const centerX = box.x + realWidth / 2;
@@ -419,7 +419,7 @@ export async function scanAndCropSheetLabels(
           if (turn === 2) return { x: imageWidth - other.x - other.width, y: imageHeight - other.y - other.height, width: other.width, height: other.height };
           return other;
         });
-        const crop = labelCropRegion(rotated.width, rotated.height, box, neighbours);
+        const crop = labelCropRegion(rotated.width, rotated.height, box, neighbours,detection.possible);
         const sticker = await ImageManipulator.manipulateAsync(rotated.uri, [{
           crop: { originX: crop.originX, originY: crop.originY, width: crop.width, height: crop.height }
         }], { compress: 0.94, format: ImageManipulator.SaveFormat.JPEG });
@@ -560,4 +560,34 @@ export async function readStickerDetail(uri:string,needDigits=true,cancelled=()=
   }catch(error){if(!text.length) throw error;}
   finally{if(photo.uri!==uri) try{scratch.delete();}catch{}}
   return text.join("\n");
+}
+
+// Recheck one sticker without the sheet's spatial deduplication. A second
+// sticker in a close-up must never silently replace the selected row.
+export async function rescanLabel(uri:string){
+  const codes=new Set<string>();
+  async function scan(photo:string){
+    try{
+      for(const hit of await readDetections(photo)){
+        const code=String(hit.rawValue || hit.value || "").trim();
+        if(hit.format===32 && /^\d{13}$/.test(code) && validLearningBarcode(code)) codes.add(code);
+      }
+    }catch{ /* OCR can still recover printed fields. */ }
+  }
+  await scan(uri);
+  if(!codes.size){
+    for(const rotate of [0,-6,6]){
+      try{
+        const enlarged=await ImageManipulator.manipulateAsync(uri,[{resize:{width:1500}},...(rotate?[{rotate}]:[])],
+          {format:ImageManipulator.SaveFormat.PNG});
+        try{await scan(enlarged.uri);}
+        finally{if(enlarged.uri!==uri) try{new File(enlarged.uri).delete();}catch{}}
+      }catch{ /* Continue with the next angle. */ }
+      if(codes.size) break;
+    }
+  }
+  const text=await readStickerDetail(uri,!codes.size).catch(()=>"");
+  const scanned=codes.size===1?[...codes][0]:"";
+  for(const code of printedEans(text)) codes.add(code);
+  return {text,scanned,barcode:codes.size===1?[...codes][0]:"",conflict:codes.size>1};
 }

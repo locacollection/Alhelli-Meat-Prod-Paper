@@ -36,7 +36,7 @@ export function groupPapers(recipes: ProductionRecipe[], labels: LabelEntry[]) {
     const counts: Record<string, number> = {};
     for (const entry of entries) {
       if (!entry.confirmed) continue;
-      const code = entry.barcode.slice(2, 6);
+      const code = entry.manualPlu ?? entry.barcode.slice(2, 6);
       counts[code] = (counts[code] ?? 0) + 1;
     }
     return { recipe, entries, totals, counts, ready };

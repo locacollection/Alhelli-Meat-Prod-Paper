@@ -1,4 +1,4 @@
-import { decodeLearningBarcodePrice, inferLearningWeightGrams, roundedLearningPrice } from "./barcode-learning-core";
+import { roundedLearningPrice, decodeLearningBarcodePrice, inferLearningWeightGrams } from "./barcode-learning-core";
 
 export type RecipeProduct = { code: string; name: string; rate?: number };
 export type ProductionPriceVersion = {
@@ -37,6 +37,7 @@ export type LabelEntry = {
   smartText?: string;
   reviewReason?: string;
   manualEvidence?: boolean;
+  manualPlu?: string;
   matchedProfileId?: string;
   autoConfirmed?: boolean;
 };
@@ -281,7 +282,47 @@ export function inferManualValues(barcode: string, recipe: ProductionRecipe, wei
   return { ...valuesFromMatch(matches[0]), matched: true, reason: "" };
 }
 
+// A manual product has no EAN. Validate it separately and recheck the
+// active profile whenever the draft, paper or PDF is validated.
+export function manualProduct(recipe:ProductionRecipe,code:string,profile:string,weight:string){
+  const rate=recipe.priceVersions[code]?.find(v=>v.id===profile);
+  if(!code || !(recipe.issue?.code===code || recipe.outputs.some(p=>p.code===code)))
+    return {ok:false as const,reason:"Choose a product in this recipe"};
+  if(!rate || !Number.isSafeInteger(rate.unitPriceFils) || rate.unitPriceFils<=0 ||
+      !Number.isSafeInteger(rate.weightStepGrams) || rate.weightStepGrams<=0 || ![1,5].includes(rate.roundingFils))
+    return {ok:false as const,reason:"Choose an active price"};
+  const grams=fixed3(weight);
+  if(!grams || grams%rate.weightStepGrams)
+    return {ok:false as const,reason:"Enter weight in "+rate.weightStepGrams+" g steps"};
+  const printed=roundedLearningPrice(grams,rate.unitPriceFils,rate.roundingFils);
+  if(!Number.isSafeInteger(printed) || printed<=0) return {ok:false as const,reason:"Check the total"};
+  return {ok:true as const,code,grams,unit:rate.unitPriceFils,printed,profileId:rate.id,priceIgnored:false};
+}
+
+// Only prefill when a distinct weight, rate and total agree for this PLU.
+export function printedProduct(recipe:ProductionRecipe,code:string,text:string){
+  const values=new Set([...text.matchAll(/\b\d{1,2}[.,]\d{3}\b/g)].map(m=>fixed3(m[0])));
+  const hits=[];
+  for(const rate of recipe.priceVersions[code]??[]){
+    if(!values.has(rate.unitPriceFils)) continue;
+    for(const grams of values){
+      if(!grams || grams===rate.unitPriceFils) continue;
+      const hit=manualProduct(recipe,code,rate.id,formatKg(grams));
+      if(hit.ok && hit.printed!==grams && hit.printed!==hit.unit && values.has(hit.printed)) hits.push(hit);
+    }
+  }
+  return hits.length===1 ? hits[0] : undefined;
+}
+
 export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecipe) {
+  if(entry.manualPlu){
+    const match=manualProduct(recipe,entry.manualPlu,entry.matchedProfileId??"",entry.weight);
+    if(!match.ok) return match;
+    if(entry.barcode || !entry.manualEvidence || entry.autoConfirmed || entry.recipeId!==recipe.id ||
+       fixed3(entry.unit)!==match.unit || formatMoney(match.printed)!==entry.printed)
+      return {ok:false as const,reason:"Check manual product and total"};
+    return match;
+  }
   const decoded = decodeBarcode(entry.barcode, recipe);
   if ("error" in decoded) return { ok: false as const, reason: decoded.error };
   const inferred = entry.manualEvidence

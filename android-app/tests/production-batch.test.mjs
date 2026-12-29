@@ -7,6 +7,7 @@ const loader = registerHooks({resolve(s,c,next) {
 }});
 const {indexRecipes,routeLabel,groupPapers} = await import("../lib/production-batch.ts");
 const {buildBatchHtml,buildProductionPaperPayload} = await import("../lib/production-paper.ts");
+const {manualProduct,printedProduct,verifyProductionLabel}=await import("../lib/production-core.ts");
 loader.deregister();
 
 function recipe(name,input,minced,boneless) {
@@ -270,4 +271,42 @@ test("GRN page overflow keeps each product once with repeated header and footer"
   assert.ok(pages.every(page=>page.cells.some(c=>c.text==="ALI ATEYA")));
   assert.equal(pages.flatMap(p=>p.cells).filter(c=>c.text.startsWith("Product ")).length,25);
   assert.equal(pages[1].cells.filter(c=>c.text==="1024").length,1);
+});
+
+const vealRate={...veal.priceVersions["5061"][0],unitPriceFils:5500,weightStepGrams:5,roundingFils:5};
+const shop={...veal,priceVersions:{...veal.priceVersions,"5061":[vealRate,{...vealRate,id:"other",unitPriceFils:5200}]}};
+const missing={...label("5061",4265,4),barcode:"",sheetOrder:4,manualPlu:"5061",manualEvidence:true,
+  unit:"5.500",printed:"23.460",matchedProfileId:"5061",autoConfirmed:false};
+test("sheet 4 manual PLU carries rounded weight and value into the paper without inventing an EAN",()=>{
+  const hit=printedProduct(shop,"5061","4.265 5.500 23.460");
+  assert.equal(hit.grams,4265);
+  assert.equal(hit.printed,23460);
+  assert.equal(hit.profileId,"5061");
+  assert.equal(printedProduct(shop,"5061","4.265 5.500 23.465"),undefined);
+  const [paper]=groupPapers([shop],[missing]);
+  assert.ok(paper.ready);
+  assert.equal(paper.counts["5061"],1);
+  assert.equal(paper.totals.issueGrams,4265);
+  assert.equal(paper.totals.finishedValueFils,23460);
+  const [saved]=buildProductionPaperPayload([missing],shop,paper.totals,details,"test").label_details;
+  assert.equal(saved.barcode,"");
+  assert.equal(saved.product_code,"5061");
+  assert.equal(saved.entry_method,"manual_plu");
+  assert.equal(saved.sheet_row,4);
+  assert.equal(saved.sheet_order,4);
+  assert.equal(saved.unit_price_fils,5500);
+  assert.equal(saved.price_fils,23460);
+});
+test("manual verification rejects wrong rates, totals, steps, recipes, barcode overrides and unconfirmed values",()=>{
+  for(const patch of [{unit:"5.200"},{printed:"23.465"},{weight:"4.264"},{matchedProfileId:"archived"},
+    {manualPlu:"6780"},{barcode:labels[0].barcode},{autoConfirmed:true},{manualEvidence:false}]){
+    assert.equal(verifyProductionLabel({...missing,...patch},shop).ok,false,JSON.stringify(patch));
+  }
+  assert.equal(manualProduct(shop,"5061","5061","0").ok,false);
+  const [pending]=groupPapers([shop],[{...missing,confirmed:false}]);
+  assert.equal(pending.totals.finishedGrams,0);
+  assert.equal(pending.ready,false);
+  const [paired]=groupPapers([shop],[label("5876",5000,3),missing]);
+  assert.equal(paired.totals.issueGrams,5000);
+  assert.equal(paired.totals.wastageGrams,735);
 });

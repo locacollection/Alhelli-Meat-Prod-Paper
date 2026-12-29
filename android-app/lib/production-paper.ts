@@ -53,6 +53,7 @@ export function buildProductionPaperPayload(
     if (!product) throw new Error("A label does not belong to the selected recipe.");
     return {
       barcode: entry.barcode,
+      ...(entry.manualPlu ? {entry_method:"manual_plu"} : {}),
       product_code: verified.code,
       product_name: product.name,
       weight_grams: verified.grams,

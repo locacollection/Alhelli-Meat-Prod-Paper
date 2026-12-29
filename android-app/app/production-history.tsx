@@ -190,7 +190,7 @@ function Archive() {
             <Text style={styles.detailHeading}>Labels ({labels.length})</Text>
             {labels.map((label, index) => <View style={styles.label} key={index}>
               <Text style={styles.labelName}>{label.product_name}</Text>
-              <Text style={styles.labelMeta}>{label.barcode} · {kg(label.weight_grams)} kg · {label.source === "bone" ? "Input product" : "Output product"}{label.sheet_column ? " · Column " + label.sheet_column + (label.sheet_row ? ", row " + label.sheet_row : "") : ""}</Text>
+              <Text style={styles.labelMeta}>{label.barcode || "Manual PLU "+label.product_code} · {kg(label.weight_grams)} kg · {label.source === "bone" ? "Input product" : "Output product"}{label.sheet_column ? " · Column " + label.sheet_column + (label.sheet_row ? ", row " + label.sheet_row : "") : ""}</Text>
             </View>)}
           </View>}
         </View>;

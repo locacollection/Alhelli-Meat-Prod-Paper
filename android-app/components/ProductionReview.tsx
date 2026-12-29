@@ -1,3 +1,4 @@
+import {LabelRepair} from "./LabelRepair";
 import {suggestSticker,type Suggestion} from "../lib/smart-scan";
 import { useState,useMemo } from "react";
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
@@ -34,21 +35,23 @@ export function IssuePanel({errors,open}:{errors:string[];open:()=>void}) {
 type CardProps = {
   entry:LabelEntry; recipe:ProductionRecipe; number:number;
   owners:Map<string,ProductionRecipe>; apply:(idea:Suggestion)=>void;
+  replace:(row:LabelEntry)=>void;
   correct:(raw:string)=>void; edit:()=>void; confirm:()=>void; remove:()=>void;
 };
-export function ReviewCard({owners,apply,entry,recipe,number,correct,edit,confirm,remove}:CardProps) {
+export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edit,confirm,remove}:CardProps) {
   const {mode,colors}=useAppearance();
   const s=styles(mode);
   const [large,setLarge]=useState(false);
   const [details,setDetails]=useState(false);
   const [raw,setRaw]=useState(entry.barcode);
-  const invalid="error" in decodeBarcode(entry.barcode,recipe);
+  const [typing,setTyping]=useState(false);
+  const invalid=!entry.manualPlu && "error" in decodeBarcode(entry.barcode,recipe);
   const possible=entry.reviewReason?.startsWith("Possible missed");
   const conflict=entry.reviewReason?.startsWith("Conflicting reads");
   const idea=useMemo(()=>entry.photoUri && !conflict && (invalid || !entry.weight || !entry.unit || !entry.printed)
     ? suggestSticker(entry,owners) : null,[entry,owners,conflict,invalid]);
   const check=verifyProductionLabel(entry,recipe);
-  const code=entry.barcode.slice(2,6);
+  const code=entry.manualPlu ?? entry.barcode.slice(2,6);
   const product=recipe.issue?.code===code ? recipe.issue : recipe.outputs.find(p=>p.code===code);
   const warning=!check.ok ? check.reason : entry.reviewReason;
   const values=[
@@ -61,7 +64,7 @@ export function ReviewCard({owners,apply,entry,recipe,number,correct,edit,confir
     <View style={s.row}>
       <View style={{flex:1}}>
         <Text style={s.heading}><Text style={s.link}>#{number}  </Text>{possible?"Possible missed sticker":product?.name ?? "Unknown product"}</Text>
-        <Text style={s.detail}>{entry.barcode} · {entry.kind==="input"?"Input":"Output"}{entry.sheetColumn ? " · C"+entry.sheetColumn+" R"+(entry.sheetRow??"–"):""}</Text>
+        <Text style={s.detail}>{entry.manualPlu?"Manual PLU "+entry.manualPlu:entry.barcode || "Unreadable"}{product?(entry.kind==="input"?" · Input":" · Output"):""}{entry.sheetColumn ? " · C"+entry.sheetColumn+" R"+(entry.sheetRow??"–"):""}</Text>
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel={"Remove label "+number} style={s.icon} onPress={remove}>
         <Ionicons name="trash-outline" color={colors.danger} size={18}/>
@@ -84,7 +87,7 @@ export function ReviewCard({owners,apply,entry,recipe,number,correct,edit,confir
       onPress={()=>setDetails(!details)} style={s.warning}>
       <View style={{flexDirection:"row",alignItems:"center",gap:5}}>
         <Ionicons name="alert-circle-outline" color={colors.amber} size={17}/>
-        <Text style={[s.reason,{flex:1}]}>{possible?"Enter barcode or remove if empty":conflict?"Conflicting reads · check barcode":check.ok?"Check printed values":shortIssue(warning)}</Text>
+        <Text style={[s.reason,{flex:1}]}>{possible?"Check sticker details":conflict?"Conflicting reads · check barcode":check.ok?"Check printed values":shortIssue(warning)}</Text>
         <Ionicons name={details?"chevron-up":"chevron-down"} color={colors.amber} size={16}/>
       </View>
       {details && <Text style={s.detail}>{warning}</Text>}
@@ -99,7 +102,14 @@ export function ReviewCard({owners,apply,entry,recipe,number,correct,edit,confir
       {invalid && <Text style={s.detail}>{idea.barcode}</Text>}
       <Text style={s.value}>{idea.weight} kg × {idea.unit} BD/kg · {idea.printed} BD</Text>
     </View>}
-    {(invalid || conflict) && <View style={s.row}>
+    {(entry.manualPlu || (!entry.confirmed && (entry.fromPhoto || entry.photoUri))) &&
+      <LabelRepair key={JSON.stringify([entry.barcode,entry.manualPlu,entry.confirmed,entry.photoUri,entry.ocrText])}
+        entry={entry} owners={owners} replace={replace}/>}
+    {invalid && <Pressable style={s.row} onPress={()=>setTyping(!typing)}>
+      <Ionicons name="barcode-outline" size={17} color={colors.brand}/>
+      <Text style={s.link}>{typing?"Hide barcode":"Enter barcode"}</Text>
+    </Pressable>}
+    {((invalid && typing) || conflict) && <View style={s.row}>
       <TextInput accessibilityLabel="Correct barcode" value={raw} onChangeText={setRaw}
         keyboardType="number-pad" maxLength={13} placeholder="13-digit barcode" placeholderTextColor={colors.muted}
         style={{flex:1,color:colors.ink,borderBottomWidth:1,borderColor:colors.line,minHeight:44}}/>
@@ -108,7 +118,7 @@ export function ReviewCard({owners,apply,entry,recipe,number,correct,edit,confir
     <View style={[s.row,{flexWrap:"wrap",marginTop:3}]}>
       {entry.confirmed && <Text style={s.done}>{entry.autoConfirmed?"Auto-confirmed":"Confirmed"}</Text>}
       <View style={{flex:1}}/>
-      {!invalid && <Pressable accessibilityRole="button" style={s.edit} onPress={edit}>
+      {!invalid && !entry.manualPlu && <Pressable accessibilityRole="button" style={s.edit} onPress={edit}>
         <Ionicons name="pencil-outline" size={16} color={colors.brand}/>
         <Text style={s.link}>{check.ok?"Edit":"Correct label"}</Text>
       </Pressable>}

@@ -35,7 +35,7 @@ const hooks=registerHooks({resolve(spec,ctx,next){
   if(stubs[spec]) return {shortCircuit:true,url:"data:text/javascript,"+encodeURIComponent(stubs[spec])};
   return next(["./sticker-fields","./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
 }});
-const {scanAndCropSheetLabels,recoveryWindows,retryAt}=await import("../lib/barcode-sheet.ts");
+const {scanAndCropSheetLabels,recoveryWindows,retryAt,rescanLabel}=await import("../lib/barcode-sheet.ts");
 const {verifiedReading}=await import("../lib/production-core.ts");
 const {groupPapers}=await import("../lib/production-batch.ts");
 const {numberLabels}=await import("../lib/review-display.ts");
@@ -460,4 +460,26 @@ test("sheet progress reports the recovered result without a manual retry",async(
   assert.equal(result.reads,1);
   assert.deepEqual(states,["verified"]);
   assert.equal(result.labels[0].ocrText.includes("WEIGHT 3.960"),true);
+});
+
+test("single sticker rescan retries angled bars and retains OCR fields",async()=>{
+  let tries=0;
+  globalThis.fixture={scan:()=>++tries===3?[box(50,ean)]:[],read:()=>({text:"0.735 4.500 3.310"})};
+  try{
+    const hit=await rescanLabel("crop");
+    assert.equal(hit.scanned,ean);
+    assert.equal(hit.barcode,ean);
+    assert.equal(tries,3);
+    assert.match(hit.text,/0.735/);
+  }finally{delete globalThis.fixture;}
+});
+test("rescan falls back to printed EAN and blocks a close-up containing two different codes",async()=>{
+  globalThis.fixture={scan:()=>[],read:()=>({text:digits})};
+  try{
+    assert.equal((await rescanLabel("crop")).barcode,ean);
+    globalThis.fixture.scan=()=>[box(40,example)];
+    const conflict=await rescanLabel("crop");
+    assert.ok(conflict.conflict);
+    assert.equal(conflict.barcode,"");
+  }finally{delete globalThis.fixture;}
 });

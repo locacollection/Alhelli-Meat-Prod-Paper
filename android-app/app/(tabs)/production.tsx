@@ -242,13 +242,15 @@ function BatchWorkspace() {
   const selectedRecipe = active?.recipe;
   const entries = active?.entries ?? [];
   const totals = active?.totals;
+  const [priorityRow,setPriorityRow]=useState("");
   const [focusSheet,setFocusSheet]=useState("");
   const [expandedStatus,setExpandedStatus]=useState<typeof counters[number]|null>(null);
   const focusedReport=workStage==="review" && reports.find(p=>p.sheetId===focusSheet);
   const queueEntries=useMemo(()=>focusedReport ? sheetRows(allEntries,focusedReport.sheetId) : entries,
     [allEntries,focusedReport,entries]);
   const labelGroups=useMemo(()=>numberLabels(queueEntries),[queueEntries]);
-  const visibleLabels=labelGroups[labelView];
+  const visibleLabels=focusedReport && labelView==="review" && priorityRow ?
+    [...labelGroups.review].sort((a,b)=>Number(b.entry.id===priorityRow)-Number(a.entry.id===priorityRow)) : labelGroups[labelView];
   const scanStage=useMemo(()=>{
     if(!rawStage) return null;
     return {...rawStage,...sheetSummary(rawStage.detections,rawStage.sheetId,rawStage.elapsed?allEntries:undefined)};
@@ -259,7 +261,7 @@ function BatchWorkspace() {
     const first=sheetRows(allEntries,page.sheetId).find(e=>!e.confirmed);
     if(first){
       setSelectedId(first.recipeId ?? selectedId);
-      setFocusSheet(page.sheetId);
+      setPriorityRow("");setFocusSheet(page.sheetId);
       setLabelView("review");
       setWorkStage("review");
       setMessage("");
@@ -528,12 +530,13 @@ function BatchWorkspace() {
     const y=(top-scanImageLayout.height/2)/scale+page.height/2;
     if(x<0 || y<0 || x>=page.width || y>=page.height) return;
     const guess=page.detections.findIndex(d=>!d.dismissed && d.state==="possible" &&
-      Math.abs(d.bounds.x+d.bounds.width/2-x)<d.bounds.width && Math.abs(d.bounds.y+d.bounds.height/2-y)<d.bounds.width*.7);
+      x>=d.bounds.x-d.bounds.width*.35 && x<=d.bounds.x+d.bounds.width*2.6 &&
+      y>=d.bounds.y-d.bounds.width*1.52 && y<=d.bounds.y+d.bounds.height+2/scale);
     if(guess>=0){
       const candidate=allEntries.find(e=>e.sheetId===page.sheetId && e.sheetOrder===guess+1);
       if(candidate){
-        setFocusSheet(page.sheetId);setSelectedId(candidate.recipeId ?? selectedId);setWorkStage("review");setLabelView("review");
-        setScanStage(null);setMessage("Enter the printed barcode or remove the suggestion.");return;
+        setPriorityRow(candidate.id);setFocusSheet(page.sheetId);setSelectedId(candidate.recipeId ?? selectedId);setWorkStage("review");setLabelView("review");
+        setScanStage(null);setMessage("");return;
       }
     }
     retryLock.current=true;
@@ -549,7 +552,7 @@ function BatchWorkspace() {
         sheetY:hit.bounds.y+hit.bounds.height/2,sheetOrder:order
       });
       if(!hit.barcode){
-        const add=await new Promise<boolean>(resolve=>Alert.alert("Barcode unreadable","Add the sticker to Review and enter its barcode there?",[
+        const add=await new Promise<boolean>(resolve=>Alert.alert("Barcode unreadable","Add to Review to rescan or choose the product?",[
           {text:"Cancel",style:"cancel",onPress:()=>resolve(false)},
           {text:"Add to Review",onPress:()=>resolve(true)}
         ],{cancelable:false}));
@@ -882,6 +885,19 @@ function BatchWorkspace() {
     setLabelView("review");
     setMessage("Suggestion applied · check the photo and confirm");
     setSavedPaperId(null);
+  }
+
+  function replaceSticker(row:LabelEntry){
+    const recipe=chosen.find(r=>r.id===row.recipeId);
+    if(!recipe || (row.confirmed && !verifyProductionLabel(row,recipe).ok)){
+      Alert.alert("Check product","Choose an active price and check the weight.");return;
+    }
+    setEntries(current=>current.map(item=>item.id===row.id ? row : item));
+    markReviewed(row,row.confirmed);
+    setSelectedId(recipe.id);
+    setLabelView(row.confirmed && !queueEntries.some(e=>e.id!==row.id && !e.confirmed)?"confirmed":"review");
+    setSavedPaperId(null);
+    setMessage(row.confirmed?"Manual label confirmed":"Check rescanned label before confirming");
   }
 
   function correctBarcode(entry:LabelEntry, raw:string) {
@@ -1362,7 +1378,7 @@ function BatchWorkspace() {
                   {queueEntries.length === 0 ? <Text style={styles.emptyText}>No labels</Text> :
                     visibleLabels.length === 0 ? <Text style={styles.emptyText}>{focusedReport && labelView==="review"?"Sheet review complete":"No labels here"}</Text> :
                     visibleLabels.map(({entry,number}) => (
-                      <ReviewCard key={entry.id+"-"+entry.barcode} owners={owners} apply={idea=>applyCorrection(entry,idea)} entry={entry} number={focusedReport ? entry.sheetOrder ?? number : number} recipe={chosen.find(r=>r.id===entry.recipeId) ?? selectedRecipe}
+                      <ReviewCard key={entry.id+"-"+entry.barcode} owners={owners} replace={replaceSticker} apply={idea=>applyCorrection(entry,idea)} entry={entry} number={focusedReport ? entry.sheetOrder ?? number : number} recipe={chosen.find(r=>r.id===entry.recipeId) ?? selectedRecipe}
                         correct={raw=>correctBarcode(entry,raw)} edit={()=>editLabel(entry)} confirm={()=>confirmLabel(entry)}
                         remove={()=>{
                           shiftSuggestion(entry,false);
@@ -1482,7 +1498,7 @@ function BatchWorkspace() {
                     <Ionicons name="chevron-back" size={20} color={scanStage.photoNumber===1?"#687689":"white"}/>
                   </Pressable>}
                   <Text style={styles.sheetHint} numberOfLines={2} adjustsFontSizeToFit>{retrying?"Checking sticker…":!scanStage.total?"No barcodes found":
-                    savedPaperId?"Scan results":"Tap an unmarked barcode to retry"}</Text>
+                    savedPaperId?"Scan results":scanStage.counts.possible?"Tap an orange sticker to fix it":"Tap an unmarked barcode to retry"}</Text>
                   {scanStage.photoTotal>1 && <Pressable accessibilityLabel="Next sheet" disabled={retrying || scanStage.photoNumber===scanStage.photoTotal}
                     style={styles.reportButton} onPress={()=>setScanStage(reports[scanStage.photoNumber])}>
                     <Ionicons name="chevron-forward" size={20} color={scanStage.photoNumber===scanStage.photoTotal?"#687689":"white"}/>

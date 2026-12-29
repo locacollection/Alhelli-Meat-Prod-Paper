@@ -44,7 +44,7 @@ export function auditBatch(groups:Group[],pages:Page[],date:string,today:string,
       const percent=100*t.wastageGrams/(t.issueGrams-t.standaloneGrams);
       if(percent<1 || percent>30) warnings.push(recipe.name+" · paired wastage "+percent.toFixed(1)+"%");
     }
-    if(previous.has(signature(entries.map(e=>e.barcode)))) warnings.push(recipe.name+" · same labels saved on this date");
+    if(entries.some(e=>e.barcode) && previous.has(signature(entries.map(e=>e.barcode)))) warnings.push(recipe.name+" · same labels saved on this date");
     entries.forEach((entry,i)=>{
       if(entry.fromPhoto && entry.sheetColumn!=null && entry.sheetRow!=null){
         const key=JSON.stringify([entry.sheetId,entry.sheetColumn,entry.sheetRow]);
@@ -52,7 +52,7 @@ export function auditBatch(groups:Group[],pages:Page[],date:string,today:string,
         locations.add(key);
       }
       if(!entry.confirmed) return;
-      const plu=entry.barcode.slice(2,6);
+      const plu=entry.manualPlu ?? entry.barcode.slice(2,6);
       const normal=typical.get(plu);
       if(normal){
         const grams=Math.round(Number(entry.weight)*1000);
