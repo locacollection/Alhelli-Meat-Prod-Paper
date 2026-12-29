@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {bahrainDate,blankOrderData,buildOrderMessage,defaultOrderFormat,cleanOrderInput,compatibleValues,displayOrderDate,fieldKey,
- formatCutOrder,formatOrderQuantity,makeOrderProduct,orderFields,orderProducts,orderStatus,previousOrder,productConfig,putOrderProduct,
- quantity,readOrderData,replaceOrderCatalog,saveOrderValues,shareOrderText,validateOrderFormat,validOrderDate,whatsappOrderUrl} from "../lib/meat-order.ts";
+import {bahrainDate,blankOrderData,buildOrderMessage,defaultOrderFormat,cleanOrderInput,compatibleValues,displayOrderDate,displayUnit,fieldKey,
+ formatCutOrder,formatOrderQuantity,makeOrderProduct,orderFields,orderProducts,orderStatus,previousOrder,productConfig,productsForOrder,putOrderProduct,
+ quantity,readOrderData,replaceOrderCatalog,saveOrderValues,setOrderDisplayUnit,shareOrderText,validateOrderFormat,validOrderDate,whatsappOrderUrl} from "../lib/meat-order.ts";
 
 const k=fieldKey;
 const sample={
@@ -228,4 +228,62 @@ test("old default split template migrates, custom combined templates survive, an
   const {legOnly,...incomplete}=updated;
   assert.throws(()=>validateOrderFormat(incomplete),/Leg only must contain text/);
   assert.throws(()=>validateOrderFormat({cuts:old.cuts}),/Header must contain text/);
+});
+
+test("daily display units can switch independently on every product while catalogue defaults remain intact",()=>{
+  const date="2026-12-29";
+  const data=blankOrderData();
+  assert.deepEqual(data.products.map(displayUnit),["pcs","kg","kg","kg","kg","kg"]);
+  let changed=data;
+  for(const product of data.products){
+    const selected=displayUnit(product)==="kg"?"pcs":"kg";
+    changed=setOrderDisplayUnit(changed,date,product.id,selected);
+    assert.equal(displayUnit(productsForOrder(changed,date).find(p=>p.id===product.id)),selected);
+    assert.equal(displayUnit(changed.products.find(p=>p.id===product.id)),displayUnit(product));
+    assert.deepEqual(productsForOrder(changed,date).find(p=>p.id===product.id).fields.filter(f=>f.id!=="display"),product.fields.filter(f=>f.id!=="display"));
+  }
+  assert.deepEqual(productsForOrder(changed,"2026-12-30"),data.products);
+  assert.deepEqual(readOrderData(JSON.stringify(changed)),changed);
+  assert.throws(()=>setOrderDisplayUnit(data,date,"kenya","lb"),/Select kg or pcs/);
+  assert.throws(()=>setOrderDisplayUnit(data,date,"not-found","kg"),/not found/);
+});
+test("switching display balance unit clears just that quantity; chosen units validate and export, including after reload",()=>{
+  const date="2026-12-29",oldDate="2026-12-28";
+  const initial={...blankOrderData(),book:saveOrderValues(saveOrderValues({},oldDate,sample),date,sample)};
+  const changed=setOrderDisplayUnit(initial,date,"kenya","kg");
+  assert.deepEqual(changed.book[date].values,Object.fromEntries(Object.entries(sample).filter(([key])=>key!=="kenya:display")));
+  const values={...changed.book[date].values,"kenya:display":"4.375"};
+  const draft={...changed,book:saveOrderValues(changed.book,date,values,productsForOrder(changed,date))};
+  const reloaded=readOrderData(JSON.stringify(draft));
+  assert.equal(orderStatus(reloaded.book[date].values,productsForOrder(reloaded,date)).ready,true);
+  assert.match(buildOrderMessage(date,reloaded.book[date].values,productsForOrder(reloaded,date)),/Display balance: 4.375 kg/);
+  const switched=setOrderDisplayUnit(reloaded,date,"pakistani","pcs");
+  const pieces={...switched.book[date].values,"pakistani:display":"3"};
+  assert.match(buildOrderMessage(date,pieces,productsForOrder(switched,date)),/Display balance: 3 pcs/);
+  assert.equal(orderStatus({...pieces,"pakistani:display":"3.5"},productsForOrder(switched,date)).ready,false);
+  assert.deepEqual(switched.book[oldDate],initial.book[oldDate]);
+  assert.equal(setOrderDisplayUnit(switched,date,"pakistani","pcs"),switched);
+  assert.equal(compatibleValues(initial.book[oldDate].values,initial.book[oldDate].products,productsForOrder(switched,date))["kenya:display"],undefined);
+});
+test("catalogue edits preserve daily display overrides, update defaults for future days and keep archived unit snapshots",()=>{
+  const date="2026-12-29",oldDate="2026-12-28";
+  const initial={...blankOrderData(),book:saveOrderValues(saveOrderValues({},oldDate,sample),date,sample)};
+  const override=setOrderDisplayUnit(initial,date,"kenya","kg");
+  const data={...override,book:saveOrderValues(override.book,date,{...override.book[date].values,"kenya:display":"3.5"},productsForOrder(override,date))};
+  const newKenya=makeOrderProduct("kenya",{...productConfig(data.products[0]),name:"Kenya Mutton New"});
+  const edited=replaceOrderCatalog(data,date,putOrderProduct(data.products,newKenya));
+  assert.equal(displayUnit(edited.products[0]),"pcs");
+  assert.equal(displayUnit(productsForOrder(edited,date)[0]),"kg");
+  assert.equal(edited.book[date].values["kenya:display"],"3.5");
+  const newDefault=makeOrderProduct("kenya",{...productConfig(newKenya),display:"kg"});
+  const revised=replaceOrderCatalog(edited,date,putOrderProduct(edited.products,newDefault));
+  assert.equal(displayUnit(productsForOrder(revised,"2026-12-30")[0]),"kg");
+  assert.equal(revised.book[date].values["kenya:display"],"3.5");
+  assert.deepEqual(revised.book[oldDate],initial.book[oldDate]);
+  const other=makeOrderProduct("pakistani",{...productConfig(revised.products[2]),display:"pcs"});
+  const final=replaceOrderCatalog(revised,date,putOrderProduct(revised.products,other));
+  assert.equal(displayUnit(productsForOrder(final,date)[2]),"pcs");
+  assert.equal(final.book[date].values["pakistani:display"],undefined);
+  assert.equal(final.book[date].values["kenya:display"],"3.5");
+  assert.deepEqual(readOrderData(JSON.stringify(final)),final);
 });

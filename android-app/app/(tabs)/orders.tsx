@@ -6,9 +6,9 @@ import {SafeAreaProvider,SafeAreaView,useSafeAreaInsets} from "react-native-safe
 import {screenStyles,useAppearance} from "../../providers/appearance";
 import {OrderProductEditor} from "../../components/OrderProductEditor";
 import {OrderFormatEditor,OrderMessageText} from "../../components/OrderFormatEditor";
-import {bahrainDate,blankOrderData,buildOrderMessage,cleanOrderInput,compatibleValues,displayOrderDate,fieldKey,fieldsFor,
-  orderStatus,previousOrder,putOrderProduct,quantity,replaceOrderCatalog,saveOrderValues,shareOrderText,whatsappOrderUrl,
-  type DailyOrder,type OrderData,type OrderFormat,type OrderProduct,type OrderValues} from "../../lib/meat-order";
+import {bahrainDate,blankOrderData,buildOrderMessage,cleanOrderInput,compatibleValues,displayOrderDate,displayUnit,fieldKey,fieldsFor,
+  orderStatus,previousOrder,productsForOrder,putOrderProduct,quantity,replaceOrderCatalog,saveOrderValues,setOrderDisplayUnit,shareOrderText,whatsappOrderUrl,
+  type DailyOrder,type OrderData,type OrderFormat,type OrderProduct,type OrderUnit,type OrderValues} from "../../lib/meat-order";
 import {loadOrders,storeOrders} from "../../lib/order-storage";
 
 const empty:OrderValues={};
@@ -18,7 +18,8 @@ export default function OrdersScreen(){
   const [today,setToday]=useState(bahrainDate);
   const [data,setData]=useState<OrderData>(blankOrderData);
   const dataRef=useRef<OrderData>(data);
-  const {book,products}=data;
+  const {book,products:catalogueProducts}=data;
+  const products=productsForOrder(data,today);
   const orderFields=fieldsFor(products);
   const [loading,setLoading]=useState(true),[loadError,setLoadError]=useState(false);
   const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState(false);
@@ -75,16 +76,31 @@ export default function OrdersScreen(){
       return;
     }
     const current=dataRef.current;
-    persist({...current,book:saveOrderValues(current.book,today,next,current.products)});
+    persist({...current,book:saveOrderValues(current.book,today,next,productsForOrder(current,today))});
   }
   function edit(key:string,value:string){
     const next={...(dataRef.current.book[today]?.values??empty),[key]:cleanOrderInput(value)};
     update(next);
   }
+  function changeDisplayUnit(product:OrderProduct){
+    const selected:OrderUnit=displayUnit(product)==="kg"?"pcs":"kg";
+    const key=fieldKey(product.id,"display");
+    const apply=()=>{
+      if(bahrainDate()!==today){refreshDay();return;}
+      const live=dataRef.current;
+      persist(setOrderDisplayUnit(live,today,product.id,selected));
+    };
+    const value=dataRef.current.book[today]?.values[key];
+    if(value?.trim() && quantity(value,displayUnit(product))!==0){
+      Alert.alert("Change display unit?","The existing display balance will be cleared. Enter the new "+selected+" quantity.",[
+        {text:"Cancel",style:"cancel"},{text:"Change to "+selected,onPress:apply}
+      ]);
+    }else apply();
+  }
   function usePrevious(){
     if(!previous)return;
     Alert.alert("Use previous order?","Copy quantities from "+displayOrderDate(previous.date)+" into today's order. Check them before sharing.",[
-      {text:"Cancel",style:"cancel"},{text:"Copy quantities",onPress:()=>update(compatibleValues(previous.values,previous.products,dataRef.current.products))}
+      {text:"Cancel",style:"cancel"},{text:"Copy quantities",onPress:()=>update(compatibleValues(previous.values,previous.products,productsForOrder(dataRef.current,today)))}
     ]);
   }
   function saveProduct(product:OrderProduct){
@@ -97,7 +113,7 @@ export default function OrdersScreen(){
       refreshDay();setEditing(undefined);
     };
     const existing=current.book[today]?.values??empty;
-    const kept=compatibleValues(existing,current.products,next);
+    const kept=replaceOrderCatalog(current,today,next).book[today]?.values??empty;
     if(Object.keys(existing).some(k=>existing[k]?.trim() && kept[k]===undefined)){
       Alert.alert("Update product?","Changing a unit or order type clears the affected quantities for today only. Saved orders stay unchanged.",[
         {text:"Cancel",style:"cancel"},{text:"Update",onPress:apply}
@@ -143,7 +159,8 @@ export default function OrdersScreen(){
     if(bahrainDate()!==today){refreshDay();return;}
     const current=dataRef.current;
     const draft=current.book[today]?.values??empty;
-    const check=orderStatus(draft,current.products);
+    const actualProducts=productsForOrder(current,today);
+    const check=orderStatus(draft,actualProducts);
     if(!check.ready){
       setAttempted(true);
       const first=check.invalid[0];
@@ -151,7 +168,7 @@ export default function OrdersScreen(){
       inputs.current[first]?.focus();
       return;
     }
-    const updated=saveOrderValues(current.book,today,draft,current.products);
+    const updated=saveOrderValues(current.book,today,draft,actualProducts);
     persist({...current,book:updated});
     showPreview(updated[today]);
   }
@@ -228,7 +245,10 @@ export default function OrdersScreen(){
                     keyboardType={field.unit==="pcs"?"number-pad":"decimal-pad"} returnKeyType={index<orderFields.length-1?"next":"done"}
                     submitBehavior="submit" onSubmitEditing={()=>{const next=orderFields[index+1];if(next)inputs.current[next.key]?.focus();else Keyboard.dismiss();}}
                     selectTextOnFocus maxLength={10} style={s.input}/>
-                  <Text style={s.unit}>{field.unit}</Text>
+                  {field.id==="display"?<Pressable accessibilityRole="button" accessibilityLabel={product.name+" display balance in "+field.unit+". Switch to "+(field.unit==="kg"?"pcs":"kg")}
+                    onPress={()=>changeDisplayUnit(product)} style={s.unitSwitch}>
+                    <Text style={s.unitSwitchText}>{field.unit}</Text><Ionicons name="swap-horizontal" size={13} color={colors.brand}/>
+                  </Pressable>:<Text style={s.unit}>{field.unit}</Text>}
                   <Pressable accessibilityRole="button" accessibilityLabel={"Set "+product.name+" "+field.label+" to no "+field.unit}
                     onPress={()=>edit(key,"0")} style={[s.no,value.trim()!==""&&quantity(value,field.unit)===0&&{backgroundColor:colors.greenSoft}]}>
                     <Text style={[s.noText,value.trim()!==""&&quantity(value,field.unit)===0&&{color:colors.green}]}>No</Text>
@@ -262,14 +282,14 @@ export default function OrdersScreen(){
             <Ionicons name={editing===undefined?"close":"arrow-back"} size={25} color={colors.ink}/>
           </Pressable>
         </View>
-        {editing!==undefined ? <OrderProductEditor key={editing?.id??"new"} product={editing} products={products}
+        {editing!==undefined ? <OrderProductEditor key={editing?.id??"new"} product={editing} products={catalogueProducts}
           save={saveProduct} cancel={()=>setEditing(undefined)}/> : <>
           <ScrollView contentContainerStyle={s.content}>
-            {products.map(product=><View key={product.id} style={s.historyRow}>
+            {catalogueProducts.map(product=><View key={product.id} style={s.historyRow}>
               <View style={s.codeBadge}><Text style={s.codeText}>{product.code}</Text></View>
               <Pressable style={{flex:1,paddingVertical:5}} onPress={()=>setEditing(product)} accessibilityLabel={"Edit "+product.name}>
                 <Text style={s.productName}>{product.name}</Text>
-                <Text style={s.subtitle}>{product.fields.some(f=>f.id==="leg")?"Leg + shoulder":product.fields.find(f=>f.order)?.unit+" order"}</Text>
+                <Text style={s.subtitle}>Display: {displayUnit(product)} · {product.fields.some(f=>f.id==="leg")?"Leg + shoulder":product.fields.find(f=>f.order)?.unit+" order"}</Text>
               </Pressable>
               <Pressable accessibilityLabel={"Edit "+product.name} onPress={()=>setEditing(product)} style={{padding:7}}>
                 <Ionicons name="pencil-outline" color={colors.brand} size={19}/>
@@ -379,6 +399,8 @@ const styles=screenStyles(({colors,radius})=>StyleSheet.create({
   inputRow:{flexDirection:"row",alignItems:"center",minHeight:43,borderWidth:1,borderColor:colors.line,backgroundColor:colors.surface,borderRadius:radius.sm,overflow:"hidden"},
   input:{flex:1,minWidth:20,fontSize:16,fontWeight:"700",paddingHorizontal:7,paddingVertical:8,color:colors.ink,fontVariant:["tabular-nums"]},
   unit:{fontSize:11,color:colors.muted,marginRight:4},
+  unitSwitch:{minHeight:41,flexDirection:"row",alignItems:"center",gap:3,paddingHorizontal:5,backgroundColor:colors.blueSoft},
+  unitSwitchText:{fontSize:12,color:colors.brand,fontWeight:"800"},
   no:{minHeight:41,minWidth:32,alignItems:"center",justifyContent:"center",borderLeftWidth:1,borderColor:colors.line,paddingHorizontal:3},
   noText:{fontSize:11,color:colors.muted,fontWeight:"700"},
   fieldError:{color:colors.danger,fontSize:10},

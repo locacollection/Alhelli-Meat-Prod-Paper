@@ -201,10 +201,40 @@ export function putOrderProduct(products:readonly OrderProduct[],product:OrderPr
   if(products.some(p=>p.id!==product.id && p.code===product.code))throw Error("A product with this code already exists.");
   return products.some(p=>p.id===product.id)?products.map(p=>p.id===product.id?product:p):[...products,product];
 }
+// The catalogue stores defaults; a dated order snapshots its actual units.
+export function productsForOrder(data:OrderData,date:string):readonly OrderProduct[]{
+  return data.book[date]?.products??data.products;
+}
+export function displayUnit(product:OrderProduct):OrderUnit{
+  return product.fields.find(f=>f.id==="display")!.unit;
+}
+function withDisplayUnit(product:OrderProduct,selected:OrderUnit):OrderProduct{
+  if(displayUnit(product)===selected)return product;
+  return {...product,fields:product.fields.map(f=>f.id==="display"?{...f,unit:selected}:f)};
+}
+export function setOrderDisplayUnit(data:OrderData,date:string,id:string,selected:OrderUnit):OrderData{
+  if(!unit(selected))throw Error("Select kg or pcs.");
+  const current=productsForOrder(data,date);
+  const product=current.find(p=>p.id===id);
+  if(!product)throw Error("Order product not found.");
+  if(displayUnit(product)===selected)return data;
+  const products=current.map(p=>p.id===id?withDisplayUnit(p,selected):p);
+  // Never reinterpret an existing weight as a piece count, or vice versa.
+  const values=compatibleValues(data.book[date]?.values??{},current,products);
+  return {...data,book:saveOrderValues(data.book,date,values,products)};
+}
 export function replaceOrderCatalog(data:OrderData,date:string,products:readonly OrderProduct[]):OrderData{
   if(!products.length)throw Error("Keep at least one order product.");
   const entry=data.book[date];
-  const book=entry?saveOrderValues(data.book,date,compatibleValues(entry.values,entry.products,products),products):data.book;
+  // Keep a deliberate daily override when editing anything in the catalogue.
+  // If a product uses its default, a changed default applies to today's draft.
+  const defaults=new Map(data.products.map(p=>[p.id,p]));
+  const used=new Map(entry?.products.map(p=>[p.id,p]));
+  const snapshot=products.map(p=>{
+    const before=defaults.get(p.id),actual=used.get(p.id);
+    return before && actual && displayUnit(before)!==displayUnit(actual)?withDisplayUnit(p,displayUnit(actual)):p;
+  });
+  const book=entry?saveOrderValues(data.book,date,compatibleValues(entry.values,entry.products,snapshot),snapshot):data.book;
   return {...data,products,book};
 }
 function readCatalogue(raw:unknown):readonly OrderProduct[]{

@@ -41,7 +41,7 @@ export function OrderProductEditor({product,products,save,cancel}:{
       </View>
       <View style={s.card}>
         <Text style={s.heading}>Quantity units</Text>
-        {unitControl("Received","received")}{unitControl("Display balance","display")}{unitControl("Store balance","store")}
+        {unitControl("Received","received")}{unitControl("Default display unit","display")}{unitControl("Store balance","store")}
       </View>
       <View style={s.card}>
         <Text style={s.heading}>Order type</Text>
