@@ -1,7 +1,9 @@
 import {Ionicons} from "@expo/vector-icons";
 import {Pressable,ScrollView,StyleSheet,Text,TextInput,View} from "react-native";
 import {screenStyles,useAppearance} from "../providers/appearance";
-import {displayOrderDate,yesterdayOrderDate,type DeliveryCheck,type DeliveryStatus,type Recommendation} from "../lib/meat-order";
+import {displayOrderDate,yesterdayOrderDate,type DeliveryCheck,type DeliveryStatus} from "../lib/meat-order";
+
+import type {SmartRecommendation} from "../lib/order-analytics";
 
 const deliveryLabels:Record<DeliveryStatus,string>={
   matched:"Matched",short:"Delivered less",extra:"Delivered more","not-received":"Not received",
@@ -40,16 +42,18 @@ export function OrderDeliveryHistory({checks,date,dates,onDateChange}:{checks:De
   </ScrollView>;
 }
 
-export function RecommendedOrders({rows,date,onEdit,onApply}:{rows:Recommendation[];date:string;onEdit:(key:string,kind:"target"|"count",value:string)=>void;onApply:(key:string)=>void}){
+export function RecommendedOrders({rows,date,smart,onModeChange,onEdit,onApply}:{rows:SmartRecommendation[];date:string;smart:boolean;onModeChange:(smart:boolean)=>void;onEdit:(key:string,kind:"target"|"count",value:string)=>void;onApply:(key:string)=>void}){
   const {mode,colors}=useAppearance(),s=styles(mode);
   return <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-    <View style={s.summary}><Text style={s.name}>{displayOrderDate(date)}</Text><Text style={s.muted}>Target stock − actual remaining stock. Unreceived orders are not carried forward.</Text></View>
+    <View style={s.summary}><Text style={s.name}>{displayOrderDate(date)}</Text><Text style={s.muted}>Target stock − actual remaining stock. No shortage carry-forward.</Text>
+      <View style={s.twoCol}>{[true,false].map(value=><Pressable key={String(value)} accessibilityRole="button" accessibilityState={{selected:smart===value}} onPress={()=>onModeChange(value)} style={[s.mode,smart===value&&{backgroundColor:colors.greenSoft,borderColor:colors.green}]}><Text style={[s.name,{color:smart===value?colors.green:colors.muted}]}>{value?"Smart":"Fixed target"}</Text></Pressable>)}</View>
+    </View>
     {rows.map(row=>{
       const label=row.field.id==="leg"?" · Leg":row.field.id==="shoulder"?" · Shoulder":"";
       return <View key={row.key} style={s.card}>
         <Text style={s.name}>{row.product.name}{label}</Text>
         <View style={s.twoCol}>
-          <View style={s.metric}><Text style={s.muted}>Target stock ({row.field.unit})</Text>
+          <View style={s.metric}><Text style={s.muted}>{smart?"Minimum target":"Target stock"} ({row.field.unit})</Text>
             <TextInput accessibilityLabel={row.product.name+label+" target stock"} style={s.input} value={row.targetInput} placeholder="Set target" placeholderTextColor={colors.muted} keyboardType={row.field.unit==="pcs"?"number-pad":"decimal-pad"} maxLength={10} selectTextOnFocus onChangeText={value=>onEdit(row.key,"target",value)}/>
           </View>
           <View style={s.metric}><Text style={s.muted}>Actual remaining ({row.field.unit})</Text>
@@ -57,6 +61,7 @@ export function RecommendedOrders({rows,date,onEdit,onApply}:{rows:Recommendatio
             :<Text style={s.number}>{row.remaining===null?"—":row.remaining+" "+row.field.unit}</Text>}
           </View>
         </View>
+        {smart&&<View style={s.forecast}><Text style={s.muted}>{row.learningNote}</Text>{row.forecast&&<Text style={[s.name,{color:colors.green}]}>Learned target: {row.forecast.target} {row.field.unit}{row.effectiveTarget!==row.forecast.target?" · Using "+row.effectiveTarget+" "+row.field.unit:""}</Text>}</View>}
         <View style={s.result}>
           <View style={{flex:1,gap:2}}>
             <Text style={s.muted}>Recommended order</Text>
@@ -84,6 +89,8 @@ const styles=screenStyles(({colors,radius})=>StyleSheet.create({
   metric:{flex:1,minWidth:0,gap:4},
   number:{fontSize:15,fontWeight:"700",color:colors.ink,fontVariant:["tabular-nums"]},
   input:{minHeight:42,borderColor:colors.line,borderWidth:1,borderRadius:radius.sm,backgroundColor:colors.canvas,paddingHorizontal:8,color:colors.ink,fontSize:15,fontWeight:"700"},
+  mode:{flex:1,minHeight:40,alignItems:"center",justifyContent:"center",backgroundColor:colors.surface,borderRadius:radius.sm,borderWidth:1,borderColor:colors.line},
+  forecast:{backgroundColor:colors.canvas,borderRadius:radius.sm,padding:8,gap:3},
   result:{flexDirection:"row",alignItems:"center",gap:8,borderTopWidth:1,borderColor:colors.line,paddingTop:9},
   recommend:{fontSize:21,fontWeight:"800",fontVariant:["tabular-nums"]},
   apply:{minWidth:76,minHeight:42,flexDirection:"row",alignItems:"center",justifyContent:"center",gap:4,paddingHorizontal:10,borderRadius:radius.md,backgroundColor:colors.green},

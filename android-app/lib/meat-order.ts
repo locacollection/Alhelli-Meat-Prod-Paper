@@ -64,7 +64,8 @@ export type OrderPlanning={
   targets:Record<string,string>;
   counts:Record<string,Record<string,{value:string;basis:string}>>;
 };
-export type OrderData={version:2;products:readonly OrderProduct[];book:OrderBook;format:OrderFormat;planning?:OrderPlanning};
+export type OrderShareMark={count:number;lastOpenedAt:number};
+export type OrderData={version:2;products:readonly OrderProduct[];book:OrderBook;format:OrderFormat;planning?:OrderPlanning;shares?:Record<string,OrderShareMark>};
 export function blankOrderData():OrderData{return {version:2,products:orderProducts,book:{},format:{...defaultOrderFormat}};}
 
 // Keep automatically generated values in the format. The user can freely
@@ -368,6 +369,25 @@ export function saveOrderValues(book:OrderBook,date:string,values:OrderValues,
   if(!validOrderDate(date))throw Error("Invalid order date");
   return {...book,[date]:{date,updatedAt:now,values:{...values},products:products.map(p=>({...p,fields:p.fields.map(f=>({...f}))}))}};
 }
+// A successful handoff to WhatsApp / the share sheet is not proof of sending.
+export function markOrderShare(data:OrderData,date:string,now=Date.now()):OrderData{
+  if(!validOrderDate(date)||!data.book[date]||!Number.isFinite(now)||now<=0)return data;
+  const previous=data.shares?.[date];
+  return {...data,shares:{...data.shares,[date]:{count:Math.min(999999,(previous?.count??0)+1),lastOpenedAt:now}}};
+}
+export function deleteOrderFromHistory(data:OrderData,date:string):OrderData{
+  if(!validOrderDate(date)||!data.book[date])return data;
+  const book={...data.book};delete book[date];
+  const next={...data,book};
+  if(data.shares){
+    const shares={...data.shares};delete shares[date];next.shares=shares;
+  }
+  if(data.planning){
+    const counts={...data.planning.counts};delete counts[date];
+    next.planning={...data.planning,counts};
+  }
+  return next;
+}
 export function putOrderProduct(products:readonly OrderProduct[],product:OrderProduct):readonly OrderProduct[]{
   if(products.some(p=>p.id!==product.id && p.code===product.code))throw Error("A product with this code already exists.");
   return products.some(p=>p.id===product.id)?products.map(p=>p.id===product.id?product:p):[...products,product];
@@ -451,9 +471,17 @@ export function readOrderData(raw:string|null):OrderData{
   const data=JSON.parse(raw);
   if(!data || typeof data!=="object" || Array.isArray(data))throw Error("Invalid orders");
   if(data.version===2){
-    const planning=readOrderPlanning(data.planning);
-    return {version:2,products:readCatalogue(data.products),book:readBook(data.book,false),
-      format:data.format===undefined?{...defaultOrderFormat}:validateOrderFormat(data.format),...(planning?{planning}:{})};
+    const planning=readOrderPlanning(data.planning),book=readBook(data.book,false);
+    const shares:Record<string,OrderShareMark>={};
+    if(data.shares&&typeof data.shares==="object"&&!Array.isArray(data.shares)){
+      for(const [date,mark] of Object.entries(data.shares as Record<string,OrderShareMark>)){
+        if(validOrderDate(date)&&book[date]&&mark&&Number.isInteger(mark.count)&&mark.count>0&&mark.count<=999999&&Number.isFinite(mark.lastOpenedAt)&&mark.lastOpenedAt>0)
+          shares[date]={count:mark.count,lastOpenedAt:mark.lastOpenedAt};
+      }
+    }
+    return {version:2,products:readCatalogue(data.products),book,
+      format:data.format===undefined?{...defaultOrderFormat}:validateOrderFormat(data.format),...(planning?{planning}:{}),
+      ...(data.shares&&typeof data.shares==="object"&&!Array.isArray(data.shares)?{shares}:{})};
   }
   if("version" in data)throw Error("Unsupported order format");
   return {version:2,products:orderProducts,book:readBook(data,true),format:{...defaultOrderFormat}};
