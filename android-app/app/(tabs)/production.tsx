@@ -1,5 +1,6 @@
 import {scanTask} from "../../lib/scan-queue";
 import {ZoomSurface} from "../../components/ZoomSurface";
+import {sheetMarkerLayout} from "../../lib/sheet-marker-layout";
 import {GuidedCamera} from "../../components/GuidedCamera";
 import {counters,sheetSummary,sheetRows} from "../../lib/sheet-summary";
 import {applySuggestion,recoverSticker,type Suggestion} from "../../lib/smart-scan";
@@ -267,6 +268,8 @@ function BatchWorkspace() {
     const page=rawStage.elapsed ? reports.find(p=>p.sheetId===rawStage.sheetId) ?? rawStage : rawStage;
     return {...page,...sheetSummary(page.detections,page.sheetId,page.elapsed?allEntries:undefined)};
   },[rawStage,allEntries,reports]);
+  const sheetMarkers=useMemo(()=>scanStage?sheetMarkerLayout(scanStage.detections,{width:scanStage.width,height:scanStage.height},scanImageLayout):[],
+    [scanStage,scanImageLayout]);
   useEffect(()=>setExpandedStatus(null),[rawStage?.sheetId,rawStage?.elapsed]);
   useEffect(()=>{if(workStage!=="review") setFocusSheet("");},[workStage]);
   function reviewSheet(page:SheetScanStage){
@@ -665,7 +668,7 @@ function BatchWorkspace() {
           asset.uri, asset.width, asset.height,
           (progress: SheetScanProgress) => {
             if(progress.phase==="stickers"){
-              update({retry:"Checking for missed stickers…"});
+              update({retry:progress.method==="text"?"Reading sticker text…":"Checking for missed stickers…"});
             } else if(progress.phase==="recovery"){
               update({retry:`Rechecking areas · ${progress.completed+1} / ${progress.total}`});
             } else if(progress.phase==="detected"){
@@ -1470,36 +1473,23 @@ function BatchWorkspace() {
               <ZoomSurface key={scanStage.sheetId} enabled={!!scanStage.elapsed}
                 onLayout={setScanImageLayout} onTap={!savedPaperId && !retrying?(x,y)=>void recoverTap(x,y):undefined}>
                 <Image source={{ uri: scanStage.uri }} style={StyleSheet.absoluteFillObject} resizeMode="contain" />
-                {scanImageLayout.width > 0 && scanImageLayout.height > 0 && scanStage.detections.map((detection, index) => {
-                  if(detection.dismissed) return null;
-                  const active = scanStage.activeBarcode === detection.barcode &&
-                    scanStage.activeBounds?.x === detection.bounds.x &&
-                    scanStage.activeBounds?.y === detection.bounds.y;
-                  const scale=Math.min(scanImageLayout.width/scanStage.width,scanImageLayout.height/scanStage.height);
-                  const left = (scanImageLayout.width-scanStage.width*scale)/2 + detection.bounds.x * scale;
-                  const top = (scanImageLayout.height-scanStage.height*scale)/2 + detection.bounds.y * scale;
-                  const width = detection.bounds.width * scale;
-                  const height = detection.bounds.height * scale;
-                  const {color,icon}=scanColors[detection.state];
-                  const missed=detection.state==="possible";
-                  const x=missed?Math.max(0,left-width*.35):left;
-                  const y=missed?Math.max(0,top-width*1.52):top;
-                  const compact=width<39 || height<18;
-                  return (
-                    <Animated.View key={index} accessible accessibilityLabel={`Label ${index+1} · ${detection.reason}`}
-                      style={[styles.barcodeMask,{left:x,top:y,
-                        width:missed?Math.min(scanImageLayout.width-x,width*2.95):Math.max(width,10),
-                        height:missed?Math.min(scanImageLayout.height-y,top+height-y+2):Math.max(height,7),
-                        borderColor:color,backgroundColor:color+"30",borderStyle:missed?"dashed":"solid",
-                        alignItems:"center",justifyContent:"center"},active && {opacity:sheetMaskAnim,borderWidth:3}]}>
-                      {missed ? <View style={styles.missedPin}><Text style={{fontWeight:"900",color:"#fff"}}>?</Text></View> :
-                        (!compact || detection.state==="review" || detection.state==="excluded") &&
-                        <View style={[styles.barcodeMaskTag,{backgroundColor:color}]}>
-                          <Ionicons name={icon} size={11} color="#091722"/>
-                          {!compact && <Text style={styles.barcodeMaskText}>{index+1}</Text>}
-                        </View>}
-                    </Animated.View>
-                  );
+                {sheetMarkers.map(({index,mask})=>{
+                  const d=scanStage.detections[index];
+                  const active=scanStage.activeBarcode===d.barcode &&
+                    scanStage.activeBounds?.x===d.bounds.x && scanStage.activeBounds?.y===d.bounds.y;
+                  const {color}=scanColors[d.state];
+                  return <Animated.View key={"mask-"+index} style={[styles.barcodeMask,{
+                    left:mask.x,top:mask.y,width:mask.width,height:mask.height,
+                    borderColor:color,backgroundColor:color+"30",borderStyle:d.state==="possible"?"dashed":"solid"
+                  },active && {opacity:sheetMaskAnim,borderWidth:3}]}/>;
+                })}
+                {sheetMarkers.map(({index,number,badge})=>{
+                  const d=scanStage.detections[index];
+                  const {color}=scanColors[d.state];
+                  return <View key={"number-"+index} accessible accessibilityLabel={`Label ${number} · ${d.reason}`}
+                    style={[styles.barcodeMaskTag,{left:badge.x,top:badge.y,width:badge.width,height:badge.height,backgroundColor:color}]}>
+                    <Text numberOfLines={1} adjustsFontSizeToFit style={styles.barcodeMaskText}>{number}</Text>
+                  </View>;
                 })}
                 {!scanStage.elapsed && !scanStage.total && <Animated.View style={[styles.sheetScanLaser,{opacity:sheetMaskAnim,transform:[{translateY:sheetLaserY}]}]}/>}
               </ZoomSurface>
@@ -1527,7 +1517,7 @@ function BatchWorkspace() {
                         #{i+1} · {d.barcode || "Unreadable"} · {d.reason}
                       </Text>)}
                   </ScrollView>}
-                {scanStage.metrics && <Text style={styles.sheetScanSubtitle}>Detection {(scanStage.metrics.detectionMs/1000).toFixed(1)}s · Labels {(scanStage.metrics.labelMs/1000).toFixed(1)}s · {scanStage.metrics.nativeReads} barcode passes</Text>}
+                {scanStage.metrics && <Text style={styles.sheetScanSubtitle}>Detection {(scanStage.metrics.detectionMs/1000).toFixed(1)}s · Stickers {(scanStage.metrics.stickerCheckMs/1000).toFixed(1)}s · Labels {(scanStage.metrics.labelMs/1000).toFixed(1)}s · {scanStage.metrics.nativeReads} barcode passes</Text>}
                 {scanStage.stickerCheckFailed && <Text style={{color:"#FFD052"}}>Sticker check unavailable · inspect sheet</Text>}
                 <View style={styles.sheetTools}>
                   {scanStage.photoTotal>1 && <Pressable accessibilityLabel="Previous sheet" disabled={retrying || scanStage.photoNumber===1}
@@ -1728,9 +1718,8 @@ const getStyles=screenStyles(({colors,spacing,radius,type,pulse})=>StyleSheet.cr
   sheetScanBody: { flex: 1, paddingHorizontal: 14, justifyContent: "center", alignItems: "center" },
   sheetImageFrame: { position: "relative", width:"100%", flexShrink:1, overflow: "hidden", borderRadius: 14, backgroundColor: "#182b43" },
   barcodeMask:{position:"absolute",borderWidth:2,borderRadius:4},
-  barcodeMaskTag:{position:"absolute",left:-2,top:-2,flexDirection:"row",alignItems:"center",paddingRight:3,borderRadius:3},
-  barcodeMaskText:{fontSize:10,fontWeight:"900",color:"#091722"},
-  missedPin:{width:21,height:21,borderRadius:11,backgroundColor:"#C66905",alignItems:"center",justifyContent:"center"},
+  barcodeMaskTag:{position:"absolute",alignItems:"center",justifyContent:"center",borderRadius:5,borderWidth:1,borderColor:"#091722",zIndex:2},
+  barcodeMaskText:{fontSize:12,fontWeight:"900",color:"#091722",includeFontPadding:false},
   legend:{width:"100%",flexDirection:"row",gap:6,marginTop:13,marginBottom:8},
   legendItem:{flex:1,minWidth:0,alignItems:"center",paddingVertical:9,paddingHorizontal:2,gap:2,borderRadius:12,borderWidth:1,backgroundColor:"#203247"},
   counter:{fontWeight:"800",fontSize:25,fontVariant:["tabular-nums"]},

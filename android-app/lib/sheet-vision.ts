@@ -15,36 +15,46 @@ export function stickerShapes(image:Raster):Sticker[]{
   const {width:w,height:h,channels:c,data}=image;
   if(c<3 || w<30 || h<30 || w*h>2_200_000) return [];
   const mask=new Uint8Array(w*h);
-  for(let i=0;i<mask.length;i++) mask[i]=Number(green(data[i*c],data[i*c+1],data[i*c+2]));
+  for(let i=0,offset=0;i<mask.length;i++,offset+=c){
+    const r=data[offset],g=data[offset+1],b=data[offset+2];
+    if(green(r,g,b))mask[i]=1;
+  }
   const gap=Math.max(2,Math.round(w/260));
-  function bridge(vertical:boolean){
-    const count=vertical?w:h,span=vertical?h:w;
-    for(let k=0;k<count;k++){
-      let last=-Infinity;
-      for(let n=0;n<span;n++){
-        const p=vertical?n*w+k:k*w+n;
-        if(!mask[p]) continue;
-        if(n-last<=gap+1)for(let j=last+1;j<n;j++)mask[vertical?j*w+k:k*w+j]=1;
-        last=n;
-      }
+  // Row-major bridging keeps memory accesses local in BOTH directions.
+  // The previous vertical pass repeatedly jumped over entire scan lines.
+  for(let y=0;y<h;y++){
+    const base=y*w;
+    let last=-gap-2;
+    for(let x=0;x<w;x++){
+      if(!mask[base+x])continue;
+      if(x-last<=gap+1)for(let j=last+1;j<x;j++)mask[base+j]=1;
+      last=x;
     }
   }
-  bridge(false);bridge(true);
+  const lastY=new Int32Array(w).fill(-gap-2);
+  for(let y=0,base=0;y<h;y++,base+=w)for(let x=0;x<w;x++){
+    if(!mask[base+x])continue;
+    const last=lastY[x];
+    if(y-last<=gap+1)for(let j=last+1;j<y;j++)mask[j*w+x]=1;
+    lastY[x]=y;
+  }
   const queue=new Int32Array(mask.length),panels:Panel[]=[];
   for(let i=0;i<mask.length;i++){
     if(!mask[i])continue;
     let tail=1,head=0;queue[0]=i;mask[i]=0;
     let l=w,r=0,t=h,b=0;
-    const scores=[Infinity,-Infinity,-Infinity,Infinity];
-    const quad:Quad=[{x:0,y:0},{x:0,y:0},{x:0,y:0},{x:0,y:0}];
+    // Store pixel indices rather than allocating four new Point objects each
+    // time a component edge grows. Tiny green speckles allocate nothing.
+    let minSum=Infinity,maxDiff=-Infinity,maxSum=-Infinity,minDiff=Infinity;
+    let tl=i,tr=i,br=i,bl=i;
     while(head<tail){
-      const p=queue[head++],x=p%w,y=Math.floor(p/w);
-      l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+      const p=queue[head++],y=Math.floor(p/w),x=p-y*w;
+      if(x<l)l=x;if(x>r)r=x;if(y<t)t=y;if(y>b)b=y;
       const sum=x+y,diff=x-y;
-      if(sum<scores[0]){scores[0]=sum;quad[0]={x,y};}
-      if(diff>scores[1]){scores[1]=diff;quad[1]={x,y};}
-      if(sum>scores[2]){scores[2]=sum;quad[2]={x,y};}
-      if(diff<scores[3]){scores[3]=diff;quad[3]={x,y};}
+      if(sum<minSum){minSum=sum;tl=p;}
+      if(diff>maxDiff){maxDiff=diff;tr=p;}
+      if(sum>maxSum){maxSum=sum;br=p;}
+      if(diff<minDiff){minDiff=diff;bl=p;}
       if(x && mask[p-1]){mask[p-1]=0;queue[tail++]=p-1;}
       if(x<w-1 && mask[p+1]){mask[p+1]=0;queue[tail++]=p+1;}
       if(y && mask[p-w]){mask[p-w]=0;queue[tail++]=p-w;}
@@ -52,8 +62,10 @@ export function stickerShapes(image:Raster):Sticker[]{
     }
     const width=r-l+1,height=b-t+1;
     if(width>=8 && height>=7 && width<=w*.47 && height<=h*.55 &&
-       width/height>=.55 && width/height<=5 && tail/(width*height)>.36)
-      panels.push({x:l,y:t,width,height,area:tail,quad});
+       width/height>=.55 && width/height<=5 && tail/(width*height)>.36){
+      const point=(p:number)=>({x:p%w,y:Math.floor(p/w)});
+      panels.push({x:l,y:t,width,height,area:tail,quad:[point(tl),point(tr),point(br),point(bl)]});
+    }
   }
   if(panels.length>220)return [];
   const result:Sticker[]=[];

@@ -38,7 +38,7 @@ const hooks=registerHooks({resolve(spec,ctx,next){
   if(stubs[spec]) return {shortCircuit:true,url:"data:text/javascript,"+encodeURIComponent(stubs[spec])};
   return next(["./sheet-vision","./vision-photo","./sticker-fields","./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
 }});
-const {scanAndCropSheetLabels,recoveryWindows,retryAt,rescanLabel,completeStickerCoverage}=await import("../lib/barcode-sheet.ts");
+const {scanAndCropSheetLabels,recoveryWindows,retryAt,rescanLabel,completeStickerCoverage,stickerCheckSizes}=await import("../lib/barcode-sheet.ts");
 const {verifiedReading}=await import("../lib/production-core.ts");
 const {groupPapers}=await import("../lib/production-batch.ts");
 const {numberLabels}=await import("../lib/review-display.ts");
@@ -613,4 +613,40 @@ test("small sideways OCR retries combine rotate and upscale in one native image 
   assert.equal(rotations.length,3);
   assert.ok(rotations.every(c=>c.actions.length===2 && c.actions[1].resize?.width===1800));
   assert.ok(result.labels.every(l=>l.photoUri==="sheet/crop"));
+});
+
+test("corroborated tiled sheet checks physical stickers without redundant whole-sheet OCR",async()=>{
+  const {stickerShapes}=await import("../lib/sheet-vision.ts");
+  const width=600,height=800,data=new Uint8Array(width*height*3).fill(215);
+  for(const top of [100,255,410])for(const left of [60,150])
+    for(let y=top;y<top+40;y++)for(let x=left;x<left+40;x++)data.set([80,120,20],(y*width+x)*3);
+  const image={width,height,data,channels:3};
+  const bounds=stickerShapes(image).map(({bars:b})=>({x:b.x*2,y:b.y*2,width:b.width*2,height:b.height*2}));
+  assert.equal(bounds.length,3);
+  const scan=uri=>{
+    if(uri==="sheet")return bounds.map(boundingBox=>({format:32,rawValue:barcode,boundingBox}));
+    const r=globalThis.fixture.region;
+    if(!r)return [];
+    return bounds.flatMap(b=>{
+      const x=b.x-r.originX,y=b.y-r.originY;
+      if(x<0 || y<0 || x+b.width>r.width || y+b.height>r.height)return [];
+      return [{format:32,rawValue:barcode,boundingBox:{x:x*r.widthOut/r.width,y:y*r.heightOut/r.height,
+        width:b.width*r.widthOut/r.width,height:b.height*r.heightOut/r.height}}];
+    });
+  };
+  const checked=[],progress=[];
+  let stats;
+  const result=await run("",{scan,visual:true,png:encode(image),checkStickers:v=>checked.push(v),
+    skipOcr:true,metrics:v=>stats=v,progress:p=>progress.push(p)});
+  assert.equal(result.labels.length,3);
+  assert.equal(result.reads,0,"no unnecessary whole-sheet text pass for fully corroborated labels");
+  assert.equal(stats.nativeReads,10);
+  assert.deepEqual(checked,[true]);
+  assert.deepEqual(progress.filter(p=>p.phase==="stickers").map(p=>p.method),["visual"]);
+});
+test("adaptive sticker image analysis keeps dense and distant labels at higher resolution",()=>{
+  const box=width=>({x:0,y:0,width,height:width/3});
+  assert.deepEqual(stickerCheckSizes(3000,4000,[box(240),box(250),box(300)]),{visual:1000,text:1700});
+  assert.deepEqual(stickerCheckSizes(3000,4000,[box(65),box(72),box(90)]),{visual:1400,text:2400});
+  assert.deepEqual(stickerCheckSizes(3000,4000,[]),{visual:1400,text:2400});
 });

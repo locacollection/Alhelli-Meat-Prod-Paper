@@ -18,7 +18,7 @@ export type SheetScanMetrics = { nativeReads:number; recoveryReads:number; detec
 export type SheetScanProgress =
   | { phase: "detected"; detections: Array<Located & {column:number;row:number}>; width:number; height:number; uri:string }
   | { phase: "checked"; label:CroppedSheetLabel }
-  | { phase: "stickers" }
+  | { phase: "stickers"; method?:"visual"|"text" }
   | { phase: "recovery"; completed:number; total:number }
   | { phase: "cropping"; current: number; total: number; barcode: string; bounds: Bounds };
 
@@ -179,9 +179,21 @@ export function stickerCandidates(lines:PrintedLine[],known:Bounds[],width:numbe
   return found;
 }
 
+// Keep dense/distant sheets at a higher analysis resolution, but avoid
+// expensive 2600px whole-sheet OCR when the bars are large and clear.
+export function stickerCheckSizes(width:number,height:number,known:Bounds[]){
+  const longest=Math.max(width,height);
+  const horizontal=known.filter(b=>b.width>b.height).map(b=>b.width);
+  horizontal.sort((a,b)=>a-b);
+  const smaller=horizontal[Math.floor(horizontal.length*.2)] || 0;
+  const projected=smaller*1000/Math.max(1,longest);
+  return {visual:projected>=48?1000:projected>=32?1200:1400,
+    text:projected>=48?1700:projected>=30?2000:2400};
+}
 async function locateStickers(uri:string,width:number,height:number,known:Bounds[]){
-  const photo=Math.max(width,height)>2600 ? await ImageManipulator.manipulateAsync(uri,
-    [{resize:width>height?{width:2600}:{height:2600}}],{format:ImageManipulator.SaveFormat.JPEG,compress:1}) : {uri,width,height};
+  const limit=stickerCheckSizes(width,height,known).text;
+  const photo=Math.max(width,height)>limit ? await ImageManipulator.manipulateAsync(uri,
+    [{resize:width>height?{width:limit}:{height:limit}}],{format:ImageManipulator.SaveFormat.JPEG,compress:1}) : {uri,width,height};
   const result=await Promise.resolve().then(()=>TextRecognition.recognize(photo.uri)).finally(()=>{
     if(photo.uri!==uri)try{new File(photo.uri).delete();}catch{}
   });
@@ -262,9 +274,11 @@ export async function scanAndCropSheetLabels(
   imageHeight = uprightHeight;
   const geometryDetections: Located[] = [];
   const uncertain: Located[] = [];
+  const observations=new Map<Located,number>();
   const addDetections = async (scanUri: string, offsetX: number, offsetY: number, scaleX: number, scaleY: number) => {
     nativeReads++;
     const items = await readDetections(scanUri);
+    const seenThisPass=new Set<Located>();
     for (const item of items) {
       // Other linear symbologies are visible in production but never routed as PLUs.
       const unsupported=item.format!==32;
@@ -279,11 +293,16 @@ export async function scanAndCropSheetLabels(
         continue;
       }
       const prior=geometryDetections.find(item=>overlapsSameBarcode(item.bounds,bounds));
-      if (!prior) geometryDetections.push({barcode,bounds});
-      else if (prior.barcode!==barcode) {
+      if (!prior){
+        const found={barcode,bounds};
+        geometryDetections.push(found);observations.set(found,1);seenThisPass.add(found);
+      }else if (prior.barcode!==barcode) {
         // Prefer a selected PLU regardless of pass order, but never auto-confirm it.
         if(options && !options.include(prior.barcode) && options.include(barcode)) prior.barcode=barcode;
         prior.issue="Conflicting reads · check barcode";
+      }else if(!seenThisPass.has(prior)){
+        observations.set(prior,(observations.get(prior)??1)+1);
+        seenThisPass.add(prior);
       }
     }
   };
@@ -301,6 +320,7 @@ export async function scanAndCropSheetLabels(
     }
     return bitmap;
   }
+  function releaseBitmap(){bitmap?.release();bitmap=null;bitmapLoaded=false;}
   // A new grid shifts the seams. Scale only the recovery crops, with a
   // bounded longest edge so a dense batch never holds several large tiles.
   async function scanTile(column:number,row:number,n:number,retry:boolean) {
@@ -344,40 +364,46 @@ export async function scanAndCropSheetLabels(
     if(Math.abs(a.x-b.x)>size*.8 || b.y-a.y<size*3.1) return false;
     return !boxes.some(c=>c.y>a.y && c.y<b.y && Math.abs(c.x-a.x)<size*.8);
   }));
-  const bothComplete=()=>resolvedCleanly() &&
-    completeStickerCoverage(currentBoxes(),shapes) &&
-    completeStickerCoverage(currentBoxes(),textAnchors) && !hasGap(currentBoxes());
-  // After all nine overlapping tiles, OCR does not have to recognize every
-  // caption: the independent visual check must cover every native read, and
-  // text must not identify a further unread sticker.
-  const tiledComplete=()=>resolvedCleanly() && lines.length>0 &&
-    completeStickerCoverage(currentBoxes(),shapes) &&
-    !textAnchors.some(unresolvedAnchor) && !hasGap(currentBoxes());
+  const visualComplete=()=>resolvedCleanly() &&
+    completeStickerCoverage(currentBoxes(),shapes) && !hasGap(currentBoxes());
+  const bothComplete=()=>visualComplete() && completeStickerCoverage(currentBoxes(),textAnchors);
+  let textChecked=false,skipSheetText=false;
+  const tiledComplete=()=>visualComplete() && (skipSheetText || lines.length>0) &&
+    !textAnchors.some(unresolvedAnchor);
+  async function checkText(){
+    if(textChecked || !options?.checkStickers || options.cancelled())return;
+    textChecked=true;
+    // Release the full editable bitmap before the ML Kit OCR decoder loads
+    // another large bitmap. Only unresolved recovery needs it again.
+    releaseBitmap();
+    const start=Date.now();
+    onProgress?.({phase:"stickers",method:"text"});
+    try{
+      const located=await locateStickers(scanUri,imageWidth,imageHeight,currentBoxes());
+      lines=located.lines;
+      textAnchors=located.candidates;
+      checked=true;
+    }catch{/* Retain physical sticker evidence */}
+    finally{stickerCheckMs+=Date.now()-start;}
+  }
   try {
-    // Check independent evidence before loading a large editable sheet bitmap.
-    // This also lets us avoid all nine tiles on genuinely complete full reads.
-    if(options?.checkStickers && !options.cancelled()){
-      const checkStarted=Date.now();
-      onProgress?.({phase:"stickers"});
-      if(options.visualRecovery)try{
-        shapes=await findStickerShapes(scanUri,imageWidth,imageHeight);
+    if(options?.checkStickers && options.visualRecovery && !options.cancelled()){
+      const start=Date.now();
+      onProgress?.({phase:"stickers",method:"visual"});
+      try{
+        const size=stickerCheckSizes(imageWidth,imageHeight,currentBoxes()).visual;
+        shapes=await findStickerShapes(scanUri,imageWidth,imageHeight,size);
         checked=shapes.length>0;
       }catch{/* OCR and grid recovery remain available */}
-      if(options.cancelled())return [];
-      try{
-        const located=await locateStickers(scanUri,imageWidth,imageHeight,currentBoxes());
-        lines=located.lines;
-        textAnchors=located.candidates;
-        checked=true;
-      }catch{/* Retain physical sticker evidence */}
-      stickerCheckMs=Date.now()-checkStarted;
+      finally{stickerCheckMs+=Date.now()-start;}
     }
     if(options?.cancelled())return [];
-    // A full-image read of tiny or distant barcodes still gets all nine
-    // overlapping tiles; skip them only when three or more large, horizontal
-    // labels agree with both independent detection paths.
+    // Preserve the fast one-pass route only when TWO independent methods
+    // account for every large full-image barcode.
     const fullReadLarge=currentBoxes().length>=3 && currentBoxes().every(b=>
       b.width>b.height && b.width>=Math.max(190,imageWidth*.045));
+    if(fullReadLarge && visualComplete())await checkText();
+    if(options?.cancelled())return [];
     if(fullReadLarge && bothComplete()){
       options?.tile(9);
     }else{
@@ -386,8 +412,15 @@ export async function scanAndCropSheetLabels(
         try { await scanTile(i%3,Math.floor(i/3),3,false); } catch { failed=true; }
         options?.tile(i+1);
       }
-      refreshAnchors();
       if(options?.cancelled())return [];
+      // On a clean tiled sheet, one-to-one physical coverage backed by at
+      // least two separate native reads of each barcode makes a second
+      // whole-sheet OCR redundant. Local sticker OCR and checks still run.
+      skipSheetText=!textChecked && visualComplete() &&
+        geometryDetections.every(d=>(observations.get(d)??0)>=2);
+      if(!skipSheetText)await checkText();
+      if(options?.cancelled())return [];
+      refreshAnchors();
       if(!tiledComplete()){
         const boxes=currentBoxes();
         const needsGrid=failed || boxes.length<3 || hasGap(boxes) ||
@@ -444,7 +477,7 @@ export async function scanAndCropSheetLabels(
         }
       }
     }
-  } finally { (bitmap as SheetBitmap|null)?.release(); }
+  } finally { releaseBitmap(); }
   if(options?.cancelled())return [];
   if (options) for (const partial of uncertain) {
     if (!geometryDetections.some(d=>overlapsSameBarcode(d.bounds,partial.bounds))) geometryDetections.push(partial);

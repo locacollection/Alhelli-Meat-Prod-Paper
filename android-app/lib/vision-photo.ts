@@ -4,7 +4,9 @@ import {stickerShapes,rectify,photoQuality,type Raster} from "./sheet-vision";
 import {validLearningBarcode} from "./barcode-learning-core";
 
 export async function rasterPhoto(uri:string,size=1000,height?:number,width?:number){
-  const photo=await Manipulator.manipulateAsync(uri,[{resize:height && width && height>width?{height:size}:{width:size}}],{format:Manipulator.SaveFormat.PNG});
+  const actions:Manipulator.Action[]=height && width && Math.max(height,width)<=size?[]:
+    [{resize:height && width && height>width?{height:size}:{width:size}}];
+  const photo=await Manipulator.manipulateAsync(uri,actions,{format:Manipulator.SaveFormat.PNG});
   try{
     const {decode}=await import("fast-png");
     const decoded=decode(await new File(photo.uri).bytes());
@@ -12,8 +14,8 @@ export async function rasterPhoto(uri:string,size=1000,height?:number,width?:num
     return decoded;
   }finally{if(photo.uri!==uri)try{new File(photo.uri).delete();}catch{}}
 }
-export const findStickerShapes=async(uri:string,width:number,height:number)=>{
-  const image=await rasterPhoto(uri,1400,height,width);
+export const findStickerShapes=async(uri:string,width:number,height:number,size=1400)=>{
+  const image=await rasterPhoto(uri,size,height,width);
   return stickerShapes(image).map(s=>({x:s.bars.x*width/image.width,y:s.bars.y*height/image.height,
     width:s.bars.width*width/image.width,height:s.bars.height*height/image.height}));
 };
