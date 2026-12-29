@@ -5,6 +5,7 @@ import {Ionicons} from "@expo/vector-icons";
 import {useAppearance,screenStyles} from "../../providers/appearance";
 import {AlhelliSeal} from "../../components/AlhelliSeal";
 const groups=[
+{title:"Reports",items:[{title:"Analytics",icon:"stats-chart-outline",route:"/analytics"}]},
 {title:"Production records",items:[{title:"Production history",icon:"time-outline",route:"/production-history"}]},
 {title:"Barcode utilities",items:[{title:"Barcode tester",icon:"scan-outline",route:"/barcode-tester"},{title:"Barcode catalog",icon:"barcode-outline",route:"/barcode-catalog"}]},
 {title:"Recipe setup",items:[{title:"Recipe manager",icon:"book-outline",route:"/recipe-manager"}]}

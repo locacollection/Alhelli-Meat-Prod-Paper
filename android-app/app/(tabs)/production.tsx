@@ -1,3 +1,4 @@
+import {recordScan,recordCorrection} from "../../lib/scan-history";
 import {scanTask} from "../../lib/scan-queue";
 import {ZoomSurface} from "../../components/ZoomSurface";
 import {sheetMarkerLayout} from "../../lib/sheet-marker-layout";
@@ -743,6 +744,7 @@ function BatchWorkspace() {
           if(entry) newEntries.push(entry);
           else newExcluded.push(`Sheet ${stage.photoNumber} · #${item.scanOrder} · ${item.barcode || "Unreadable"} · ${mark.reason}`);
         }
+        recordScan(owner,sheetId,Number(elapsed),deep,stage.detections);
         // Append only this completed sheet. Reviews made while scanning
         // must never be overwritten by the queue's original snapshot.
         additions.push(...newEntries);rejected.push(...newExcluded);
@@ -916,6 +918,7 @@ function BatchWorkspace() {
       autoConfirmed: false,
       reviewReason: inferred.matched ? undefined : inferred.reason
     };
+    if(inferred.matched)recordCorrection(owner,updated);
     setEntries(current => current.map(item => item.id === editingId ? updated : item));
     setSavedPaperId(null);
     setMessage(inferred.matched
@@ -929,6 +932,7 @@ function BatchWorkspace() {
   function applyCorrection(entry:LabelEntry,idea:Suggestion){
     const corrected=applySuggestion(entry,idea,owners);
     if(!corrected){ Alert.alert("Check sticker","The active prices no longer match. Review this sticker again.");return; }
+    recordCorrection(owner,corrected);
     markReviewed(corrected,false);
     setEntries(current=>current.map(item=>item.id===entry.id ? corrected : item));
     setSelectedId(corrected.recipeId ?? selectedId);
@@ -944,6 +948,7 @@ function BatchWorkspace() {
       Alert.alert("Check product","Choose an active price and check the weight.");return;
     }
     setEntries(current=>current.map(item=>item.id===row.id ? row : item));
+    if(!row.reviewReason?.startsWith("Barcode checked"))recordCorrection(owner,row);
     markReviewed(row,row.confirmed);
     setSelectedId(recipe.id);
     if(row.confirmed){
@@ -969,6 +974,7 @@ function BatchWorkspace() {
         sheetOrder:entry.sheetOrder,sheetY:entry.sheetY
       });
     if(!corrected) return;
+    recordCorrection(owner,corrected);
     markReviewed(corrected,false);
     setEntries(current=>current.map(item=>item.id===entry.id ? corrected : item));
     setSelectedId(result.recipe.id);

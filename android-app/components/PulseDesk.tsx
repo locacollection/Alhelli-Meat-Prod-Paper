@@ -73,6 +73,10 @@ export function PulseDesk(){
       <View style={{flex:1,gap:4}}><Text style={s.title}>Daily meat order</Text><Text style={s.detail}>{order||"Seef Arad"}</Text></View>
       <Ionicons name="chevron-forward" color="#496461" size={20}/>
     </Pressable>
+    <Pressable accessibilityRole="button" onPress={()=>router.push("/analytics")} style={({pressed})=>[s.row,s.order,pressed&&s.down]}>
+      <Ionicons name="stats-chart-outline" size={24} color="#075A53"/>
+      <Text style={[s.title,{flex:1}]}>Analytics</Text><Ionicons name="chevron-forward" color="#496461" size={20}/>
+    </Pressable>
     <Text style={[s.title,{fontSize:18,marginTop:20,marginBottom:10}]}>Quick access</Text>
     <View style={s.grid}>{shortcuts.map(([title,icon,route])=>
       <Pressable key={route} accessibilityRole="button" onPress={()=>router.navigate(route)} style={({pressed})=>[s.tile,pressed&&s.down]}>
