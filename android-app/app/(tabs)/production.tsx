@@ -1,4 +1,4 @@
-import {applySuggestion,suggestSticker,type Suggestion} from "../../lib/smart-scan";
+import {applySuggestion,recoverSticker,type Suggestion} from "../../lib/smart-scan";
 import {saveDraft,readDraft,listDrafts,deleteDraft,photoKey,type DraftInfo} from "../../lib/local-batches";
 import {adjustSuggestionRow,auditBatch} from "../../lib/batch-audit";
 import type {SavedPaper} from "../../lib/saved-paper";
@@ -15,7 +15,7 @@ import {
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { SheetEditor } from "../../components/SheetEditor";
-import { retryAt, scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanProgress } from "../../lib/barcode-sheet";
+import { readStickerDetail, retryAt, scanAndCropSheetLabels, type SheetBarcodeBounds, type SheetScanProgress } from "../../lib/barcode-sheet";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import * as Print from "expo-print";
@@ -517,6 +517,7 @@ function BatchWorkspace() {
     try {
       const hit=await retryAt(page.uri,page.width,page.height,page.detections.filter(d=>!d.dismissed),x,y);
       if(!hit){Alert.alert("Already marked","Tap the bars of an unmarked sticker.");return;}
+      await recoverSticker(hit,owners,readStickerDetail);
       const mark=inspectRead(hit,owners,new Set(catalog.map(p=>String(p.item_code))),true);
       const order=page.detections.length+1;
       const entry=scanEntry(hit,mark,owners,selectedRecipe,{
@@ -546,8 +547,8 @@ function BatchWorkspace() {
       if(entry){
         setNextId(n=>n+1);
         setSelectedId(entry.recipeId ?? selectedId);
-        setLabelView("review");
-        setMessage("Recovered sticker · Check in Review");
+        setLabelView(entry.confirmed?"confirmed":"review");
+        setMessage(entry.confirmed?"Sticker verified":"Recovered sticker · Check in Review");
       } else {
         setExcluded(current=>current.concat(`Sheet ${page.photoNumber} · #${order} · ${hit.barcode} · ${mark.reason}`));
         setMessage(mark.reason);
@@ -620,7 +621,7 @@ function BatchWorkspace() {
           asset.uri, asset.width, asset.height,
           (progress: SheetScanProgress) => {
             if(progress.phase==="stickers"){
-              update({retry:"Smart AI · checking for missed stickers…"});
+              update({retry:"Checking for missed stickers…"});
             } else if(progress.phase==="recovery"){
               update({retry:`Rechecking areas · ${progress.completed+1} / ${progress.total}`});
             } else if(progress.phase==="detected"){
@@ -638,6 +639,7 @@ function BatchWorkspace() {
           undefined,
           Number(asset.exif?.Orientation ?? 1),
           {
+            recover:label=>recoverSticker(label,owners,readStickerDetail,()=>stopScan.current),
             checkStickers:ok=>update({stickerCheckFailed:!ok}),
             cancelled:()=>stopScan.current,
             tile:tile=>update({tile}),
@@ -691,9 +693,7 @@ function BatchWorkspace() {
       setNextId(id);
       setSavedPaperId(null);
       const needsEditing = additions.filter(item => !item.confirmed).length;
-      const suggestions=additions.filter(e=>suggestSticker(e,owners)).length;
-      setMessage(additions.length + " labels · " + needsEditing + " to review · " + rejected.length + " excluded"+
-        (suggestions?" · Smart AI suggestions "+suggestions:""));
+      setMessage(additions.length + " labels · " + needsEditing + " to review · " + rejected.length + " excluded");
     } catch (error) {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
     } finally {
@@ -1199,13 +1199,7 @@ function BatchWorkspace() {
 
                 {workStage === "scan" && (
                 <View style={styles.panel}>
-                  <View style={styles.panelHeader}>
-                    <Text style={styles.sectionTitle}>Scan sheets</Text>
-                    <View style={{flexDirection:"row",gap:5,alignItems:"center"}}>
-                      <Ionicons name="sparkles" size={15} color={colors.green}/>
-                      <Text style={styles.recipeMeta}>Smart AI · on device</Text>
-                    </View>
-                  </View>
+                  <Text style={styles.sectionTitle}>Scan sheets</Text>
                   <View style={styles.photoRow}>
                     <Pressable style={[styles.photoButton, sheetScanning && styles.photoButtonDisabled]} onPress={() => void scanSheetPhoto("camera")} disabled={sheetScanning}>
                       {sheetScanning ? <ActivityIndicator color={colors.green} size="small" /> : <Ionicons name="camera-outline" size={pulse?24:18} color={colors.green} />}

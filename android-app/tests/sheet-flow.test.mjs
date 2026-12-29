@@ -17,6 +17,7 @@ test("corners and edges clamp; center moves without changing the crop",()=>{
 });
 
 const stubs={
+  "expo-file-system":"export class File {delete(){}}",
   "@react-native-ml-kit/barcode-scanning":"export default {scan:uri=>globalThis.fixture.scan(uri)}",
   "@react-native-ml-kit/text-recognition":"export default {recognize:()=>globalThis.fixture.read()}",
   "expo-image-manipulator":`
@@ -32,14 +33,14 @@ const stubs={
 };
 const hooks=registerHooks({resolve(spec,ctx,next){
   if(stubs[spec]) return {shortCircuit:true,url:"data:text/javascript,"+encodeURIComponent(stubs[spec])};
-  return next(["./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
+  return next(["./sticker-fields","./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
 }});
 const {scanAndCropSheetLabels,recoveryWindows,retryAt}=await import("../lib/barcode-sheet.ts");
 const {verifiedReading}=await import("../lib/production-core.ts");
 const {groupPapers}=await import("../lib/production-batch.ts");
 const {numberLabels}=await import("../lib/review-display.ts");
 const {inspectRead,scanEntry}=await import("../lib/scan-status.ts");
-const {suggestSticker,applySuggestion,printedEans}=await import("../lib/smart-scan.ts");
+const {recoverSticker,suggestSticker,applySuggestion,printedEans}=await import("../lib/smart-scan.ts");
 const {readStickerDetail}=await import("../lib/barcode-sheet.ts");
 hooks.deregister();
 
@@ -53,7 +54,7 @@ test("barcode alone or contradictory sticker cannot short circuit OCR",()=>{
   assert.equal(verifiedReading(barcode,recipe,good),true);
 });
 
-async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,scan,progress,failCrop=false}={}) {
+async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,recover,scan,progress,failCrop=false}={}) {
   let reads=0,tiles=0,releases=0;
   globalThis.fixture={
     failCrop,scan:scan ?? (uri=>uri==="sheet" ? [300,600,900].map(y=>({rawValue:barcode,format:32,boundingBox:{x:300,y,width:vertical?50:150,height:vertical?150:50}})) : []),
@@ -70,7 +71,7 @@ async function run(text,{include=true,stop=99,vertical=false,skipOcr=false,scan,
   };
   try {
     const labels=await scanAndCropSheetLabels("sheet",1200,1600,progress,undefined,1,{
-      skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:typeof include==="function"?include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
+      recover,skipOcr:()=>skipOcr,accept:(code,t)=>verifiedReading(code,recipe,t),include:typeof include==="function"?include:()=>include,cancelled:()=>tiles>=stop,tile:n=>{tiles=n}
     });
     return {labels,reads,tiles,releases};
   } finally {delete globalThis.fixture}
@@ -402,4 +403,61 @@ test("sheet with no decoded bars or logo recovers printed digits in Review",asyn
     assert.equal(entry.confirmed,false);
     assert.equal(suggestSticker(entry,selected)?.barcode,ean);
   }finally{delete globalThis.fixture;}
+});
+
+const example="9667770138602";
+const printed="WEIGHT 3.960\nUNIT PRICE 3.500\nTOTAL PRICE 13.860";
+const multi={...recipe,id:"pak",issue:{code:"6777",name:"Pakistani Beef With Bone"},
+  priceVersions:{"6777":[3190,3500].map(unitPriceFils=>({...recipe.priceVersions["6777"][0],unitPriceFils,id:String(unitPriceFils)}))}};
+const catalog=new Map([["6777",multi]]);
+test("label #5 retries once and verifies 3.960 kg at 3.500 across active rates",async()=>{
+  const read={barcode:example,photoUri:"sticker",ocrText:"3.960 3.500 13.860"};
+  let retries=0;
+  const retry=async(uri,needDigits)=>{retries++;assert.equal(uri,"sticker");assert.equal(needDigits,false);return printed;};
+  await recoverSticker(read,catalog,retry);
+  await recoverSticker(read,catalog,retry);
+  assert.equal(retries,1);
+  const mark=inspectRead(read,catalog,saved,true);
+  assert.equal(mark.state,"verified");
+  const entry=scanEntry(read,mark,catalog,multi,{id:"5",sheetId:"1"});
+  assert.equal(entry.autoConfirmed,true);
+  assert.deepEqual([entry.weight,entry.unit,entry.printed,entry.matchedProfileId],["3.960","3.500","13.860","3500"]);
+});
+test("partial fields, conflicting amounts and OCR failure stay editable",async()=>{
+  for(const text of ["WEIGHT 3.960\nUNIT PRICE 3.500",printed.replace("13.860","13.865"),printed+"\n"+ean,""]){
+    const read={barcode:example,photoUri:"photo",ocrText:""};
+    await recoverSticker(read,catalog,async()=>{if(!text) throw Error("OCR");return text;});
+    const mark=inspectRead(read,catalog,saved,true);
+    assert.equal(mark.state,"review");
+    const entry=scanEntry(read,mark,catalog,multi,{id:"5",sheetId:"1"});
+    assert.equal(entry.confirmed,false);
+    if(text.endsWith("3.500")) assert.equal(suggestSticker(entry,catalog)?.weight,"3.960");
+  }
+  assert.equal(inspectRead({barcode:example,photoUri:"photo",ocrText:printed.replace("13.860","13.865")},catalog,saved,true).state,"review");
+});
+test("no retry for excluded, cancelled or conflicting scans, no auto-confirm for printed digits alone",async()=>{
+  let calls=0;
+  const retry=async()=>{calls++;return example+"\n"+printed;};
+  const base={barcode:example,photoUri:"photo"};
+  await recoverSticker({...base,issue:"Conflicting reads"},catalog,retry);
+  await recoverSticker({...base},selected,retry);
+  await recoverSticker({...base},catalog,retry,()=>true);
+  assert.equal(calls,0);
+  const missed={barcode:"",possible:true,photoUri:"photo"};
+  await recoverSticker(missed,catalog,retry);
+  assert.equal(calls,1);
+  assert.equal(inspectRead(missed,catalog,saved,true).state,"possible");
+  assert.equal(suggestSticker(missed,catalog).barcode,example);
+});
+
+test("sheet progress reports the recovered result without a manual retry",async()=>{
+  const states=[];
+  const result=await run("ALHELLI TOTAL PRICE BD\n3.960 3.500 13.860",{
+    scan:uri=>uri==="sheet"?[box(300,example)]:[],
+    recover:label=>recoverSticker(label,catalog,async()=>printed),
+    progress:event=>{if(event.phase==="checked") states.push(inspectRead(event.label,catalog,saved,true).state);}
+  });
+  assert.equal(result.reads,1);
+  assert.deepEqual(states,["verified"]);
+  assert.equal(result.labels[0].ocrText.includes("WEIGHT 3.960"),true);
 });

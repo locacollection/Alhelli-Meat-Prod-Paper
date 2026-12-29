@@ -1,3 +1,5 @@
+import { File } from "expo-file-system";
+import { fieldImage, fieldText, tilt } from "./sticker-fields";
 import { printedEans } from "./smart-scan";
 import { validLearningBarcode } from "./barcode-learning-core";
 import BarcodeScanning from "@react-native-ml-kit/barcode-scanning";
@@ -201,6 +203,7 @@ export async function scanAndCropSheetLabels(
   expectedPrefix?: string,
   exifOrientation = 1,
   options?: {
+    recover?:(label:CroppedSheetLabel)=>Promise<void>;
     checkStickers?:(ok:boolean)=>void;
     skipOcr?: (barcode:string)=>boolean;
     accept: (barcode:string,text:string)=>boolean;
@@ -462,7 +465,11 @@ export async function scanAndCropSheetLabels(
               previewUri = sticker.uri;
             }
           }
-          if (options?.accept(detection.barcode,recognizedText)) {
+          // A readable upright sticker with three numeric fields benefits
+          // from cell isolation instead of seven further rotation attempts.
+          const isolate=options?.recover && stickerTurn===0 && previewEvidence>=2 &&
+            (recognizedText.match(/\b\d{1,2}[.,]\d{3}\b/g)?.length ?? 0)>=3;
+          if (options?.accept(detection.barcode,recognizedText) || isolate) {
             best = {score,text:recognizedText};
             break orientations;
           }
@@ -470,9 +477,14 @@ export async function scanAndCropSheetLabels(
         }
       } catch { /* Try the opposite orientation before abandoning this label. */ }
     }
-    if (best) finish({...detection,photoUri:previewUri,ocrText:best.text,
-      issue:detection.issue || (attemptedOcr && !best.text.trim() ? "Text unreadable · check sticker" : undefined)});
-    else if (options) finish({...detection,photoUri:"",ocrText:"",issue:detection.issue || "Sticker crop failed · check label"});
+    if (best) {
+      const label={...detection,photoUri:previewUri,ocrText:best.text,
+      issue:detection.issue || (attemptedOcr && !best.text.trim() ? "Text unreadable · check sticker" : undefined)};
+      if(options?.cancelled()) return [];
+      await options?.recover?.(label);
+      if(options?.cancelled()) return [];
+      finish(label);
+    } else if (options) finish({...detection,photoUri:"",ocrText:"",issue:detection.issue || "Sticker crop failed · check label"});
   }
   return cropped;
 }
@@ -517,22 +529,35 @@ export async function retryAt(uri:string,width:number,height:number,items:Positi
 }
 
 
-// Extra recognition is user-triggered, keeping the normal fast path intact.
-export async function readStickerDetail(uri:string){
-  const enlarged=await ImageManipulator.manipulateAsync(uri,[{resize:{width:1700}}],
+// Only unresolved stickers reach this pass. Keep the original review image.
+export async function readStickerDetail(uri:string,needDigits=true,cancelled=()=>false){
+  const photo=await ImageManipulator.manipulateAsync(uri,[{resize:{width:800}}],
     {compress:1,format:ImageManipulator.SaveFormat.PNG});
-  const result=await TextRecognition.recognize(enlarged.uri);
-  const text=[result.text];
-  for(const block of result.blocks ?? []) for(const line of block.lines){
-    if(printedEans(line.text).length) text.push(line.text);
-  }
-  if(!printedEans(text.join("\n")).length){
-    // Isolate the printed numbers below the bars from the total beside them.
-    const strip=await ImageManipulator.manipulateAsync(enlarged.uri,[{crop:{
-      originX:0,originY:Math.floor(enlarged.height*.61),width:Math.floor(enlarged.width*.57),
-      height:Math.floor(enlarged.height*.39)}}],{format:ImageManipulator.SaveFormat.PNG});
-    const digits=await TextRecognition.recognize(strip.uri);
-    text.push(...printedEans(digits.text || ""));
-  }
+  const scratch=new File(photo.uri);
+  const text:string[]=[];
+  try{
+    const result=await TextRecognition.recognize(photo.uri);
+    const lines=(result.blocks ?? []).flatMap(b=>b.lines);
+    text.push(result.text || "");
+    for(const line of lines) if(printedEans(line.text).length) text.push(line.text);
+    if(!cancelled() && photo.width>=photo.height && photo.height>=250 && photo.width<=1000 && photo.uri!==uri){
+      try{
+        const cells=await fieldImage(await scratch.bytes(),tilt(lines));
+        scratch.write(cells);
+        const isolated=await TextRecognition.recognize(photo.uri);
+        text.push(fieldText(isolated.blocks.flatMap(b=>b.lines)));
+      }catch{ /* Keep the full crop reading if the bitmap cannot be enhanced. */ }
+    }
+    if(needDigits && !cancelled() && !printedEans(text.join("\n")).length){
+      const strip=await ImageManipulator.manipulateAsync(uri,[{resize:{width:1700}},{crop:{
+        originX:0,originY:Math.floor(photo.height*1700/photo.width*.61),width:969,
+        height:Math.max(1,Math.floor(photo.height*1700/photo.width*.39)-3)}}],{format:ImageManipulator.SaveFormat.PNG});
+      try{
+        const digits=await TextRecognition.recognize(strip.uri);
+        text.push(...printedEans(digits.text || ""));
+      }finally{if(strip.uri!==uri) try{new File(strip.uri).delete();}catch{}}
+    }
+  }catch(error){if(!text.length) throw error;}
+  finally{if(photo.uri!==uri) try{scratch.delete();}catch{}}
   return text.join("\n");
 }

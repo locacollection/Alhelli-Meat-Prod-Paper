@@ -1,5 +1,4 @@
 import {suggestSticker,type Suggestion} from "../lib/smart-scan";
-import {readStickerDetail} from "../lib/barcode-sheet";
 import { useState,useMemo } from "react";
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -46,20 +45,8 @@ export function ReviewCard({owners,apply,entry,recipe,number,correct,edit,confir
   const invalid="error" in decodeBarcode(entry.barcode,recipe);
   const possible=entry.reviewReason?.startsWith("Possible missed");
   const conflict=entry.reviewReason?.startsWith("Conflicting reads");
-  const [busy,setBusy]=useState(false);
-  const [extra,setExtra]=useState("");
-  const [hint,setHint]=useState("");
-  const idea=useMemo(()=>suggestSticker(entry,owners,extra),[entry,owners,extra]);
-  async function inspect(){
-    if(!entry.photoUri || busy) return;
-    setBusy(true);setHint("");
-    try{
-      const text=await readStickerDetail(entry.photoUri);
-      setExtra(text);
-      if(!suggestSticker(entry,owners,text)) setHint("No unique match. Check the sticker manually.");
-    }catch{setHint("Couldn’t read this photo. Try a closer shot.");}
-    finally{setBusy(false);}
-  }
+  const idea=useMemo(()=>entry.photoUri && !conflict && (invalid || !entry.weight || !entry.unit || !entry.printed)
+    ? suggestSticker(entry,owners) : null,[entry,owners,conflict,invalid]);
   const check=verifyProductionLabel(entry,recipe);
   const code=entry.barcode.slice(2,6);
   const product=recipe.issue?.code===code ? recipe.issue : recipe.outputs.find(p=>p.code===code);
@@ -102,21 +89,15 @@ export function ReviewCard({owners,apply,entry,recipe,number,correct,edit,confir
       </View>
       {details && <Text style={s.detail}>{warning}</Text>}
     </Pressable>}
-    {!entry.confirmed && !entry.manualEvidence && !!entry.photoUri && <View style={s.assist}>
+    {idea && <View style={s.assist}>
       <View style={s.row}>
-        <Ionicons name="sparkles" size={16} color={colors.brand}/>
-        <Text style={[s.link,{flex:1}]}>Smart AI</Text>
-        {idea ? <Pressable accessibilityRole="button" style={s.edit} onPress={()=>apply(idea)}>
+        <Text style={[s.heading,{flex:1}]}>{invalid?idea.product:"Suggested values"}</Text>
+        <Pressable accessibilityRole="button" style={s.edit} onPress={()=>apply(idea)}>
           <Text style={s.link}>Use suggestion</Text>
-        </Pressable> : <Pressable accessibilityRole="button" disabled={busy} style={s.edit} onPress={()=>void inspect()}>
-          <Text style={s.link}>{busy?"Reading…":"Read sticker"}</Text>
-        </Pressable>}
+        </Pressable>
       </View>
-      {idea ? <>
-        <Text style={s.heading}>{idea.product}</Text>
-        <Text style={s.detail}>{idea.barcode} · {idea.evidence}</Text>
-        <Text style={[s.value,{marginTop:5}]}>{idea.weight} kg × {idea.unit} BD/kg · {idea.printed} BD</Text>
-      </> : !!hint && <Text style={s.detail}>{hint}</Text>}
+      {invalid && <Text style={s.detail}>{idea.barcode}</Text>}
+      <Text style={s.value}>{idea.weight} kg × {idea.unit} BD/kg · {idea.printed} BD</Text>
     </View>}
     {(invalid || conflict) && <View style={s.row}>
       <TextInput accessibilityLabel="Correct barcode" value={raw} onChangeText={setRaw}

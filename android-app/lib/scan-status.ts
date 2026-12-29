@@ -1,4 +1,4 @@
-import { printedEans } from "./smart-scan";
+import { contradictsPrint, printedEans } from "./smart-scan";
 import { validLearningBarcode } from "./barcode-learning-core";
 import { routeLabel } from "./production-batch";
 import { inferOcrValues, type LabelEntry, type ProductionRecipe } from "./production-core";
@@ -29,6 +29,8 @@ export function inspectRead(read:Read,owners:Map<string,ProductionRecipe>,saved:
   if(!finished) return {state:"reading",reason:"Reading label"};
   if(!read.photoUri) return {state:"review",reason:"Sticker crop failed · check label"};
   const values=inferOcrValues(read.barcode,result.recipe,read.ocrText || "");
+  if(contradictsPrint([read.smartText,read.ocrText].join("\n"),values.weight,values.unit,values.printed))
+    return {state:"review",reason:"Check printed values"};
   if(values.matched && values.weight && values.unit && values.printed && !values.reason)
     return {state:"verified",reason:"Verified"};
   return {state:"review",reason:"Check price or weight"};
