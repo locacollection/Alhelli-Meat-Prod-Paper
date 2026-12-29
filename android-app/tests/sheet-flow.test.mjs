@@ -40,7 +40,7 @@ const stubs={
 };
 const hooks=registerHooks({resolve(spec,ctx,next){
   if(stubs[spec]) return {shortCircuit:true,url:"data:text/javascript,"+encodeURIComponent(stubs[spec])};
-  return next(["./sheet-vision","./native-sticker-fields","./vision-photo","./sticker-fields","./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
+  return next(["./label-crop","./sheet-vision","./native-sticker-fields","./vision-photo","./sticker-fields","./smart-scan","./sheet-rotation-cache","./barcode-learning-core","./production-core","./production-batch"].includes(spec)?spec+".ts":spec,ctx);
 }});
 const {scanAndCropSheetLabels,recoveryWindows,retryAt,rescanLabel,completeStickerCoverage,stickerCheckSizes,stickerCandidates}=await import("../lib/barcode-sheet.ts");
 const {verifiedReading}=await import("../lib/production-core.ts");
