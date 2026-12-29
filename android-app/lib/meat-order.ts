@@ -50,8 +50,42 @@ export const orderFields=fieldsFor(orderProducts);
 export type OrderValues=Record<string,string>;
 export type DailyOrder={date:string;updatedAt:number;values:OrderValues;products:readonly OrderProduct[]};
 export type OrderBook=Record<string,DailyOrder>;
-export type OrderData={version:2;products:readonly OrderProduct[];book:OrderBook};
-export function blankOrderData():OrderData{return {version:2,products:orderProducts,book:{}};}
+export type OrderFormat={header:string;product:string;cuts:string};
+export const defaultOrderFormat:OrderFormat={
+  header:"*MEAT.ORDER.SEEF.ARAD*\n*Date:* {date}",
+  product:"*{product}*\nReceived: {received}\nDisplay balance: {display}\nStore balance: {store}\n*Order:* {order}",
+  cuts:"Leg: {leg} · Shoulder: {shoulder}"
+};
+export type OrderData={version:2;products:readonly OrderProduct[];book:OrderBook;format:OrderFormat};
+export function blankOrderData():OrderData{return {version:2,products:orderProducts,book:{},format:{...defaultOrderFormat}};}
+
+// Keep automatically generated values in the format. The user can freely
+// change wording, line breaks, order and WhatsApp styling around these tokens.
+const templates=[
+  {key:"header",title:"Header",tokens:["date"],max:400},
+  {key:"product",title:"Product block",tokens:["product","received","display","store","order"],max:1000},
+  {key:"cuts",title:"Leg and shoulder",tokens:["leg","shoulder"],max:300}
+] as const;
+export function validateOrderFormat(format:OrderFormat):OrderFormat{
+  const clean={} as OrderFormat;
+  for(const {key,title,tokens,max} of templates){
+    const value=format?.[key];
+    if(typeof value!=="string" || !value.trim() || value.length>max)throw Error(title+" must contain text (up to "+max+" characters).");
+    const seen=new Set<string>();
+    const remainder=value.replace(/\{([a-z]+)\}/g,(_,token:string)=>{
+      if(!(tokens as readonly string[]).includes(token))throw Error(title+": unknown field {"+token+"}.");
+      seen.add(token);return "";
+    });
+    if(/[{}]/.test(remainder))throw Error(title+": check the field placeholders.");
+    const missing=tokens.filter(t=>!seen.has(t));
+    if(missing.length)throw Error(title+": include "+missing.map(t=>"{"+t+"}").join(", ")+".");
+    clean[key]=value;
+  }
+  return clean;
+}
+function renderFormat(template:string,parts:Record<string,string>){
+  return template.replace(/\{([a-z]+)\}/g,(_,key:string)=>parts[key]);
+}
 
 // Fixed UTC+03:00 for Bahrain, regardless of device timezone.
 export function bahrainDate(now:Date|number=new Date()){
@@ -101,19 +135,23 @@ export function orderStatus(values:OrderValues,products:readonly OrderProduct[]=
   }
   return {invalid,completed,ordered,filled,total,ready:!invalid.length};
 }
-export function buildOrderMessage(date:string,values:OrderValues,products:readonly OrderProduct[]=orderProducts){
+export function buildOrderMessage(date:string,values:OrderValues,products:readonly OrderProduct[]=orderProducts,format:OrderFormat=defaultOrderFormat){
   if(!orderStatus(values,products).ready)throw Error("Correct invalid quantities first.");
+  const template=validateOrderFormat(format);
   const rows=products.map(p=>{
     const formatted=(f:OrderField)=>formatOrderQuantity(values[fieldKey(p.id,f.id)],f.unit);
     const field=(id:string)=>formatted(p.fields.find(f=>f.id===id)!);
-    const text=["*"+p.code+" — "+p.name+"*","Received: "+field("received"),
-      "Display balance: "+field("display"),"Store balance: "+field("store")];
-    if(p.fields.some(f=>f.id==="leg")){
-      text.push("*Order:* Leg: "+field("leg")+" · Shoulder: "+field("shoulder"));
-    }else text.push("*Order:* "+field("order"));
-    return text.join("\n");
+    const order=p.fields.some(f=>f.id==="leg")?
+      renderFormat(template.cuts,{leg:field("leg"),shoulder:field("shoulder")}):field("order");
+    // Codes identify products in-app only, never in an exported template.
+    return renderFormat(template.product,{product:p.name,received:field("received"),display:field("display"),store:field("store"),order});
   });
-  return ["*MEAT.ORDER.SEEF.ARAD*\n*Date:* "+displayOrderDate(date),...rows].join("\n\n");
+  return [renderFormat(template.header,{date:displayOrderDate(date)}),...rows].join("\n\n");
+}
+export function shareOrderText(generated:string,edited:string|null){
+  const message=edited??generated;
+  if(!message.trim())throw Error("Enter a message to share.");
+  return message;
 }
 export function previousOrder(book:OrderBook,today:string){
   return Object.values(book).filter(entry=>entry.date<today)
@@ -141,7 +179,7 @@ export function replaceOrderCatalog(data:OrderData,date:string,products:readonly
   if(!products.length)throw Error("Keep at least one order product.");
   const entry=data.book[date];
   const book=entry?saveOrderValues(data.book,date,compatibleValues(entry.values,entry.products,products),products):data.book;
-  return {version:2,products,book};
+  return {...data,products,book};
 }
 function readCatalogue(raw:unknown):readonly OrderProduct[]{
   if(!Array.isArray(raw) || !raw.length)throw Error("Invalid order product list");
@@ -185,9 +223,10 @@ export function readOrderData(raw:string|null):OrderData{
   if(raw===null)return blankOrderData();
   const data=JSON.parse(raw);
   if(!data || typeof data!=="object" || Array.isArray(data))throw Error("Invalid orders");
-  if(data.version===2)return {version:2,products:readCatalogue(data.products),book:readBook(data.book,false)};
+  if(data.version===2)return {version:2,products:readCatalogue(data.products),book:readBook(data.book,false),
+    format:data.format===undefined?{...defaultOrderFormat}:validateOrderFormat(data.format)};
   if("version" in data)throw Error("Unsupported order format");
-  return {version:2,products:orderProducts,book:readBook(data,true)};
+  return {version:2,products:orderProducts,book:readBook(data,true),format:{...defaultOrderFormat}};
 }
 export function whatsappOrderUrl(message:string){
   return "whatsapp://send?text="+encodeURIComponent(message);

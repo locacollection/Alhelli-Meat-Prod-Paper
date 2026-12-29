@@ -5,9 +5,10 @@ import {Ionicons} from "@expo/vector-icons";
 import {SafeAreaProvider,SafeAreaView,useSafeAreaInsets} from "react-native-safe-area-context";
 import {screenStyles,useAppearance} from "../../providers/appearance";
 import {OrderProductEditor} from "../../components/OrderProductEditor";
+import {OrderFormatEditor,OrderMessageText} from "../../components/OrderFormatEditor";
 import {bahrainDate,blankOrderData,buildOrderMessage,cleanOrderInput,compatibleValues,displayOrderDate,fieldKey,fieldsFor,
-  orderStatus,previousOrder,putOrderProduct,quantity,replaceOrderCatalog,saveOrderValues,whatsappOrderUrl,
-  type DailyOrder,type OrderData,type OrderProduct,type OrderValues} from "../../lib/meat-order";
+  orderStatus,previousOrder,putOrderProduct,quantity,replaceOrderCatalog,saveOrderValues,shareOrderText,whatsappOrderUrl,
+  type DailyOrder,type OrderData,type OrderFormat,type OrderProduct,type OrderValues} from "../../lib/meat-order";
 import {loadOrders,storeOrders} from "../../lib/order-storage";
 
 const empty:OrderValues={};
@@ -25,6 +26,9 @@ export default function OrdersScreen(){
   const [catalogue,setCatalogue]=useState(false);
   const [editing,setEditing]=useState<OrderProduct|null|undefined>(undefined);
   const [preview,setPreview]=useState<DailyOrder|null>(null);
+  const [formatting,setFormatting]=useState(false);
+  const [manualMessage,setManualMessage]=useState<string|null>(null);
+  const [messageDraft,setMessageDraft]=useState<string|null>(null);
   const [sharing,setSharing]=useState(false);
   const pending=useRef<Promise<void>>(Promise.resolve());
   const revision=useRef(0);
@@ -34,6 +38,8 @@ export default function OrdersScreen(){
   const values=book[today]?.values??empty;
   const status=orderStatus(values,products);
   const previous=previousOrder(book,today);
+  const generated=preview?buildOrderMessage(preview.date,preview.values,preview.products,data.format):"";
+  const message=manualMessage??generated;
 
   const refreshDay=useCallback(()=>setToday(bahrainDate()),[]);
   useFocusEffect(useCallback(()=>{
@@ -42,7 +48,7 @@ export default function OrdersScreen(){
     const foreground=AppState.addEventListener("change",state=>{if(state==="active")refreshDay();});
     return ()=>{clearInterval(timer);foreground.remove();};
   },[refreshDay]));
-  useEffect(()=>{setAttempted(false);setPreview(null);},[today]);
+  useEffect(()=>{setAttempted(false);setPreview(null);setManualMessage(null);setMessageDraft(null);},[today]);
   async function load(){
     setLoading(true);setLoadError(false);
     try{const stored=await loadOrders();dataRef.current=stored;setData(stored);}
@@ -117,6 +123,21 @@ export default function OrdersScreen(){
       {text:"Cancel",style:"cancel"},{text:"Clear",style:"destructive",onPress:()=>{update({});setAttempted(false);}}
     ]);
   }
+  function saveFormat(format:OrderFormat){
+    persist({...dataRef.current,format});
+    setFormatting(false);
+  }
+  function showPreview(entry:DailyOrder){
+    setManualMessage(null);setMessageDraft(null);setPreview(entry);
+  }
+  function closePreview(){
+    setPreview(null);setManualMessage(null);setMessageDraft(null);
+  }
+  function finishMessageEdit(){
+    if(messageDraft===null)return;
+    if(!messageDraft.trim()){Alert.alert("Empty message","Enter the order text or cancel editing.");return;}
+    Keyboard.dismiss();setManualMessage(messageDraft===generated?null:messageDraft);setMessageDraft(null);
+  }
   function openPreview(){
     Keyboard.dismiss();
     if(bahrainDate()!==today){refreshDay();return;}
@@ -132,14 +153,14 @@ export default function OrdersScreen(){
     }
     const updated=saveOrderValues(current.book,today,draft,current.products);
     persist({...current,book:updated});
-    setPreview(updated[today]);
+    showPreview(updated[today]);
   }
   async function share(entry:DailyOrder){
-    if(sharing)return;
-    if(entry.date===today && bahrainDate()!==today){setPreview(null);refreshDay();Alert.alert("Date changed","Please review today's new order.");return;}
+    if(sharing || messageDraft!==null)return;
+    if(entry.date===today && bahrainDate()!==today){closePreview();refreshDay();Alert.alert("Date changed","Please review today's new order.");return;}
     setSharing(true);
     try{
-      const message=buildOrderMessage(entry.date,entry.values,entry.products);
+      const message=shareOrderText(buildOrderMessage(entry.date,entry.values,entry.products,dataRef.current.format),manualMessage);
       // Wait for the current local draft to be saved before leaving the app.
       await pending.current;
       try{
@@ -147,7 +168,7 @@ export default function OrdersScreen(){
       }catch{
         await Share.share({message,title:"Meat order · Seef Arad"},{dialogTitle:"Share meat order to WhatsApp"});
       }
-      setPreview(null);
+      closePreview();
     }catch{
       Alert.alert("Could not share order","Check that the order is saved and WhatsApp is available, then try again.");
     }finally{setSharing(false);}
@@ -178,6 +199,9 @@ export default function OrdersScreen(){
         <View style={s.toolbar}>
           {previous && <Pressable style={s.smallButton} onPress={usePrevious}><Ionicons name="copy-outline" size={15} color={colors.brand}/><Text style={s.link}>Use previous</Text></Pressable>}
           <Pressable style={s.smallButton} onPress={()=>{Keyboard.dismiss();setEditing(undefined);setCatalogue(true);}}><Ionicons name="pricetags-outline" size={17} color={colors.brand}/><Text style={s.link}>Order products</Text></Pressable>
+          <Pressable style={s.smallButton} onPress={()=>{Keyboard.dismiss();setFormatting(true);}} accessibilityLabel="Edit export format">
+            <Ionicons name="document-text-outline" size={17} color={colors.brand}/><Text style={s.link}>Format</Text>
+          </Pressable>
           <Pressable style={s.smallButton} onPress={reset} accessibilityLabel="Clear today's order"><Ionicons name="refresh-outline" color={colors.danger} size={17}/><Text style={[s.link,{color:colors.danger}]}>Clear</Text></Pressable>
         </View>
         <Text style={s.subtitle}>Blank quantities = No</Text>
@@ -224,6 +248,12 @@ export default function OrdersScreen(){
         </Pressable>
       </View>
     </>}
+    <Modal visible={formatting} animationType="slide" onRequestClose={()=>setFormatting(false)}>
+      <SafeAreaProvider><SafeAreaView style={s.page}>
+        <View style={s.modalHeader}><Text style={s.title}>Export format</Text><Pressable style={s.close} onPress={()=>setFormatting(false)} accessibilityLabel="Close format editor"><Ionicons name="close" size={25} color={colors.ink}/></Pressable></View>
+        {formatting&&<OrderFormatEditor format={data.format} products={products} date={today} save={saveFormat} cancel={()=>setFormatting(false)}/>}
+      </SafeAreaView></SafeAreaProvider>
+    </Modal>
     <Modal visible={catalogue} animationType="slide" onRequestClose={closeCatalogue}>
       <SafeAreaProvider><SafeAreaView style={s.page}>
         <View style={s.modalHeader}>
@@ -264,8 +294,8 @@ export default function OrdersScreen(){
             const state=orderStatus(entry.values,entry.products);
             return <Pressable key={entry.date} style={s.historyRow} onPress={()=>{
               setHistory(false);
-              if(entry.date===today){if(state.ready)setPreview(entry);return;}
-              if(state.ready)setPreview(entry);else Alert.alert("Incomplete order","This order was saved with invalid quantities.");
+              if(entry.date===today){if(state.ready)showPreview(entry);return;}
+              if(state.ready)showPreview(entry);else Alert.alert("Incomplete order","This order was saved with invalid quantities.");
             }}>
               <View style={s.headerIcon}><Ionicons name="calendar-outline" size={20} color={colors.green}/></View>
               <View style={{flex:1}}><Text style={s.productName}>{displayOrderDate(entry.date)}{entry.date===today?" · Today":""}</Text>
@@ -276,22 +306,48 @@ export default function OrdersScreen(){
         </ScrollView>
       </SafeAreaView></SafeAreaProvider>
     </Modal>
-    <Modal visible={!!preview&&!history} animationType="slide" onRequestClose={()=>{if(!sharing)setPreview(null);}}>
+    <Modal visible={!!preview&&!history} animationType="slide" onRequestClose={()=>{if(!sharing){if(messageDraft!==null)setMessageDraft(null);else closePreview();}}}>
       <SafeAreaProvider><SafeAreaView style={s.page}>
-        <View style={s.modalHeader}><Text style={s.title}>WhatsApp order</Text><Pressable style={s.close} onPress={()=>setPreview(null)} disabled={sharing} accessibilityLabel="Close preview"><Ionicons name="close" size={25} color={colors.ink}/></Pressable></View>
-        <ScrollView contentContainerStyle={s.content}>
-          {preview && <>
-            <View style={s.notice}><Ionicons name="logo-whatsapp" size={20} color={colors.green}/><Text style={[s.subtitle,{flex:1}]}>Choose the Seef Arad group in WhatsApp, then tap Send.</Text></View>
-            <View style={s.message}><Text selectable style={s.messageText}>{buildOrderMessage(preview.date,preview.values,preview.products).split("*").map((part,i)=><Text key={i} style={i%2?{fontWeight:"800"}:undefined}>{part}</Text>)}</Text></View>
-            {preview.date!==today && <Text style={s.error}>Archived order · {displayOrderDate(preview.date)}</Text>}
-          </>}
-        </ScrollView>
-        <View style={s.footer}>
-          <Pressable disabled={sharing||!preview} onPress={()=>{if(preview)void share(preview);}} style={[s.primary,sharing&&{opacity:.6}]}>
-            {sharing?<ActivityIndicator color="white"/>:<Ionicons name="logo-whatsapp" size={23} color="white"/>}
-            <Text style={s.primaryText}>{sharing?"Opening…":"Share to WhatsApp"}</Text>
-          </Pressable>
+        <View style={s.modalHeader}>
+          <Text style={[s.title,{flex:1}]}>{messageDraft!==null?"Edit message":"WhatsApp order"}</Text>
+          <Pressable style={s.close} onPress={()=>{if(messageDraft!==null)setMessageDraft(null);else closePreview();}} disabled={sharing} accessibilityLabel="Close preview"><Ionicons name="close" size={25} color={colors.ink}/></Pressable>
         </View>
+        {messageDraft!==null ? <>
+          <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+            <Text style={s.subtitle}>Changes apply to this message only. The saved quantities and reusable format stay unchanged.</Text>
+            <TextInput multiline value={messageDraft} onChangeText={setMessageDraft} accessibilityLabel="Edit WhatsApp message"
+              autoCapitalize="none" autoCorrect={false} textAlignVertical="top" style={s.messageEditor}/>
+          </ScrollView>
+          <View style={s.footer}>
+            <View style={s.toolbar}>
+              <Pressable style={[s.smallButton,{flex:1}]} onPress={()=>setMessageDraft(null)}><Text style={s.link}>Cancel</Text></Pressable>
+              <Pressable style={[s.primary,{flex:1,minHeight:44}]} onPress={finishMessageEdit}><Ionicons name="checkmark" color="white" size={19}/><Text style={s.primaryText}>Done</Text></Pressable>
+            </View>
+          </View>
+        </> : <>
+          <ScrollView contentContainerStyle={s.content}>
+            {preview && <>
+              <View style={s.notice}><Ionicons name="logo-whatsapp" size={20} color={colors.green}/><Text style={[s.subtitle,{flex:1}]}>Choose the Seef Arad group in WhatsApp, then tap Send.</Text></View>
+              <View style={s.toolbar}>
+                <Pressable disabled={sharing} style={s.smallButton} onPress={()=>setMessageDraft(message)}>
+                  <Ionicons name="pencil-outline" color={colors.brand} size={17}/><Text style={s.link}>Edit text</Text>
+                </Pressable>
+                {manualMessage!==null&&<Pressable disabled={sharing} style={s.smallButton} onPress={()=>setManualMessage(null)}>
+                  <Ionicons name="refresh-outline" color={colors.brand} size={17}/><Text style={s.link}>Reset text</Text>
+                </Pressable>}
+              </View>
+              <View style={s.message}><OrderMessageText selectable style={s.messageText} message={message}/></View>
+              {preview.date!==today && <Text style={s.error}>Archived order · {displayOrderDate(preview.date)}</Text>}
+              {manualMessage!==null&&<Text style={s.subtitle}>Edited for this share only</Text>}
+            </>}
+          </ScrollView>
+          <View style={s.footer}>
+            <Pressable disabled={sharing||!preview||!message.trim()} onPress={()=>{if(preview)void share(preview);}} style={[s.primary,sharing&&{opacity:.6}]}>
+              {sharing?<ActivityIndicator color="white"/>:<Ionicons name="logo-whatsapp" size={23} color="white"/>}
+              <Text style={s.primaryText}>{sharing?"Opening…":"Share to WhatsApp"}</Text>
+            </Pressable>
+          </View>
+        </>}
       </SafeAreaView></SafeAreaProvider>
     </Modal>
   </View>;
@@ -337,6 +393,7 @@ const styles=screenStyles(({colors,radius})=>StyleSheet.create({
   notice:{flexDirection:"row",alignItems:"center",gap:8,padding:10,backgroundColor:colors.greenSoft,borderRadius:radius.md},
   message:{borderWidth:1,borderColor:colors.line,borderRadius:radius.lg,backgroundColor:colors.surface,padding:14},
   messageText:{fontSize:14,lineHeight:21,color:colors.ink},
+  messageEditor:{minHeight:380,backgroundColor:colors.surface,borderColor:colors.line,borderWidth:1,borderRadius:radius.md,color:colors.ink,fontSize:14,lineHeight:21,padding:12},
   catalogueIcon:{width:38,height:44,alignItems:"center",justifyContent:"center"},
   historyRow:{flexDirection:"row",alignItems:"center",padding:12,gap:10,borderColor:colors.line,borderWidth:1,borderRadius:radius.md,backgroundColor:colors.surface}
 }));

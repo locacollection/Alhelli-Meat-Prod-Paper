@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {bahrainDate,blankOrderData,buildOrderMessage,cleanOrderInput,compatibleValues,displayOrderDate,fieldKey,
+import {bahrainDate,blankOrderData,buildOrderMessage,defaultOrderFormat,cleanOrderInput,compatibleValues,displayOrderDate,fieldKey,
  formatOrderQuantity,makeOrderProduct,orderFields,orderProducts,orderStatus,previousOrder,productConfig,putOrderProduct,
- quantity,readOrderData,replaceOrderCatalog,saveOrderValues,validOrderDate,whatsappOrderUrl} from "../lib/meat-order.ts";
+ quantity,readOrderData,replaceOrderCatalog,saveOrderValues,shareOrderText,validateOrderFormat,validOrderDate,whatsappOrderUrl} from "../lib/meat-order.ts";
 
 const k=fieldKey;
 const sample={
@@ -20,47 +20,49 @@ test("daily date follows Bahrain midnight regardless of host timezone",()=>{
   assert.equal(validOrderDate("2026-02-29"),false);
   assert.equal(validOrderDate("2028-02-29"),true);
 });
-test("six requested product codes, tidy WhatsApp formatting, blank No values and both beef cuts",()=>{
+test("six saved product codes stay in the catalogue, while default exports contain only names and quantities",()=>{
   assert.deepEqual(orderProducts.map(p=>p.code),["7187","6773","6777","5060","5876","5088"]);
   assert.deepEqual(orderStatus(sample),{invalid:[],completed:6,ordered:2,filled:9,total:26,ready:true});
   assert.equal(buildOrderMessage("2026-12-28",sample),`*MEAT.ORDER.SEEF.ARAD*
 *Date:* 28/12/2026
 
-*7187 — KENYA MUTTON*
+*KENYA MUTTON*
 Received: 10 pcs
 Display balance: 4 pcs
 Store balance: 13 pcs
 *Order:* No
 
-*6773 — AFRICAN DROPER LAMB*
+*AFRICAN DROPER LAMB*
 Received: No
 Display balance: No
 Store balance: No
 *Order:* No
 
-*6777 — PAKISTANI BEEF*
+*PAKISTANI BEEF*
 Received: 2 pcs
 Display balance: 55 kg
 Store balance: No
 *Order:* Leg: No · Shoulder: No
 
-*5060 — ARABIC MUTTON*
+*ARABIC MUTTON*
 Received: No
 Display balance: 4.500 kg
 Store balance: No
 *Order:* No
 
-*5876 — ARABIC VEAL BEEF*
+*ARABIC VEAL BEEF*
 Received: No
 Display balance: 11 kg
 Store balance: No
 *Order:* Leg: 1 pc · Shoulder: No
 
-*5088 — ARABIC VEAL LIVER*
+*ARABIC VEAL LIVER*
 Received: No
 Display balance: No
 Store balance: No
 *Order:* 5 kg`);
+  const exported=buildOrderMessage("2026-12-28",sample);
+  for(const p of orderProducts)assert.ok(!exported.includes(p.code));
   assert.match(buildOrderMessage("2026-12-29",{...sample,"arabic-veal:shoulder":"2"}),/\*Order:\* Leg: 1 pc · Shoulder: 2 pcs/);
 });
 test("entire untouched order shares as No without falsely counting edited fields",()=>{
@@ -97,7 +99,7 @@ test("custom product code, name, independent units and order type generate corre
   assert.equal(product.name,"FRESH CHICKEN");
   assert.deepEqual(product.fields.map(f=>f.unit),["kg","pcs","kg","kg"]);
   assert.match(buildOrderMessage("2026-12-29",{"custom-1:received":"2.5","custom-1:display":"3","custom-1:order":"1.125"},products),
-    /\*01234 — FRESH CHICKEN\*\nReceived: 2.500 kg\nDisplay balance: 3 pcs\nStore balance: No\n\*Order:\* 1.125 kg/);
+    /\*FRESH CHICKEN\*\nReceived: 2.500 kg\nDisplay balance: 3 pcs\nStore balance: No\n\*Order:\* 1.125 kg/);
   const cuts=makeOrderProduct("custom-cuts",{...customConfig,code:"1111",orderType:"cuts"});
   assert.deepEqual(cuts.fields.filter(f=>f.order).map(f=>[f.id,f.unit]),[["leg","pcs"],["shoulder","pcs"]]);
   assert.throws(()=>putOrderProduct(products,makeOrderProduct("another",{...customConfig,code:"7187"})),/already exists/);
@@ -110,7 +112,7 @@ test("V1 orders migrate all original values and codes, including blank new shoul
   assert.equal(data.version,2);
   const entry=data.book["2026-12-28"];
   assert.deepEqual(entry.values,legacy["2026-12-28"].values);
-  assert.match(buildOrderMessage(entry.date,entry.values,entry.products),/\*5876 — ARABIC VEAL BEEF\*[\s\S]*Leg: 1 pc · Shoulder: No/);
+  assert.match(buildOrderMessage(entry.date,entry.values,entry.products),/\*ARABIC VEAL BEEF\*[\s\S]*Leg: 1 pc · Shoulder: No/);
   assert.match(buildOrderMessage(entry.date,entry.values,entry.products),/Store balance: 3.750 kg/);
   assert.deepEqual(readOrderData(JSON.stringify(data)),data);
   assert.deepEqual(readOrderData(null),blankOrderData());
@@ -157,4 +159,44 @@ test("WhatsApp deep link carries bold markers and full encoded message",()=>{
   assert.equal(url.host,"send");
   assert.equal(url.searchParams.get("text"),text);
   assert.equal(new Set(orderFields.map(f=>f.key)).size,orderFields.length);
+});
+
+ test("custom reusable format controls header, wording, field order, line breaks and split order style without codes",()=>{
+  const format={
+    header:"MEAT DAILY ORDER | {date}",
+    product:"*{product}*\nRequested: {order}\nStore: {store}\nReceived: {received}\nDisplay: {display}\n────────",
+    cuts:"Shoulder {shoulder} / Leg {leg}"
+  };
+  const out=buildOrderMessage("2026-12-29",sample,orderProducts,format);
+  assert.match(out,/^MEAT DAILY ORDER \| 29\/12\/2026\n\n\*KENYA MUTTON\*\nRequested: No\nStore: 13 pcs\nReceived: 10 pcs\nDisplay: 4 pcs\n────────/);
+  assert.match(out,/\*ARABIC VEAL BEEF\*\nRequested: Shoulder No \/ Leg 1 pc/);
+  for(const p of orderProducts)assert.ok(!out.includes(p.code));
+  assert.ok(!out.includes("{date}"));
+  assert.deepEqual(validateOrderFormat(format),format);
+});
+test("template validation rejects unknown placeholders, product-code placeholders and lost dynamic quantities",()=>{
+  assert.throws(()=>validateOrderFormat({...defaultOrderFormat,header:"MEAT ORDER"}),/include/);
+  assert.throws(()=>validateOrderFormat({...defaultOrderFormat,product:defaultOrderFormat.product+" {code}"}),/unknown field/);
+  assert.throws(()=>validateOrderFormat({...defaultOrderFormat,product:defaultOrderFormat.product.replace("{order}","")}),/include/);
+  assert.throws(()=>validateOrderFormat({...defaultOrderFormat,cuts:"Leg {leg}"}),/shoulder/);
+  assert.throws(()=>validateOrderFormat({...defaultOrderFormat,header:"{date}}"}),/placeholders/);
+});
+test("saved format survives reload, previous v2 data migrates to code-free default, and catalogue editing preserves the format",()=>{
+  const original=blankOrderData();
+  const {format:_unused,...v2Before}=original;
+  const migrated=readOrderData(JSON.stringify(v2Before));
+  assert.deepEqual(migrated.format,defaultOrderFormat);
+  const format={...defaultOrderFormat,header:"SEEF ARAD\n{date}"};
+  const data=readOrderData(JSON.stringify({...original,format}));
+  assert.deepEqual(data.format,format);
+  const custom=makeOrderProduct("custom-1",customConfig);
+  assert.deepEqual(replaceOrderCatalog(data,"2026-12-29",putOrderProduct(data.products,custom)).format,format);
+});
+test("one-time manual editing sends the exact edited text, reset uses generated text, empty edits cannot send",()=>{
+  const generated=buildOrderMessage("2026-12-29",sample);
+  const edited=generated.replace("Received: 10 pcs","Received: 10 pieces")+"\nThank you";
+  assert.equal(shareOrderText(generated,edited),edited);
+  assert.equal(shareOrderText(generated,null),generated);
+  assert.throws(()=>shareOrderText(generated,"  "),/Enter a message/);
+  assert.equal(new URL(whatsappOrderUrl(shareOrderText(generated,edited))).searchParams.get("text"),edited);
 });
