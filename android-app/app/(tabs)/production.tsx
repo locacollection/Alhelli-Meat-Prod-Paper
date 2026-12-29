@@ -107,6 +107,7 @@ function BatchWorkspace() {
   const [recipes, setRecipes] = useState<ProductionRecipe[]>([]);
   const [reviewNotes, setReviewNotes] = useState<string[]>([]);
   const [ratesOpen, setRatesOpen] = useState(false);
+  const shift=mode==="shift";
   const [grnOpen, setGrnOpen] = useState(false);
   const [grnSearch, setGrnSearch] = useState("");
   const [grnCodes, setGrnCodes] = useState<string[]>([]);
@@ -1174,6 +1175,16 @@ function BatchWorkspace() {
 
         {session && (
           <>
+            {shift&&productionStep==="recipe"&&<View style={{backgroundColor:colors.ink,padding:16,borderRadius:22,gap:14,marginBottom:12}}>
+              <Text style={{color:"#D5FC73",fontSize:11,letterSpacing:1.5,fontWeight:"900"}}>BUILD A BATCH</Text>
+              <View style={{flexDirection:"row",gap:8}}>{["Recipes","GRN only"].map((value,i)=><Pressable key={value} onPress={()=>setGrnOpen(i===1)} accessibilityRole="tab" accessibilityState={{selected:grnOpen===(i===1)}} style={{flex:1,padding:12,borderRadius:14,backgroundColor:grnOpen===(i===1)?"#D5FC73":"#2B385B"}}>
+                <Text style={{color:grnOpen===(i===1)?colors.ink:"white",fontWeight:"800"}}>{value} · {i?grnCodes.length:selectedIds.length}</Text>
+              </Pressable>)}</View>
+              <View style={styles.navRow}>
+               <Pressable onPress={()=>router.push("/recipe-manager")} hitSlop={9}><Text style={{color:"white",fontWeight:"700"}}>Manage recipes ↗</Text></Pressable>
+               <Pressable onPress={()=>router.push("/production-history")} hitSlop={9}><Text style={{color:"white",fontWeight:"700"}}>Saved papers ↗</Text></Pressable>
+              </View>
+            </View>}
             {productionStep!=="work" && drafts.length>0 && <View style={styles.panel}>
               <Text style={styles.sectionTitle}>On this device · {drafts.length} drafts</Text>
               {drafts.map(item=><View key={item.id} style={styles.navRow}>
@@ -1214,7 +1225,7 @@ function BatchWorkspace() {
                   }} style={styles.backStep}><Ionicons name="arrow-back" size={18} color={colors.green} /><Text style={styles.historyButtonText}>Back</Text></Pressable>
                   <Text style={styles.historyButtonText}>{chosen.length} {chosen.length === 1 ? "paper" : "papers"} selected</Text>
                 </View>
-                {loaded && <View style={styles.setupBox}>
+                {loaded && (!shift||grnOpen) && <View style={styles.setupBox}>
                   <Pressable style={styles.navRow} onPress={() => setGrnOpen(open => !open)} accessibilityRole="button" accessibilityState={{expanded:grnOpen}}>
                     <Ionicons name="list-outline" size={20} color={colors.green}/>
                     <Text style={[styles.recipeName,styles.headingCopy]}>GRN products only</Text>
@@ -1259,6 +1270,7 @@ function BatchWorkspace() {
                 </Pressable>}
                 {!!conflicts.length && <Text style={styles.errorText}>PLU {conflicts.join(", ")} is selected twice. Keep each PLU on one paper.</Text>}
                 {loaded && selectedRecipes.length !== selectedIds.length && <Pressable onPress={() => setSelectedIds(selectedRecipes.map(r => r.id))}><Text style={styles.errorText}>Remove unavailable recipe selections</Text></Pressable>}
+                {(!shift||!grnOpen)&&<>
                 {loaded && recipes.length > 0 && <Text style={[styles.groupLabel,{marginBottom:10}]}>RECIPES</Text>}
                 {loading ? <ActivityIndicator color={colors.green} /> : recipes.length ? (
                   <View style={styles.recipeList}>
@@ -1271,7 +1283,7 @@ function BatchWorkspace() {
                       const products = recipe.outputs.map(product => product.code);
                       return <Pressable key={recipe.id} accessibilityRole="checkbox" accessibilityState={{checked}}
                         onPress={() => setSelectedIds(ids => ids.includes(recipe.id) ? ids.filter(id => id !== recipe.id) : [...ids, recipe.id])}
-                        style={[styles.menuRow, checked && styles.picked]}>
+                        style={[styles.menuRow,shift&&{borderRadius:16,borderLeftWidth:5,borderLeftColor:checked?colors.brand:colors.line},checked && styles.picked]}>
                         <Ionicons name={pulse ? (checked ? "checkmark-circle" : "ellipse-outline") : (checked ? "checkbox" : "square-outline")} size={24} color={checked ? colors.green : colors.muted}/>
                         <View style={styles.headingCopy}>
                           <Text style={styles.recipeName}>{recipe.name}</Text>
@@ -1287,7 +1299,7 @@ function BatchWorkspace() {
                       <Ionicons name="add" size={18} color="#fff" /><Text style={styles.primaryText}>Create a recipe</Text>
                     </Pressable>
                   </View>
-                )}
+                )}</>}
               </View>
             )}
             {loaded && productionStep !== "work" && reviewNotes.length > 0 && (
@@ -1358,14 +1370,20 @@ function BatchWorkspace() {
                   ))}
                   </>}
                 </View>}
-                <View style={styles.workflowRail}>
+                {shift?<View style={{padding:14,borderRadius:20,backgroundColor:colors.ink,gap:12,marginVertical:10}}>
+                  <View style={styles.navRow}><Text style={{color:"white",fontWeight:"800",fontSize:16,flex:1}}>{selectedRecipe.name}</Text><Text style={{color:"#D5FC73",fontWeight:"700"}}>{entries.length} labels</Text></View>
+                  <View style={{flexDirection:"row",gap:6}}>{steps.map((step,i)=><Pressable key={step.key} accessibilityRole="tab" accessibilityState={{selected:workStage===step.key}} disabled={!!savedPaperId&&step.key!=="summary"} onPress={()=>setWorkStage(step.key)} style={{flex:1,alignItems:"center",gap:6,paddingVertical:8,borderRadius:12,backgroundColor:step.key===workStage?"#D5FC73":"#293657"}}>
+                    <Ionicons name={i===0?"scan-outline":i===1?"search":i===2?"create-outline":"receipt-outline"} size={19} color={step.key===workStage?colors.ink:"white"}/>
+                    <Text style={{color:step.key===workStage?colors.ink:"white",fontWeight:"700",fontSize:11}}>{["Capture","Verify","Details","Paper"][i]}</Text>
+                  </Pressable>)}</View>
+                </View>:<View style={styles.workflowRail}>
                   {steps.map((step, index) => (
                     <Pressable key={step.key} accessibilityRole="tab" accessibilityState={{selected:workStage===step.key}} disabled={!!savedPaperId && step.key !== "summary"} onPress={() => setWorkStage(step.key)} style={[styles.workflowStep, workStage === step.key && styles.workflowStepActive, index < 3 && styles.workflowStepDivider]}>
                       <Text style={[styles.workflowNumber, workStage === step.key && styles.workflowTextActive]}>{step.number}</Text>
                       <Text style={[styles.workflowLabel, workStage === step.key && styles.workflowTextActive]}>{step.label}</Text>
                     </Pressable>
                   ))}
-                </View>
+                </View>}
 
                 {workStage === "details" && (
                 <View style={styles.panel}>

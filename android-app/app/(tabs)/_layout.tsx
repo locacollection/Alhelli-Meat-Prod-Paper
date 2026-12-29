@@ -13,8 +13,24 @@ const items = [
 ] as const;
 
 export default function TabLayout() {
-  const {colors,type,pulse}=useAppearance();
+  const {colors,type,pulse,mode}=useAppearance();
   const insets = useSafeAreaInsets();
+  if(mode==="shift"){
+    const links=[
+      ["index","Today","sunny-outline"],["orders","Orders","bag-handle-outline"],
+      ["production","Batch","scan-outline"],["insights","Insights","pulse-outline"],["tools","Library","layers-outline"]
+    ] as const;
+    return <Tabs backBehavior="history" screenOptions={{headerShown:false,tabBarHideOnKeyboard:true,
+      tabBarStyle:{height:68+insets.bottom,paddingTop:7,paddingBottom:insets.bottom+5,backgroundColor:"#131B35",borderTopWidth:0},
+      tabBarActiveTintColor:"#D5FC73",tabBarInactiveTintColor:"#BAC3DF",tabBarLabelStyle:{fontSize:11,fontWeight:"700"}}}>
+      {links.map(([name,title,icon])=><Tabs.Screen key={name} name={name} options={{title,
+        tabBarIcon:({color,focused})=><View style={{borderRadius:12,width:48,height:32,alignItems:"center",justifyContent:"center",backgroundColor:focused?"#334064":"transparent"}}>
+          <Ionicons name={icon} size={22} color={color}/>
+        </View>}}/>)}
+      <Tabs.Screen name="learning" options={{href:null}}/>
+      <Tabs.Screen name="settings" options={{href:null}}/>
+    </Tabs>;
+  }
   return (
     <Tabs
       screenOptions={{
@@ -52,6 +68,7 @@ export default function TabLayout() {
           }}
         />
       ))}
+      <Tabs.Screen name="insights" options={{href:null}}/>
       <Tabs.Screen name="settings" options={{ href: null }} />
     </Tabs>
   );

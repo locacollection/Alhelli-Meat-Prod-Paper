@@ -2,8 +2,13 @@ import {useAppearance} from "../providers/appearance";
 import { StyleSheet, Text, View, Image } from "react-native";
 type Props = { size?: "small" | "large"; inverted?: boolean };
 export function AlhelliSeal({ size = "small", inverted = false }: Props) {
-  const {pulse}=useAppearance();
+  const {pulse,mode}=useAppearance();
   const edge=size==="large"?56:42;
+  if(mode==="shift")return <View accessible={false} style={{width:edge,height:edge,backgroundColor:"#3544D7",borderRadius:edge*.31,alignItems:"center",justifyContent:"center"}}>
+    <View style={{flexDirection:"row",gap:edge*.06,transform:[{skewX:"-17deg"}]}}>
+      {[.27,.51,.38].map((h,i)=><View key={i} style={{height:edge*h,alignSelf:"flex-end",width:edge*.115,borderRadius:2,backgroundColor:i===1?"#D5FC73":"white"}}/>)}
+    </View>
+  </View>;
   if(pulse) return <Image source={require("../assets/icon.png")} accessible={false}
     style={{width:edge,height:edge,borderRadius:edge*0.28}}/>;
   return <View style={[styles.seal,size==="large"&&styles.large,inverted&&styles.inverted]}>

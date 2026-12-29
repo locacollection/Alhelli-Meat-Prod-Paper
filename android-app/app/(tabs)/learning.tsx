@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from "expo-router";
+import { router,useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { chickenItems, chickenSamples } from "../../lib/recipe-profiles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -784,6 +784,10 @@ export default function LearningScreen() {
         </Pressable>
       </View>
       <View style={styles.mastheadRule} />
+      {mode==="shift"&&<View style={{flexDirection:"row",gap:10,marginBottom:12,alignItems:"center"}}>
+        <Pressable onPress={()=>router.navigate("/(tabs)/tools")} style={{padding:12,backgroundColor:colors.blueSoft,borderRadius:12}}><Text style={styles.link}>‹ Library</Text></Pressable>
+        <Pressable onPress={()=>router.push("/recipe-manager")} style={{padding:12,backgroundColor:colors.blueSoft,borderRadius:12}}><Text style={styles.link}>Recipes ↗</Text></Pressable>
+      </View>}
 
       {!session?.user ? (
         <View style={styles.panel}>
@@ -814,19 +818,25 @@ export default function LearningScreen() {
                   <Ionicons name="arrow-back" size={18} color={colors.brand}/><Text style={styles.backToProfilesText}>Products</Text>
                 </Pressable>
               ) : !showCreate && <>
+                {mode==="shift"&&<View style={{backgroundColor:colors.ink,borderRadius:19,padding:16,marginBottom:12,flexDirection:"row"}}>
+                  {(["All","Verified","Training","GRN"] as const).map(key=>{
+                    const count=productGroups.filter(g=>key==="All"||(key==="GRN"?g.profiles.some(p=>p.grn_only):g.profiles.some(isProductionProfile)===(key==="Verified"))).length;
+                    return <Pressable key={key} onPress={()=>setFilter(key)} style={{flex:1,gap:5,alignItems:"center"}}><Text style={{color:filter===key?"#D5FC73":"white",fontSize:22,fontWeight:"800"}}>{count}</Text><Text style={{color:filter===key?"#D5FC73":"white",fontSize:11}}>{key}</Text></Pressable>;
+                  })}
+                </View>}
                 <View style={styles.searchBar}>
                   <Ionicons name="search" size={18} color={colors.muted}/>
                   <TextInput accessibilityLabel="Find product" value={search} onChangeText={setSearch} placeholder="Name or PLU" placeholderTextColor={colors.muted} autoCorrect={false} style={styles.searchText}/>
                   {!!search && <Pressable hitSlop={10} accessibilityLabel="Clear search" onPress={() => setSearch("")}><Ionicons name="close-circle" size={19} color={colors.green}/></Pressable>}
                 </View>
-                <View style={styles.filters}>
+                {mode!=="shift"&&<View style={styles.filters}>
                   {(["All","Verified","Training","GRN"] as const).map(key => (
                     <Pressable key={key} accessibilityRole="button" accessibilityState={{selected:key === filter}}
                       style={[styles.filter, key === filter && styles.filterOn]} onPress={() => setFilter(key)}>
                       <Text style={[styles.filterLabel,key === filter && {color:"#fff"}]}>{key}</Text>
                     </Pressable>
                   ))}
-                </View>
+                </View>}
                 {!visibleGroups.length && <Text style={styles.panelText}>No matching products</Text>}
               </>}
               {visibleGroups.map(group => {

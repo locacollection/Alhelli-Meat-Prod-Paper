@@ -5,6 +5,14 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ledger from "../theme";
 
 const themes = {
+  shift:{
+    pulse:true,
+    colors:{canvas:"#F1F3FA",surface:"#FFFFFF",ink:"#131B35",muted:"#53607C",line:"#D9DEEF",
+      brand:"#3544D7",blue:"#3141BF",blueSoft:"#E6EBFF",green:"#006E59",greenSoft:"#D9F7E8",
+      amber:"#925000",amberSoft:"#FFF0CE",danger:"#B62549",overlay:"rgba(12,17,44,.72)"},
+    spacing:ledger.spacing,radius:{sm:9,md:16,lg:24,pill:999},
+    type:{...ledger.type,display:"sans-serif-medium"}
+  },
   classic: {...ledger, pulse:false},
   pulse: {
     pulse:true,
@@ -21,7 +29,7 @@ const themes = {
 };
 type Mode = keyof typeof themes;
 type Design = typeof themes[Mode];
-const key = "alhelli.appearance.v1";
+const key = "alhelli.appearance.v2";
 const Context = createContext<(Design & {mode:Mode; busy:boolean; choose:(value:Mode)=>void}) | null>(null);
 
 export function AppearanceProvider({children}:PropsWithChildren) {
@@ -31,7 +39,7 @@ export function AppearanceProvider({children}:PropsWithChildren) {
     let alive=true;
     AsyncStorage.getItem(key).then(value=>{
       if(alive) setMode(readMode(value));
-    }).catch(()=>{if(alive) setMode("classic")});
+    }).catch(()=>{if(alive) setMode("shift")});
     return ()=>{alive=false};
   },[]);
   if(!mode) return null;

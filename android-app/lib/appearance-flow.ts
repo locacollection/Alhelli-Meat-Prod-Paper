@@ -13,5 +13,5 @@ export function recipeMatches(recipe:{name:string;issue?:{code:string}|null;outp
     || recipe.outputs.some(product=>product.code.includes(term));
 }
 export function readMode(value:string|null){
-  return value==="classic" ? "classic" : "pulse";
+  return value==="classic"||value==="pulse"?value:"shift";
 }

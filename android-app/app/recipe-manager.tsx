@@ -21,6 +21,11 @@ export default function RecipeManagerScreen() {
   const { session } = useAuth();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [lookup,setLookup]=useState("");
+  const [needsReview,setNeedsReview]=useState(false);
+  const library=useMemo(()=>recipes.map(recipe=>({recipe,ready:resolveRecipeProfiles(recipe,profiles)})),[recipes,profiles]);
+  const visible=library.filter(({recipe,ready})=>mode!=="shift"||((!needsReview||ready.errors.length>0)&&
+    [recipe.name,ready.issue?.item_code,...ready.outputs.map(o=>o.item_code)].join(" ").toLowerCase().includes(lookup.trim().toLowerCase())));
   const [query,setQuery] = useState("");
   const matchProduct = (product: Profile) => (product.item_code + " " + product.product_name).toLowerCase().includes(query.trim().toLowerCase());
   const [name, setName] = useState("");
@@ -135,10 +140,18 @@ export default function RecipeManagerScreen() {
                 <View><Text style={styles.panelTitle}>Saved recipes</Text></View>
                 <Pressable onPress={() => void load()} hitSlop={10}><Ionicons name="refresh" size={20} color={colors.green} /></Pressable>
               </View>
+              {mode==="shift"&&<>
+                <View style={{backgroundColor:colors.ink,borderRadius:18,flexDirection:"row",padding:9,gap:6}}>
+                  {[false,true].map(review=><Pressable key={String(review)} onPress={()=>setNeedsReview(review)} style={{flex:1,backgroundColor:review===needsReview?"#D5FC73":"transparent",padding:11,borderRadius:12}}>
+                    <Text style={{fontWeight:"800",color:review===needsReview?colors.ink:"white"}}>{review?"Review":"All recipes"} · {review?library.filter(x=>x.ready.errors.length).length:library.length}</Text>
+                  </Pressable>)}
+                </View>
+                <TextInput value={lookup} onChangeText={setLookup} placeholder="Recipe name or PLU" placeholderTextColor={colors.muted} style={styles.input}/>
+                {!!recipes.length&&!visible.length&&<Text style={styles.body}>No matching recipes</Text>}
+              </>}
               {recipes.length === 0 ? (
                 <View style={styles.emptyState}><Ionicons name="book-outline" size={34} color={colors.muted} /><Text style={styles.recipeName}>No recipes yet</Text></View>
-              ) : recipes.map(recipe => {
-                const ready = resolveRecipeProfiles(recipe, profiles);
+              ) : visible.map(({recipe,ready}) => {
                 return <Pressable key={recipe.id} onPress={() => chooseRecipe(recipe)} style={styles.recipeRow}>
                   <View style={styles.recipeIcon}><Ionicons name="restaurant-outline" size={18} color={colors.green} /></View>
                   <View style={{ flex: 1 }}><Text style={styles.recipeName}>{recipe.name}</Text><Text style={styles.small}>{ready.issue ? cleanProductName(ready.issue.product_name) : "Input needs review"} · {ready.outputs.length} verified output product{ready.outputs.length === 1 ? "" : "s"}</Text><Text style={[styles.small, { color: ready.errors.length ? colors.muted : colors.green }]}>{ready.errors.length ? "Needs review · " + ready.errors[0] : "Ready for production"}</Text></View>
@@ -155,7 +168,12 @@ export default function RecipeManagerScreen() {
                 {activeId ? <Pressable onPress={remove}><Text style={styles.deleteText}>Delete</Text></Pressable> : null}
               </View>
               <Text style={styles.panelTitle}>{activeId ? "Edit recipe" : "Create a recipe"}</Text>
-              <Text style={styles.stepIndicator}>{step === "details" ? "1 / 3 · NAME" : step === "input" ? "2 / 3 · INPUT" : "3 / 3 · OUTPUTS"}</Text>
+              {mode==="shift"&&<View style={{flexDirection:"row",gap:6,marginVertical:10}}>
+                {(["details","input","outputs"] as const).map((key,i)=><View key={key} style={{flex:1,borderRadius:12,padding:10,backgroundColor:step===key?colors.brand:colors.blueSoft}}>
+                  <Text style={{fontWeight:"800",fontSize:12,color:step===key?"white":colors.brand}}>{["Name","Input","Outputs"][i]}</Text>
+                </View>)}
+              </View>}
+              {mode!=="shift"&&<Text style={styles.stepIndicator}>{step === "details" ? "1 / 3 · NAME" : step === "input" ? "2 / 3 · INPUT" : "3 / 3 · OUTPUTS"}</Text>}
               {step !== "details" && <TextInput value={query} onChangeText={setQuery} placeholder="Name or PLU" placeholderTextColor={colors.muted} style={styles.input}/>}
               {step === "details" ? <>
                 <Text style={styles.fieldLabel}>Recipe name</Text>

@@ -1,3 +1,4 @@
+import {ShiftLibrary} from "../../components/ShiftDesk";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {ScrollView,StyleSheet,Text,View,Pressable} from "react-native";
 import {useRouter} from "expo-router";
@@ -15,6 +16,7 @@ export default function ToolsScreen(){
   const styles=getStyles(mode);
   const insets = useSafeAreaInsets();
 const router=useRouter();
+  if(mode==="shift")return <ShiftLibrary/>;
 return <ScrollView style={[styles.page, {marginTop:insets.top}]} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 <View style={styles.masthead}><AlhelliSeal/><View style={styles.mastCopy}><Text style={styles.kicker}>ALHELLI</Text><Text style={styles.title}>{pulse?"Tools":"Records"}</Text></View></View>
 {pulse && <Pressable onPress={()=>router.navigate("/(tabs)/settings")} style={styles.item}>

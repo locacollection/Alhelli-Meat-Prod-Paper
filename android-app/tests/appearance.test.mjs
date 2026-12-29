@@ -1,8 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readMode,recipeMatches,workflow} from '../lib/appearance-flow.ts';
-test('Pulse default and saved Classic selection',()=>{
-  assert.equal(readMode(null),'pulse');
+test('Shift default and saved theme choices',()=>{
+  assert.equal(readMode(null),'shift');
+  assert.equal(readMode('shift'),'shift');
   assert.equal(readMode('pulse'),'pulse');
   assert.equal(readMode('classic'),'classic');
 });

@@ -38,9 +38,11 @@ function Archive() {
   const [exporting,setExporting]=useState<string|null>(null);
   const preview=papers.find(p=>p.id===previewId);
   const term=pulse ? search.trim().toLowerCase() : "";
-  const results=papers.filter(p=>!term ||
+  const [kind,setKind]=useState<"All"|"Production"|"GRN">("All");
+  const matching=papers.filter(p=>!term ||
     [p.production_date,p.plant,p.staff_name,p.paper_reference].join(" ").toLowerCase().includes(term) ||
     p.label_details?.some(l=>[l.product_code,l.product_name,l.barcode].join(" ").toLowerCase().includes(term)));
+  const results=mode==="shift"&&kind!=="All"?matching.filter(p=>Boolean(savedForm(p).printable.recipe.issue)===(kind==="Production")):matching;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -149,6 +151,14 @@ function Archive() {
       {loading ? <View style={styles.loading}><ActivityIndicator color={colors.green} /><Text style={styles.muted}>Loading papers…</Text></View> : null}
       {!!error && <View style={styles.error}><Text style={styles.errorText}>{error}</Text><Pressable onPress={() => void load()}><Text style={styles.retry}>Try again</Text></Pressable></View>}
       {!loading && !error && papers.length === 0 && <View style={styles.empty}><Ionicons name="document-text-outline" size={34} color={colors.muted} /><Text style={styles.emptyTitle}>No saved production papers</Text></View>}
+      {mode==="shift"&&!!papers.length&&<View style={{backgroundColor:colors.ink,padding:15,borderRadius:20,gap:14}}>
+        <Text style={{color:"white",fontSize:18,fontWeight:"800"}}>{results.length} papers · {results.reduce((n,p)=>n+(p.label_count??0),0)} labels</Text>
+        <View style={{flexDirection:"row",gap:6}}>
+        {(["All","Production","GRN"] as const).map(k=><Pressable key={k} onPress={()=>setKind(k)} style={{flex:k==="Production"?1.6:1,backgroundColor:kind===k?"#D5FC73":"#293657",borderRadius:12,paddingVertical:12}}>
+          <Text style={{color:kind===k?colors.ink:"white",fontWeight:"800",textAlign:"center",fontSize:13}}>{k}</Text>
+        </Pressable>)}
+        </View>
+      </View>}
       {pulse && !!papers.length && <>
         <View style={{flexDirection:"row",gap:10,alignItems:"center",backgroundColor:colors.surface,paddingHorizontal:14,borderRadius:16,marginVertical:12}}>
           <Ionicons name="search" size={20} color={colors.muted}/>
@@ -163,6 +173,7 @@ function Archive() {
         const {products,finishedGrams,printable}=savedForm(paper);
         const bundling=!printable.recipe.issue;
         return <View key={paper.id} style={styles.card}>
+          {mode==="shift"&&<Text style={{fontWeight:"900",color:colors.brand,fontSize:12,marginBottom:10}}>{bundling?"GRN":printable.recipe.issue?.name} · {labels.length} labels</Text>}
           <Pressable style={styles.cardHeader} accessibilityRole="button" accessibilityState={{expanded:open}} onPress={() => setExpanded(open ? null : paper.id)}>
             <View style={styles.dateIcon}><Ionicons name="calendar-outline" size={19} color={colors.green} /></View>
             <View style={styles.cardTitleArea}><Text style={styles.date}>{paper.production_date}</Text><Text style={styles.plant}>{paper.plant}</Text>{bundling && <Text style={styles.reference}>Recipe GRN (Bundling) · {labels.length} labels</Text>}{paper.paper_reference ? <Text style={styles.reference}>Ref: {paper.paper_reference}</Text> : null}</View>

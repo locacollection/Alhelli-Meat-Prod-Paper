@@ -17,23 +17,23 @@ const insets=useSafeAreaInsets();
 return <ScrollView style={[styles.page,{marginTop:insets.top}]} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
 <View style={styles.masthead}><AlhelliSeal/><View style={styles.mastCopy}><Text style={styles.kicker}>ALHELLI  /  PREFERENCES</Text><Text style={styles.title}>Settings</Text></View></View>
 <View style={styles.sectionHead}><Text style={styles.sectionTitle}>Appearance</Text></View>
-{(["pulse","classic"] as const).map(id=>{
+{(["shift","pulse","classic"] as const).map(id=>{
   const selected=id===mode;
-  const modern=id==="pulse";
+  const modern=id!=="classic",shift=id==="shift";
   return <Pressable key={id} accessibilityRole="radio" accessibilityState={{checked:selected}}
     disabled={themeBusy} onPress={()=>choose(id)}
     style={[styles.themeSheet,{borderRadius:pulse?18:3,marginBottom:10,borderWidth:2,borderColor:selected?colors.brand:colors.line}]}>
     <View style={styles.themeHeader}>
-      <View style={{width:63,height:69,backgroundColor:modern?"#F3F7F5":"#F0EBDD",padding:6,gap:4,borderRadius:modern?10:0}}>
-        <View style={{width:34,height:4,backgroundColor:modern?"#073B39":"#292820"}}/>
-        <View style={{height:modern?24:14,backgroundColor:modern?"#073B39":"#974C38",borderRadius:modern?6:1}}/>
+      <View style={{width:63,height:69,backgroundColor:shift?"#131B35":modern?"#F3F7F5":"#F0EBDD",padding:6,gap:4,borderRadius:modern?10:0}}>
+        <View style={{width:34,height:4,backgroundColor:shift?"#3544D7":modern?"#073B39":"#292820"}}/>
+        <View style={{height:modern?24:14,backgroundColor:shift?"#3544D7":modern?"#073B39":"#974C38",borderRadius:modern?6:1}}/>
         {[1,2].map(i=><View key={i} style={{flex:1,flexDirection:"row",gap:3}}>
           <View style={{flex:1,borderRadius:modern?3:0,backgroundColor:modern?"#E0F2EE":"#FBF8F0"}}/>
-          {modern&&<View style={{flex:1,borderRadius:3,backgroundColor:"#68E5C3"}}/>}
+          {modern&&<View style={{flex:1,borderRadius:3,backgroundColor:shift?"#D5FC73":"#68E5C3"}}/>}
         </View>)}
       </View>
-      <View style={styles.themeCopy}><Text style={[styles.themeName,{fontSize:16}]}>{modern?"Pulse":"Classic"}</Text>
-        <Text style={[styles.themeMeta,{fontSize:11}]}>{modern?"SCAN FIRST":"BUTCHER’S LEDGER"}</Text></View>
+      <View style={styles.themeCopy}><Text style={[styles.themeName,{fontSize:16}]}>{shift?"Shift":modern?"Pulse":"Classic"}</Text>
+        <Text style={[styles.themeMeta,{fontSize:11}]}>{shift?"GUIDED WORKFLOW":modern?"SCAN FIRST":"BUTCHER’S LEDGER"}</Text></View>
       <Ionicons name={selected?"radio-button-on":"radio-button-off"} color={selected?colors.brand:colors.muted} size={23}/>
     </View>
   </Pressable>;

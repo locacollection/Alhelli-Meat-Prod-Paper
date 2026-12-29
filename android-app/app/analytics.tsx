@@ -1,3 +1,5 @@
+import {ShiftChart} from "../components/ShiftChart";
+import {useIsFocused} from "@react-navigation/native";
 import {useEffect,useMemo,useState} from "react";
 import {ActivityIndicator,Alert,FlatList,Modal,Pressable,ScrollView,Share,Text,TextInput,View} from "react-native";
 import {SafeAreaView,SafeAreaProvider} from "react-native-safe-area-context";
@@ -70,7 +72,10 @@ function range(days:number):Period{
  const today=bahrainDate(),end=days===0?shiftOrderDate(today,-1):today;
  return {end,start:days===365?end.slice(0,4)+"-01-01":days===31?end.slice(0,7)+"-01":shiftOrderDate(end,1-Math.max(1,days))};
 }
-export default function Analytics(){
+export default function Analytics(){return <ReportScreen/>;}
+export function ReportScreen({embedded=false}:{embedded?:boolean}){
+ const focused=useIsFocused();
+ const ChartView=useAppearance().mode==="shift"?ShiftChart:Graph;
  const {colors:c}=useAppearance(),{user}=useAuth(),owner=user?.id??"";
  const [tab,setTab]=useState<Tab>("Overview"),[filter,setFilter]=useState("");
  const [period,setPeriod]=useState(()=>range(7)),[days,setDays]=useState(7);
@@ -87,7 +92,7 @@ export default function Analytics(){
  const cloud=tab==="Overview"||tab==="Production";
  useEffect(()=>{
    let active=true;
-   if(!ready)return;
+   if(!ready||!focused)return;
    setBusy(true);
    const timer=setTimeout(async()=>{
      const errors:string[]=[],records:SavedPaper[]=[];
@@ -113,7 +118,7 @@ export default function Analytics(){
      if(active){setPapers(records);setOrders(data);setLogs(scans);setWarnings(errors);setBusy(false);}
    },180);
    return ()=>{active=false;clearTimeout(timer);};
- },[owner,tab,cloud,start,end,ready,refresh]);
+ },[owner,tab,cloud,start,end,ready,refresh,focused]);
  const options=useMemo(()=>{
    const map=new Map<string,string>();
    if(tab==="Production")for(const p of papers)map.set(recipeKey(p),savedForm(p).printable.recipe.issue?.name??"GRN only");
@@ -148,10 +153,10 @@ export default function Analytics(){
    }catch{Alert.alert("Export unavailable","Please retry.");}finally{setSharing(false);}
  }
  const strip={gap:7,paddingVertical:2};
- return <SafeAreaView style={{flex:1,backgroundColor:c.canvas}}>
+ return <SafeAreaView edges={embedded?["top","left","right"]:undefined} style={{flex:1,backgroundColor:c.canvas}}>
   <View style={{flexDirection:"row",alignItems:"center",paddingHorizontal:8}}>
-    <Pressable accessibilityLabel="Back" onPress={()=>router.back()} style={{padding:12}}><Ionicons name="arrow-back" color={c.ink} size={23}/></Pressable>
-    <Text style={{flex:1,fontSize:24,fontWeight:"800",color:c.ink}}>Analytics</Text>
+    {!embedded&&<Pressable accessibilityLabel="Back" onPress={()=>router.back()} style={{padding:12}}><Ionicons name="arrow-back" color={c.ink} size={23}/></Pressable>}
+    <Text style={{flex:1,fontSize:24,fontWeight:"800",color:c.ink}}>{embedded?"Insights":"Analytics"}</Text>
     <Pressable accessibilityLabel="Refresh analytics" onPress={()=>setRefresh(n=>n+1)} style={{padding:12}}><Ionicons name="refresh" color={c.brand} size={23}/></Pressable>
   </View>
   <ScrollView contentContainerStyle={{padding:14,gap:12,paddingBottom:34}} keyboardShouldPersistTaps="handled">
@@ -168,22 +173,22 @@ export default function Analytics(){
         {chosen&&!options.some(([k])=>k===chosen)&&chip(chosen,()=>setFilter(""),true)}
         {options.map(([key,label])=><View key={key}>{chip(label,()=>setFilter(key),key===chosen)}</View>)}</ScrollView>}
       {warnings.map(w=><Text key={w} style={{color:c.amber}}>{w}</Text>)}
-      {results.some(r=>r.plots.length>0)&&<Text style={{color:c.muted,fontSize:12}}>Tap a bar for details · Dates in DD/MM · — means no reading</Text>}
+      {results.some(r=>r.plots.length>0)&&<Text style={{color:c.muted,fontSize:12}}>{ChartView===ShiftChart?"Tap a date or bar for details · — means no reading":"Tap a bar for details · Dates in DD/MM · — means no reading"}</Text>}
       {results.some(r=>r.cards.length||r.plots.length)&&<View style={{flexDirection:"row",gap:8}}>{["PDF","CSV","Share"].map(kind=>chip(kind,()=>void send(kind)))}{sharing&&<ActivityIndicator/>}</View>}
       {results.map((r,i)=><View key={JSON.stringify([i,tab,r.period,chosen,refresh])} style={{gap:12}}>
         {compare&&<Text style={{fontSize:17,fontWeight:"800",color:c.ink}}>{i?"Comparison":"Selected"} · {r.period.start} – {r.period.end}</Text>}
         {!r.cards.length&&!r.plots.length?<Text style={{color:c.muted}}>No recorded data for this selection.</Text>:null}
         <View style={{flexDirection:"row",flexWrap:"wrap",gap:10}}>{r.cards.map(([name,value])=>
-          <View key={name} style={{flexBasis:"45%",flexGrow:1,gap:6,backgroundColor:c.surface,padding:14,borderRadius:14}}>
-           <Text style={{color:c.muted,fontSize:12}}>{name}</Text><Text style={{color:c.brand,fontSize:19,fontWeight:"800"}}>{value}</Text>
+          <View key={name} style={{flexBasis:"45%",flexGrow:1,gap:6,backgroundColor:ChartView===ShiftChart?c.ink:c.surface,padding:14,borderRadius:14}}>
+           <Text style={{color:ChartView===ShiftChart?"#DAE1F7":c.muted,fontSize:12}}>{name}</Text><Text style={{color:ChartView===ShiftChart?"#D5FC73":c.brand,fontSize:19,fontWeight:"800"}}>{value}</Text>
           </View>)}</View>
         {r.notes.map((n,j)=><Text key={j} style={{color:c.muted}}>{n}</Text>)}
-        {r.plots.map(p=><Graph key={p.title+p.unit} plot={p} expand={()=>setFull(p)}/>)}
+        {r.plots.map(p=><ChartView key={p.title+p.unit} plot={p} expand={()=>setFull(p)}/>)}
       </View>)}
     </>}
   </ScrollView>
   {full&&<Modal visible onRequestClose={()=>setFull(null)}><SafeAreaProvider><SafeAreaView style={{flex:1,backgroundColor:c.canvas,padding:12}}>
-    <ScrollView contentContainerStyle={{gap:15}}>{chip("Close",()=>setFull(null))}<Graph plot={full}/></ScrollView>
+    <ScrollView contentContainerStyle={{gap:15}}>{chip("Close",()=>setFull(null))}<ChartView plot={full}/></ScrollView>
   </SafeAreaView></SafeAreaProvider></Modal>}
  </SafeAreaView>;
 }

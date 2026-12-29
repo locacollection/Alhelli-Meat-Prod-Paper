@@ -1,3 +1,4 @@
+import {ShiftHome} from "../../components/ShiftDesk";
 import {PulseDesk} from "../../components/PulseDesk";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScrollView, StyleSheet, Text, View, Pressable } from "react-native";
@@ -17,6 +18,8 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const open = (route: string) => router.push(route as any);
+  
+  if(mode==="shift")return <ShiftHome/>;
   if(pulse) return <PulseDesk/>;
   return (
     <ScrollView style={[styles.page, {marginTop:insets.top}]} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>

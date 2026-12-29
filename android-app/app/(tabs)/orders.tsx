@@ -3,7 +3,8 @@ import {prepareOrderImport} from "../../lib/order-import";
 import {AlhelliSeal} from "../../components/AlhelliSeal";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {ActivityIndicator,Alert,AppState,Keyboard,Linking,Modal,Pressable,ScrollView,Share,StyleSheet,Text,TextInput,View} from "react-native";
-import {useFocusEffect} from "expo-router";
+import {inLane,lanes,type Lane} from "../../lib/shift";
+import {useFocusEffect,useLocalSearchParams} from "expo-router";
 import {Ionicons} from "@expo/vector-icons";
 import {SafeAreaProvider,SafeAreaView,useSafeAreaInsets} from "react-native-safe-area-context";
 import {screenStyles,useAppearance} from "../../providers/appearance";
@@ -30,7 +31,15 @@ export default function OrdersScreen(){
   const formDate=editingDate&&book[editingDate]?editingDate:today;
   const archived=formDate!==today;
   const products=productsForOrder(data,formDate);
-  const orderFields=fieldsFor(products);
+  const shift=mode==="shift";
+  const [lane,setLane]=useState<Lane>("Receive"),[more,setMore]=useState(false);
+  const activeLane=shift?lane:"All";
+  const orderFields=fieldsFor(products).filter(f=>inLane(activeLane,f));
+  const intent=useLocalSearchParams<{task?:string;stamp?:string;date?:string}>();
+  const handled=useRef("");
+  function goLane(next:Lane){
+    Keyboard.dismiss();setLane(next);setMore(false);scroll.current?.scrollTo({y:0,animated:false});
+  }
   const [loading,setLoading]=useState(true),[loadError,setLoadError]=useState(false);
   const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState(false);
   const [attempted,setAttempted]=useState(false),[history,setHistory]=useState(false);
@@ -87,6 +96,16 @@ export default function OrdersScreen(){
     return ()=>{clearInterval(timer);foreground.remove();};
   },[refreshDay]));
   useEffect(()=>{setAttempted(false);setPreview(null);setStockDate(null);setHistoryMonth(monthForOrderDate(today));setReportEnd(today);setSupplierEnd(today);},[today]);
+  useEffect(()=>{
+    if(loading||loadError||!intent.stamp||intent.stamp===handled.current)return;
+    handled.current=intent.stamp;
+    if(intent.task==="today"){showForm(today);goLane("Receive");}
+    if(intent.task==="history"){
+      const date=intent.date;
+      if(date&&book[date])openHistoryOrder(date);
+      else {setHistoryMonth(monthForOrderDate(date&&/^\d{4}-\d{2}-\d{2}$/.test(date)?date:today));setHistory(true);}
+    }
+  },[loading,loadError,intent.stamp,today]);
   async function load(){
     setLoading(true);setLoadError(false);
     try{const stored=await loadOrders();dataRef.current=stored;setData(stored);}
@@ -213,6 +232,7 @@ export default function OrdersScreen(){
     setPreview(null);
   }
   function showForm(date:string){
+    goLane("All");
     Keyboard.dismiss();setHistory(false);closePreview();setAttempted(false);
     setEditingDate(date===today?null:date);
     scroll.current?.scrollTo({y:0,animated:false});
@@ -231,6 +251,10 @@ export default function OrdersScreen(){
     const actualProducts=productsForOrder(current,formDate);
     const check=orderStatus(draft,actualProducts);
     if(!check.ready){
+      if(activeLane!=="All"&&!orderFields.some(f=>f.key===check.invalid[0])){
+        goLane("All");setAttempted(true);
+        requestAnimationFrame(()=>inputs.current[check.invalid[0]]?.focus());return;
+      }
       setAttempted(true);
       const first=check.invalid[0];
       scroll.current?.scrollTo({y:Math.max(0,(offsets.current[first.split(":")[0]]??0)-8),animated:true});
@@ -343,16 +367,27 @@ export default function OrdersScreen(){
     {loading ? <View style={s.center}><ActivityIndicator color={colors.green}/><Text style={s.subtitle}>Loading saved order…</Text></View>
     : loadError ? <View style={s.center}><Text style={s.error}>Could not read saved orders. Your data has not been overwritten.</Text><Pressable style={s.smallButton} onPress={()=>void load()}><Text style={s.link}>Retry</Text></Pressable></View>
     : <>
+      {shift&&<View style={{marginHorizontal:14,marginBottom:8,borderRadius:16,padding:4,flexDirection:"row",backgroundColor:colors.ink}}>
+        {lanes.map(name=><Pressable key={name} onPress={()=>goLane(name)} accessibilityRole="tab" accessibilityState={{selected:lane===name}} style={{flex:1,minHeight:42,borderRadius:12,alignItems:"center",justifyContent:"center",backgroundColor:name===lane?"#D5FC73":"transparent"}}>
+         <Text style={{fontSize:12,fontWeight:"800",color:lane===name?colors.ink:"white"}}>{name}</Text>
+        </Pressable>)}
+      </View>}
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={s.content}>
-        <View style={s.summary}>
+        {shift?<View style={{flexDirection:"row",gap:8,alignItems:"center"}}>
+          <View style={{flex:1,gap:6}}>
+            <Text style={s.productName}>{status.ordered} to order · {status.filled}/{status.total} entered</Text>
+            <View style={{height:5,borderRadius:4,backgroundColor:colors.line}}><View style={{height:5,borderRadius:4,backgroundColor:colors.brand,width:`${100*status.filled/Math.max(status.total,1)}%`}}/></View>
+          </View>
+          {!archived&&<Pressable style={s.smallButton} onPress={()=>setMore(v=>!v)}><Ionicons name="options-outline" size={18} color={colors.brand}/><Text style={s.link}>{more?"Close":"Actions"}</Text></Pressable>}
+        </View>:<View style={s.summary}>
           <View style={s.stat}><Text style={s.statNumber}>{products.length}</Text><Text style={s.subtitle}>Products</Text></View>
           <View style={s.statDivider}/>
           <View style={s.stat}><Text style={[s.statNumber,{color:colors.green}]}>{status.ordered}</Text><Text style={s.subtitle}>Items to order</Text></View>
-        </View>
+        </View>}
         {archived?<View style={[s.notice,{backgroundColor:colors.amberSoft}]}>
           <Text style={[s.productName,{flex:1}]}>Editing {displayOrderDate(formDate)} · Auto-save</Text>
           <Pressable style={s.smallButton} onPress={()=>showForm(today)}><Text style={s.link}>Back to today</Text></Pressable>
-        </View>:<View style={s.toolbar}>
+        </View>:(!shift||more)&&<View style={s.toolbar}>
           <Pressable style={s.smallButton} onPress={()=>{Keyboard.dismiss();setBatch("");setHistoryMonth(monthForOrderDate(today));setHistory(true);}}><Ionicons name="clipboard-outline" size={16} color={colors.brand}/><Text style={s.link}>Paste order</Text></Pressable>
           {previous && <Pressable style={s.smallButton} onPress={usePrevious}><Ionicons name="copy-outline" size={15} color={colors.brand}/><Text style={s.link}>Use previous</Text></Pressable>}
           <Pressable style={s.smallButton} onPress={()=>{Keyboard.dismiss();setEditing(undefined);setCatalogue(true);}}><Ionicons name="pricetags-outline" size={17} color={colors.brand}/><Text style={s.link}>Order products</Text></Pressable>
@@ -382,11 +417,15 @@ export default function OrdersScreen(){
               <Ionicons name={stock==="review"?"alert-circle-outline":"checkmark-circle-outline"} size={15} color={stock==="review"?colors.amber:colors.green}/>
               <Text style={[s.link,{color:stock==="review"?colors.amber:colors.green}]}>{stock==="review"?"Check balance · expected 0":"Zero balance"}</Text>
             </Pressable>}
-            <View style={s.fields}>{product.fields.map(field=>{
+            {activeLane==="Request"&&<Text style={s.subtitle}>{product.fields.filter(f=>!f.order).map(f=>{
+              const value=values[fieldKey(product.id,f.id)];
+              return f.label.replace(" balance","")+" "+(value?.trim()?value+" "+f.unit:book[formDate]?.imported&&value===undefined?"?":"No");
+            }).join(" · ")}</Text>}
+            <View style={s.fields}>{product.fields.filter(f=>inLane(activeLane,f)).map(field=>{
               const key=fieldKey(product.id,field.id),value=values[key]??"";
               const invalid=quantity(value,field.unit)===null;
               const index=orderFields.findIndex(f=>f.key===key);
-              return <View key={key} style={[s.field,product.fields.some(f=>f.id==="leg") && field.id==="store" && {flexBasis:"100%"},field.order && s.orderField]}>
+              return <View key={key} style={[s.field,activeLane==="All" && product.fields.some(f=>f.id==="leg") && field.id==="store" && {flexBasis:"100%"},field.order && s.orderField]}>
                 <Text style={[s.fieldLabel,field.order&&{color:colors.green,fontWeight:"800"}]}>{field.label}</Text>
                 <View style={[s.inputRow,invalid&&{borderColor:colors.danger}]}>
                   <TextInput ref={ref=>{inputs.current[key]=ref;}} accessibilityLabel={product.name+" "+field.label+" "+field.unit}
@@ -411,10 +450,15 @@ export default function OrdersScreen(){
       </ScrollView>
       <View style={s.footer}>
         <Text style={s.localStatus}>{saving?"Saving…":saveError?"Not saved":book[formDate]?"Saved on this device":"New daily order"}</Text>
-        <Pressable disabled={!shareReady} onPress={openPreview} style={[s.primary,!shareReady&&{opacity:.5}]}>
+        {shift&&(lane==="Receive"||lane==="Stock")?<View style={{flexDirection:"row",gap:8}}>
+          <Pressable style={s.smallButton} onPress={openPreview}><Text style={s.link}>Preview</Text></Pressable>
+          <Pressable style={[s.primary,{flex:1,backgroundColor:colors.brand}]} onPress={()=>goLane(lane==="Receive"?"Stock":"Request")}>
+            <Text style={s.primaryText}>{lane==="Receive"?"Count stock":"Enter requests"}</Text><Ionicons name="arrow-forward" size={18} color="white"/>
+          </Pressable>
+        </View>:<Pressable disabled={!shareReady} onPress={openPreview} style={[s.primary,shift&&{backgroundColor:colors.brand},!shareReady&&{opacity:.5}]}>
           <Ionicons name="logo-whatsapp" size={22} color="white"/><Text style={s.primaryText}>{(archived?displayOrderDate(formDate)+" · ":"")+(todayShare?"Preview & resend":"Preview & share")}</Text>
           <Ionicons name="chevron-forward" size={18} color="white"/>
-        </Pressable>
+        </Pressable>}
       </View>
     </>}
     <Modal visible={stockDate!==null} animationType="slide" onRequestClose={()=>setStockDate(null)}>
