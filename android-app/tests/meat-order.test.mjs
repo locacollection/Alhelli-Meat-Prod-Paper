@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {bahrainDate,blankOrderData,buildOrderMessage,defaultOrderFormat,cleanOrderInput,compatibleValues,displayOrderDate,fieldKey,
- formatOrderQuantity,makeOrderProduct,orderFields,orderProducts,orderStatus,previousOrder,productConfig,putOrderProduct,
+ formatCutOrder,formatOrderQuantity,makeOrderProduct,orderFields,orderProducts,orderStatus,previousOrder,productConfig,putOrderProduct,
  quantity,readOrderData,replaceOrderCatalog,saveOrderValues,shareOrderText,validateOrderFormat,validOrderDate,whatsappOrderUrl} from "../lib/meat-order.ts";
 
 const k=fieldKey;
@@ -42,7 +42,7 @@ Store balance: No
 Received: 2 pcs
 Display balance: 55 kg
 Store balance: No
-*Order:* Leg: No · Shoulder: No
+*Order:* No
 
 *ARABIC MUTTON*
 Received: No
@@ -54,7 +54,7 @@ Store balance: No
 Received: No
 Display balance: 11 kg
 Store balance: No
-*Order:* Leg: 1 pc · Shoulder: No
+*Order:* 1 pcs Leg
 
 *ARABIC VEAL LIVER*
 Received: No
@@ -63,7 +63,7 @@ Store balance: No
 *Order:* 5 kg`);
   const exported=buildOrderMessage("2026-12-28",sample);
   for(const p of orderProducts)assert.ok(!exported.includes(p.code));
-  assert.match(buildOrderMessage("2026-12-29",{...sample,"arabic-veal:shoulder":"2"}),/\*Order:\* Leg: 1 pc · Shoulder: 2 pcs/);
+  assert.match(buildOrderMessage("2026-12-29",{...sample,"arabic-veal:shoulder":"2"}),/\*Order:\* 1 pcs Leg · 2 pcs Shoulder/);
 });
 test("entire untouched order shares as No without falsely counting edited fields",()=>{
   const status=orderStatus({});
@@ -71,7 +71,7 @@ test("entire untouched order shares as No without falsely counting edited fields
   const message=buildOrderMessage("2026-12-29",{});
   assert.equal((message.match(/Received: No/g)??[]).length,6);
   assert.equal((message.match(/Store balance: No/g)??[]).length,6);
-  assert.match(message,/\*Order:\* Leg: No · Shoulder: No/);
+  assert.match(message,/\*Order:\* No/);
 });
 test("zero, no and empty quantities are No, while invalid entries still block sharing",()=>{
   for(const value of [""," ","0","No",undefined])assert.equal(quantity(value,"pcs"),0);
@@ -112,7 +112,7 @@ test("V1 orders migrate all original values and codes, including blank new shoul
   assert.equal(data.version,2);
   const entry=data.book["2026-12-28"];
   assert.deepEqual(entry.values,legacy["2026-12-28"].values);
-  assert.match(buildOrderMessage(entry.date,entry.values,entry.products),/\*ARABIC VEAL BEEF\*[\s\S]*Leg: 1 pc · Shoulder: No/);
+  assert.match(buildOrderMessage(entry.date,entry.values,entry.products),/\*ARABIC VEAL BEEF\*[\s\S]*1 pcs Leg/);
   assert.match(buildOrderMessage(entry.date,entry.values,entry.products),/Store balance: 3.750 kg/);
   assert.deepEqual(readOrderData(JSON.stringify(data)),data);
   assert.deepEqual(readOrderData(null),blankOrderData());
@@ -165,11 +165,12 @@ test("WhatsApp deep link carries bold markers and full encoded message",()=>{
   const format={
     header:"MEAT DAILY ORDER | {date}",
     product:"*{product}*\nRequested: {order}\nStore: {store}\nReceived: {received}\nDisplay: {display}\n────────",
-    cuts:"Shoulder {shoulder} / Leg {leg}"
+    cuts:"Shoulder {shoulder} / Leg {leg}",legOnly:"Leg requested: {leg}",shoulderOnly:"Shoulder requested: {shoulder}"
   };
   const out=buildOrderMessage("2026-12-29",sample,orderProducts,format);
   assert.match(out,/^MEAT DAILY ORDER \| 29\/12\/2026\n\n\*KENYA MUTTON\*\nRequested: No\nStore: 13 pcs\nReceived: 10 pcs\nDisplay: 4 pcs\n────────/);
-  assert.match(out,/\*ARABIC VEAL BEEF\*\nRequested: Shoulder No \/ Leg 1 pc/);
+  assert.match(out,/\*ARABIC VEAL BEEF\*\nRequested: Leg requested: 1 pcs/);
+  assert.match(buildOrderMessage("2026-12-29",{...sample,"arabic-veal:shoulder":"2"},orderProducts,format),/Requested: Shoulder 2 pcs \/ Leg 1 pcs/);
   for(const p of orderProducts)assert.ok(!out.includes(p.code));
   assert.ok(!out.includes("{date}"));
   assert.deepEqual(validateOrderFormat(format),format);
@@ -199,4 +200,32 @@ test("one-time manual editing sends the exact edited text, reset uses generated 
   assert.equal(shareOrderText(generated,null),generated);
   assert.throws(()=>shareOrderText(generated,"  "),/Enter a message/);
   assert.equal(new URL(whatsappOrderUrl(shareOrderText(generated,edited))).searchParams.get("text"),edited);
+});
+
+test("only ordered beef cuts appear: leg only, shoulder only, both and neither",()=>{
+  for(const product of orderProducts.filter(p=>p.fields.some(f=>f.id==="leg"))){
+    const cases=[["1","","1 pcs Leg"],["","2","2 pcs Shoulder"],["1","2","1 pcs Leg · 2 pcs Shoulder"],["0","0","No"],["","No","No"]];
+    for(const [leg,shoulder,expected] of cases){
+      const values={[product.id+":leg"]:leg,[product.id+":shoulder"]:shoulder};
+      assert.equal(buildOrderMessage("2026-12-29",values,[product]).split("\n").at(-1),"*Order:* "+expected);
+    }
+  }
+  assert.throws(()=>formatCutOrder("-2","1"),/valid cut/);
+  assert.throws(()=>formatCutOrder("1.5","0"),/valid cut/);
+});
+test("old default split template migrates, custom combined templates survive, and single-cut formats remain configurable",()=>{
+  const old={header:defaultOrderFormat.header,product:defaultOrderFormat.product,cuts:"Leg: {leg} · Shoulder: {shoulder}"};
+  const migrated=readOrderData(JSON.stringify({...blankOrderData(),format:old})).format;
+  assert.deepEqual(migrated,defaultOrderFormat);
+  const custom={...old,cuts:"Shoulder {shoulder}; Leg {leg}"};
+  const updated=validateOrderFormat(custom);
+  assert.equal(formatCutOrder("1","2",updated),"Shoulder 2 pcs; Leg 1 pcs");
+  assert.equal(formatCutOrder("1","0",updated),"1 pcs Leg");
+  assert.equal(formatCutOrder("0","2",updated),"2 pcs Shoulder");
+  assert.equal(formatCutOrder("0","0",updated),"No");
+  assert.throws(()=>validateOrderFormat({...updated,legOnly:"Order"}),/include/);
+  assert.throws(()=>validateOrderFormat({...updated,shoulderOnly:"{leg}"}),/unknown field/);
+  const {legOnly,...incomplete}=updated;
+  assert.throws(()=>validateOrderFormat(incomplete),/Leg only must contain text/);
+  assert.throws(()=>validateOrderFormat({cuts:old.cuts}),/Header must contain text/);
 });

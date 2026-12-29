@@ -50,11 +50,15 @@ export const orderFields=fieldsFor(orderProducts);
 export type OrderValues=Record<string,string>;
 export type DailyOrder={date:string;updatedAt:number;values:OrderValues;products:readonly OrderProduct[]};
 export type OrderBook=Record<string,DailyOrder>;
-export type OrderFormat={header:string;product:string;cuts:string};
+export type OrderFormat={header:string;product:string;cuts:string;legOnly:string;shoulderOnly:string};
+type LegacyOrderFormat=Pick<OrderFormat,"header"|"product"|"cuts">;
+const oldDefaultCuts="Leg: {leg} · Shoulder: {shoulder}";
 export const defaultOrderFormat:OrderFormat={
   header:"*MEAT.ORDER.SEEF.ARAD*\n*Date:* {date}",
   product:"*{product}*\nReceived: {received}\nDisplay balance: {display}\nStore balance: {store}\n*Order:* {order}",
-  cuts:"Leg: {leg} · Shoulder: {shoulder}"
+  cuts:"{leg} Leg · {shoulder} Shoulder",
+  legOnly:"{leg} Leg",
+  shoulderOnly:"{shoulder} Shoulder"
 };
 export type OrderData={version:2;products:readonly OrderProduct[];book:OrderBook;format:OrderFormat};
 export function blankOrderData():OrderData{return {version:2,products:orderProducts,book:{},format:{...defaultOrderFormat}};}
@@ -64,12 +68,25 @@ export function blankOrderData():OrderData{return {version:2,products:orderProdu
 const templates=[
   {key:"header",title:"Header",tokens:["date"],max:400},
   {key:"product",title:"Product block",tokens:["product","received","display","store","order"],max:1000},
-  {key:"cuts",title:"Leg and shoulder",tokens:["leg","shoulder"],max:300}
+  {key:"cuts",title:"Both cuts",tokens:["leg","shoulder"],max:300},
+  {key:"legOnly",title:"Leg only",tokens:["leg"],max:150},
+  {key:"shoulderOnly",title:"Shoulder only",tokens:["shoulder"],max:150}
 ] as const;
-export function validateOrderFormat(format:OrderFormat):OrderFormat{
+export function validateOrderFormat(format:OrderFormat|LegacyOrderFormat):OrderFormat{
+  // Older custom formats still govern the both-cuts case. Only the previous
+  // built-in split format migrates to the new compact default.
+  const legacy=!!format && typeof format==="object" && !("legOnly" in format) && !("shoulderOnly" in format);
+  const normalized={
+    ...format,
+    ...(legacy?{
+      legOnly:defaultOrderFormat.legOnly,
+      shoulderOnly:defaultOrderFormat.shoulderOnly,
+      cuts:format.cuts===oldDefaultCuts?defaultOrderFormat.cuts:format.cuts
+    }:{})
+  } as OrderFormat;
   const clean={} as OrderFormat;
   for(const {key,title,tokens,max} of templates){
-    const value=format?.[key];
+    const value=normalized[key];
     if(typeof value!=="string" || !value.trim() || value.length>max)throw Error(title+" must contain text (up to "+max+" characters).");
     const seen=new Set<string>();
     const remainder=value.replace(/\{([a-z]+)\}/g,(_,token:string)=>{
@@ -135,14 +152,23 @@ export function orderStatus(values:OrderValues,products:readonly OrderProduct[]=
   }
   return {invalid,completed,ordered,filled,total,ready:!invalid.length};
 }
-export function buildOrderMessage(date:string,values:OrderValues,products:readonly OrderProduct[]=orderProducts,format:OrderFormat=defaultOrderFormat){
+// A cut with quantity zero is not an order. Choose the appropriate single
+// or combined format rather than printing a zero/No line for an absent cut.
+export function formatCutOrder(legValue:string|undefined,shoulderValue:string|undefined,template:OrderFormat=defaultOrderFormat){
+  const leg=quantity(legValue,"pcs"),shoulder=quantity(shoulderValue,"pcs");
+  if(leg===null || shoulder===null)throw Error("Enter valid cut quantities.");
+  if(leg===0 && shoulder===0)return "No";
+  const parts={leg:leg+" pcs",shoulder:shoulder+" pcs"};
+  return renderFormat(leg && shoulder?template.cuts:leg?template.legOnly:template.shoulderOnly,parts);
+}
+export function buildOrderMessage(date:string,values:OrderValues,products:readonly OrderProduct[]=orderProducts,format:OrderFormat|LegacyOrderFormat=defaultOrderFormat){
   if(!orderStatus(values,products).ready)throw Error("Correct invalid quantities first.");
   const template=validateOrderFormat(format);
   const rows=products.map(p=>{
     const formatted=(f:OrderField)=>formatOrderQuantity(values[fieldKey(p.id,f.id)],f.unit);
     const field=(id:string)=>formatted(p.fields.find(f=>f.id===id)!);
     const order=p.fields.some(f=>f.id==="leg")?
-      renderFormat(template.cuts,{leg:field("leg"),shoulder:field("shoulder")}):field("order");
+      formatCutOrder(values[fieldKey(p.id,"leg")],values[fieldKey(p.id,"shoulder")],template):field("order");
     // Codes identify products in-app only, never in an exported template.
     return renderFormat(template.product,{product:p.name,received:field("received"),display:field("display"),store:field("store"),order});
   });

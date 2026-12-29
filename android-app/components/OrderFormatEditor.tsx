@@ -2,7 +2,7 @@ import {useState} from "react";
 import {Pressable,ScrollView,StyleSheet,Text,TextInput,View} from "react-native";
 import {Ionicons} from "@expo/vector-icons";
 import {screenStyles,useAppearance} from "../providers/appearance";
-import {buildOrderMessage,defaultOrderFormat,validateOrderFormat,type OrderFormat,type OrderProduct} from "../lib/meat-order";
+import {buildOrderMessage,defaultOrderFormat,formatCutOrder,validateOrderFormat,type OrderFormat,type OrderProduct} from "../lib/meat-order";
 
 // Render paired WhatsApp bold markers without hiding unmatched literal stars.
 export function OrderMessageText({message,style,selectable=false}:{message:string;style?:React.ComponentProps<typeof Text>["style"];selectable?:boolean}){
@@ -19,8 +19,13 @@ export function OrderFormatEditor({format,products,date,save,cancel}:{
   const single=products.find(p=>!p.fields.some(f=>f.id==="leg"));
   const split=products.find(p=>p.fields.some(f=>f.id==="leg"));
   const examples=[single,split].filter((p):p is OrderProduct=>!!p);
-  let preview="";
-  try{preview=buildOrderMessage(date,{},examples.length?examples:products.slice(0,1),draft);}catch{}
+  let preview="",cutExamples:string[]=[];
+  try{
+    const valid=validateOrderFormat(draft);
+    const values=split?{[split.id+":leg"]:"1",[split.id+":shoulder"]:"2"}:{};
+    preview=buildOrderMessage(date,values,examples.length?examples:products.slice(0,1),valid);
+    cutExamples=[formatCutOrder("1","",valid),formatCutOrder("","2",valid),formatCutOrder("1","2",valid),formatCutOrder("","",valid)];
+  }catch{}
   function change(key:keyof OrderFormat,value:string){setDraft(current=>({...current,[key]:value}));setError("");}
   function submit(){
     try{save(validateOrderFormat(draft));}
@@ -45,14 +50,23 @@ export function OrderFormatEditor({format,products,date,save,cancel}:{
       </View>
       {field("header","Message header","{date} = selected order date.",90,400)}
       {field("product","Product block","Repeated for every product. {order} inserts the single quantity or leg/shoulder details.",160,1000)}
-      {field("cuts","Leg and shoulder","Used in {order} for split orders.",75,300)}
+      {field("cuts","Both cuts","When both leg and shoulder have a quantity.",65,300)}
+      {field("legOnly","Leg only","When only leg is ordered.",55,150)}
+      {field("shoulderOnly","Shoulder only","When only shoulder is ordered.",55,150)}
       {!!error&&<Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       <Pressable accessibilityRole="button" accessibilityState={{expanded:showPreview}} onPress={()=>setShowPreview(!showPreview)} style={s.previewButton}>
         <Ionicons name="eye-outline" color={colors.brand} size={19}/><Text style={s.link}>Example preview</Text>
         <Ionicons name={showPreview?"chevron-up":"chevron-down"} color={colors.brand} size={16}/>
       </Pressable>
       {showPreview && <View style={s.card}>
-        {preview?<OrderMessageText style={s.message} message={preview}/>:<Text style={s.error}>Check the format placeholders first.</Text>}
+        {preview?<><OrderMessageText style={s.message} message={preview}/>
+          <View style={{gap:5,borderTopWidth:1,borderColor:colors.line,paddingTop:10}}>
+            {cutExamples.map((value,i)=><View key={i} style={{flexDirection:"row",gap:8,alignItems:"center"}}>
+              <Text style={[s.hint,{flex:1}]}>{["Leg only","Shoulder only","Both","Neither"][i]}</Text>
+              <OrderMessageText style={[s.message,{flex:1}]} message={value}/>
+            </View>)}
+          </View>
+        </>:<Text style={s.error}>Check the format placeholders first.</Text>}
       </View>}
     </ScrollView>
     <View style={s.footer}>
