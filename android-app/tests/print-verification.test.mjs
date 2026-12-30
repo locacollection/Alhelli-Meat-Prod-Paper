@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {registerHooks} from "node:module";
 const hooks=registerHooks({resolve(s,c,next){return next(s.startsWith("./")&&!s.endsWith(".ts")?s+".ts":s,c)}});
-const {verifyProductionLabel,enumerateBarcodeCandidates,calculateProduction,printEvidence,verifiedReading}=await import("../lib/production-core.ts");
+const {inferManualValues,checkTotal,checkRate,verifyProductionLabel,enumerateBarcodeCandidates,calculateProduction,printEvidence,verifiedReading}=await import("../lib/production-core.ts");
 const {inspectRead,scanEntry}=await import("../lib/scan-status.ts");
 const {priceChoices,applyPriceChoice}=await import("../lib/quick-review.ts");
 hooks.deregister();
@@ -102,4 +102,54 @@ test("visual review does not excuse wrong weights, price, barcode totals or ambi
  const ambiguous={...scan(both,""),weight:"1.385",unit:"5.500",printed:"7.620"};
  assert.equal(verifyProductionLabel(ambiguous,both,"review").ok,false);
  assert.equal(verifyProductionLabel({...ambiguous,ocrText:printed},both,"review").ok,false);
+});
+
+const minced={...recipe([]),outputs:[{code:"5061",name:"Minced"}],priceVersions:{
+ "5061":both.priceVersions[code].map(rate=>({...rate,barcodePrefix:"965061"}))
+}};
+for(const [ean,ocrText,weight,total,notice] of [
+ ["9650613033301","TOTAL PRICE 5.200","0.640","3.330",checkTotal],
+ ["9650610191608","UNIT PRICE 11.745","3.685","19.160",checkRate]
+]){
+ test("two active rates · review, edit and reopen "+ean,()=>{
+  const owners=new Map([["5061",minced]]),read={barcode:ean,photoUri:"crop",ocrText};
+  const mark=inspectRead(read,owners,new Set(["5061"]),true);
+  const row=scanEntry(read,mark,owners,minced,{id:"9",sheetId:"4"});
+  assert.equal(row.confirmed,false);
+  assert.deepEqual([row.weight,row.unit,row.printed],[weight,"5.200",total]);
+  const edit=inferManualValues(ean,minced,weight,"5.200",ocrText);
+  assert.equal(edit.matched,true);
+  assert.equal(edit.printed,total);
+  for(const entry of [row,{...row,matchedProfileId:undefined,manualEvidence:true,reviewReason:"Printed values conflict."}]){
+    const result=verifyProductionLabel(entry,minced,"review");
+    assert.equal(result.visualIssue,notice);
+    assert.equal(verifyProductionLabel(entry,minced).ok,false);
+    assert.equal(verifyProductionLabel({...entry,confirmed:true,autoConfirmed:true},minced).ok,false);
+    assert.equal(verifyProductionLabel({...entry,confirmed:true},minced).ok,true);
+    assert.equal(verifyProductionLabel({...entry,reviewReason:"Conflicting reads · check barcode"},minced,"review").ok,false);
+    assert.equal(verifyProductionLabel({...entry,weight:"0.650"},minced,"review").ok,false);
+    assert.equal(verifyProductionLabel({...entry,ocrText:ocrText+"\nTOTAL PRICE 7.620"},minced,"review").ok,false);
+  }
+ });
+}
+
+test("sheet 5 · stray 15.575 needs explicit photo confirmation of 7.620 in both rate orders",()=>{
+ for(const r of [both,recipe([5200,5500])]){
+  const text="TOTAL PRICE 15.575";
+  const row={...scan(r,text),weight:"1.465",unit:"5.200",printed:"7.620"};
+  const edit=inferManualValues(barcode,r,row.weight,row.unit,text,true);
+  assert.equal(edit.matched,true);
+  assert.equal(edit.printed,"7.620");
+  assert.equal(verifyProductionLabel(row,r).ok,false);
+  const checked=verifyProductionLabel(row,r,"photo");
+  assert.ok(checked.photoKey);
+  assert.equal(checked.printed,7620);
+  const saved={...row,confirmed:true,checkedPhotoTotal:checked.photoKey};
+  assert.equal(verifyProductionLabel(saved,r).ok,true);
+  assert.equal(calculateProduction([saved],r).finishedGrams,1465);
+  for(const change of [{checkedPhotoTotal:undefined},{autoConfirmed:true},{weight:"1.385"},
+    {ocrText:"TOTAL PRICE 15.580"},{photoUri:""},{ocrText:text+"\nUNIT PRICE 5.500"}]){
+    assert.equal(verifyProductionLabel({...saved,...change},r).ok,false);
+  }
+ }
 });

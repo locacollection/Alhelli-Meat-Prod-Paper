@@ -16,3 +16,12 @@ test("reject ambiguous or inconsistent numeric cells instead of guessing",()=>{
   assert.equal(nativeStickerFields(sticker.map((x,i)=>i===5?{...x,text:"10.000"}:x)),"");
   assert.equal(nativeStickerFields(sticker.slice(0,4)),"");
 });
+
+import {stickerOcrText} from "../lib/native-sticker-fields.ts";
+test("crop excludes amounts above the logo but preserves competing barcodes",()=>{
+ const lines=[observation("9650610191608",10,2),observation("TOTAL PRICE 15.575",200,1),
+   observation("11.745",200,3),observation("AlHelli",120,45),...sticker];
+ const read={text:"raw OCR",blocks:[{lines}]};
+ assert.equal(stickerOcrText(read),["9650610191608","AlHelli",...sticker.map(s=>s.text)].join("\n"));
+ assert.equal(stickerOcrText({...read,blocks:[{lines:lines.slice(4)}]}),"raw OCR");
+});

@@ -907,7 +907,7 @@ function BatchWorkspace() {
       setMessage("Enter unit price (BD/kg).");
       return;
     }
-    const inferred = inferManualValues(existing.barcode, selectedRecipe, weight, unit, stickerText(existing));
+    const inferred = inferManualValues(existing.barcode, selectedRecipe, weight, unit, stickerText(existing), Boolean(existing.fromPhoto&&existing.photoUri));
     if(!inferred.matched){
       setMessage(inferred.reason);
       return;
@@ -991,18 +991,30 @@ function BatchWorkspace() {
   function confirmLabel(entry: LabelEntry) {
     const recipe=chosen.find(r=>r.id===entry.recipeId) ?? selectedRecipe;
     if (!recipe) return;
-    const validation = verifyProductionLabel(entry, recipe, "review");
+    const validation = verifyProductionLabel(entry, recipe, "photo");
     if (!validation.ok) { setMessage(validation.reason); return; }
-    // Persist the freshly decoded barcode values before confirming. This also
-    // repairs stale values already present in an older in-progress paper.
-    setEntries(current => current.map(item => item.id === entry.id
-      ? { ...item, weight: formatKg(validation.grams), unit: formatMoney(validation.unit), printed: formatMoney(validation.printed), matchedProfileId: validation.profileId, kind: validation.code === recipe.issue?.code ? "input" : "normal", confirmed: true, autoConfirmed: false, reviewReason: undefined }
-      : item));
-    setSavedPaperId(null);
-    markReviewed(entry,true);
-    setLastConfirmed({draft:draftId,id:entry.id,barcode:entry.barcode});
-    setRecentRates(current=>({...current,[reviewPriceKey(entry,recipe)]:formatMoney(validation.unit)}));
-    setMessage("Label confirmed");
+    const checkedPhotoTotal="photoKey" in validation?validation.photoKey:undefined;
+    if(checkedPhotoTotal){
+      Alert.alert("Check the sticker total", "Does this sticker show "+formatKg(validation.grams)+" kg at "+
+        formatMoney(validation.unit)+" BD/kg and a total of "+formatMoney(validation.printed)+" BD?",[
+          {text:"Cancel",style:"cancel"},{text:"Confirm "+formatMoney(validation.printed)+" BD",onPress:saveConfirmed}
+        ]);
+      return;
+    }
+    saveConfirmed();
+    function saveConfirmed(){
+      if(!validation.ok || !recipe)return;
+      // Persist the freshly decoded barcode values before confirming. This also
+      // repairs stale values already present in an older in-progress paper.
+      setEntries(current => current.map(item => item.id === entry.id
+        ? { ...item, checkedPhotoTotal, weight: formatKg(validation.grams), unit: formatMoney(validation.unit), printed: formatMoney(validation.printed), matchedProfileId: validation.profileId, kind: validation.code === recipe.issue?.code ? "input" : "normal", confirmed: true, autoConfirmed: false, reviewReason: undefined }
+        : item));
+      setSavedPaperId(null);
+      markReviewed(entry,true);
+      setLastConfirmed({draft:draftId,id:entry.id,barcode:entry.barcode});
+      setRecentRates(current=>({...current,[reviewPriceKey(entry,recipe)]:formatMoney(validation.unit)}));
+      setMessage("Label confirmed");
+    }
   }
 
   function reopenLabel(entry:LabelEntry){
@@ -1132,6 +1144,8 @@ function BatchWorkspace() {
 
   const editingEntry = entries.find(item => item.id === editingId) ?? null;
   const editingCode = editingEntry?.barcode.slice(2,6) ?? "";
+  const editingTotal=editingEntry&&selectedRecipe
+    ? inferManualValues(editingEntry.barcode,selectedRecipe,weight,unit).printed : "";
   const editingRates = selectedRecipe?.priceVersions[editingCode] ?? [];
 
 
@@ -1720,7 +1734,7 @@ function BatchWorkspace() {
             {editingEntry?.photoUri ? <Image source={{ uri: editingEntry.photoUri }} style={styles.editStickerPreview} resizeMode="contain" /> : null}
             <View style={styles.editInstructions}>
               <Ionicons name="information-circle-outline" size={20} color={colors.green} />
-              <Text style={styles.editInstructionsText}>{editingEntry?.barcode}</Text>
+              <Text style={styles.editInstructionsText}>{editingEntry?.barcode}{editingTotal?" · Total "+editingTotal+" BD":""}</Text>
             </View>
             {editingEntry && <>
               {selectedRecipe && editingRates.length > 1 && <>

@@ -1,6 +1,6 @@
 import { labelCropRegion } from "./label-crop";
 import {sameSticker} from "./sheet-vision";
-import {nativeStickerFields} from "./native-sticker-fields";
+import {nativeStickerFields,stickerLines,stickerOcrText} from "./native-sticker-fields";
 import {findStickerShapes,secondaryRead,correctedPhoto} from "./vision-photo";
 import { File } from "expo-file-system";
 import { fieldImage, fieldText, tilt } from "./sticker-fields";
@@ -470,18 +470,20 @@ export async function scanAndCropSheetLabels(
     for(const {frame:f,text} of lines){
       if(!f) continue;
       const numeric=printedEans(text).length || /\d[.,]\d{3}/.test(text);
-      if(!numeric&&!/WEIGHT|UNIT\s*PRICE|TOTAL\s*PRICE/i.test(text))continue;
+      if(!numeric&&!/AL\s*HELLI|WEIGHT|UNIT\s*PRICE|TOTAL\s*PRICE/i.test(text))continue;
       const y=f.top+f.height/2;
       const matches=regions.filter(({crop})=>f.left>=crop.originX && f.left+f.width<=crop.originX+crop.width &&
         y>=crop.originY && y<=crop.originY+crop.height);
       if(matches.length===1){
         matches[0].cells.push({text,frame:f});
-        if(numeric)matches[0].local.add(text);
+
       }
     }
     for(const {d,local,cells} of regions){
       // Reuse positioned sheet cells only inside one unambiguous sticker.
-      const fields=nativeStickerFields(cells);
+      const kept=stickerLines(cells);
+      for(const {text} of kept)if(printedEans(text).length || /\d[.,]\d{3}/.test(text))local.add(text);
+      const fields=nativeStickerFields(kept);
       if(fields)local.add(fields);
       if(!d.unsupported && d.bounds.height<=d.bounds.width) d.smartText=[...local].join("\n");
     }
@@ -626,9 +628,9 @@ export async function scanAndCropSheetLabels(
             if(ocrCandidate.uri!==sticker.uri)scratch.add(ocrCandidate.uri);
             labelOcrReads++;
             const recognized = await TextRecognition.recognize(ocrCandidate.uri);
-            recognizedText = String(recognized.text || "");
+            recognizedText = stickerOcrText(recognized);
             {
-              const nativeLines=(recognized.blocks??[]).flatMap(block=>block.lines.flatMap(line=>[line,...(line.elements??[])]));
+              const nativeLines=stickerLines((recognized.blocks??[]).flatMap(block=>block.lines)).flatMap(line=>[line,...(line.elements??[])]);
               const fields=nativeStickerFields(nativeLines);
               if(fields)recognizedText=[recognizedText,fields].filter(Boolean).join("\n");
             }
@@ -754,7 +756,7 @@ export async function readStickerDetail(uri:string,needDigits=true,cancelled=()=
   try{
     const result=await TextRecognition.recognize(photo.uri);
     const lines=(result.blocks ?? []).flatMap(b=>b.lines);
-    text.push(result.text || "");
+    text.push(stickerOcrText(result));
     for(const line of lines) if(printedEans(line.text).length) text.push(line.text);
     if(!cancelled() && photo.width>=photo.height && photo.height>=250 && photo.width<=1000 && photo.uri!==uri){
       try{
@@ -769,7 +771,7 @@ export async function readStickerDetail(uri:string,needDigits=true,cancelled=()=
       if(corrected){
         try{
           const result=await TextRecognition.recognize(corrected);
-          text.push(result.text || "");
+          text.push(stickerOcrText(result));
         }finally{try{new File(corrected).delete();}catch{}}
       }
     }catch{/* OCR observations remain available */}

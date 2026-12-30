@@ -38,3 +38,21 @@ export function nativeStickerFields(observations:Observation[]){
   if(weight<=0 || unit<=0 || total<=0 || Math.abs(weight*unit-total*1000)>5000)return "";
   return selected.map((n,i)=>fieldNames[i]+" "+n.value).join("\n");
 }
+
+// A crop may include the bottom of the previous label. Ignore amount
+// lines above a single store header only when the field row is below it.
+// Retain barcode lines so competing EANs still trigger barcode review.
+export function stickerLines<T extends Observation>(lines:T[]){
+  const headers=lines.filter(l=>l.frame && /AL\s*HELLI/i.test(l.text));
+  const header=headers[0]?.frame;
+  if(headers.length!==1||!header||!lines.some(l=>l.frame&&l.frame.top>header.top+header.height&&
+    /WEIGHT|UNIT\s*PRICE/i.test(l.text)))return lines;
+  return lines.filter(({text,frame})=>!frame||frame.top+frame.height>=header.top||
+    text.replace(/\D/g,"").length>=13||!(/\d[.,]\d{3}|TOTAL|UNIT\s*PRICE/i.test(text)));
+}
+
+export function stickerOcrText(result:{text:string;blocks?:{lines:Observation[]}[]}){
+  const lines=(result.blocks??[]).flatMap(b=>b.lines);
+  const kept=stickerLines(lines);
+  return kept.length===lines.length?result.text||"":kept.map(l=>l.text).join("\n");
+}
