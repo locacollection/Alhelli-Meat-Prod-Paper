@@ -28,9 +28,16 @@ export function auditBatch(groups:Group[],pages:Page[],date:string,today:string,
   const typical=new Map([...weights].filter(([,values])=>values.length>=10).map(([code,values])=>[code,median(values)]));
   const seen=new Map<string,number>();
   const entries=groups.flatMap(g=>g.entries);
+  const firstPhoto = new Map<string,number>();
   for(const p of pages){
     if(p.stickerCheckFailed) warnings.push("Sheet "+p.photoNumber+" · sticker check unavailable");
     const codes=entries.filter(e=>e.sheetId===p.sheetId).map(e=>e.barcode);
+    for(const code of new Set(codes.filter(c=>/^\d{13}$/.test(c)))){
+      const first=firstPhoto.get(code);
+      if(first!==undefined && first!==p.photoNumber)
+        warnings.push("Possible repeat · sheets "+first+" and "+p.photoNumber+" · "+code);
+      else firstPhoto.set(code,p.photoNumber);
+    }
     const key=signature(codes);
     if(!key || !key.includes("|")) continue;
     if(seen.has(key)) warnings.push("Sheets "+seen.get(key)+" and "+p.photoNumber+" · same barcode list");

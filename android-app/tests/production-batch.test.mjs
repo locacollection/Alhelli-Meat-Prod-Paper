@@ -310,3 +310,60 @@ test("manual verification rejects wrong rates, totals, steps, recipes, barcode o
   assert.equal(paired.totals.issueGrams,5000);
   assert.equal(paired.totals.wastageGrams,735);
 });
+
+const {mixedGrn,inputProfiles,resolveRecipeProfiles,recipePriceVersions}=await import("../lib/recipe-profiles.ts");
+const {mixedRecipes}=await import("../lib/production-batch.ts");
+const {auditBatch}=await import("../lib/batch-audit.ts");
+const {inferManualValues}=await import("../lib/production-core.ts");
+const product=(item_code,product_name,unit_price_fils,trained=true,grn_only=false)=>({
+  id:item_code,item_code,product_name,unit_price_fils,grn_only,weight_step_grams:5,rounding_fils:5,
+  review_status:trained?"validated":"collecting",archived_at:null,price_version:1,
+  pattern_mode:trained?"price5_verified":"unknown",barcode_prefix:null
+});
+const catalog=[product("5060","Arabic Lamb With Bone",4900,false),product("7454","Arabic Lamb Fat",2250),
+  product("5089","Arabic Mutton Liver",4900),product("6544","Tikka",3750,false,true)];
+const lamb={id:"lamb",name:"Arabic Lamb",issue:{code:"5060",name:"Arabic Lamb With Bone"},
+  outputs:catalog.slice(1,3).map(p=>({code:p.item_code,name:p.product_name})),
+  priceVersions:Object.fromEntries(catalog.map(p=>[p.item_code,recipePriceVersions(catalog,p.item_code)]))};
+function sampleEAN(plu,total){
+  const raw="96"+plu+learningPriceVerifier(total)+String(total).padStart(5,"0");
+  return raw+(10-[...raw].reduce((a,b,i)=>a+Number(b)*(i%2?3:1),0)%10)%10;
+}
+test("untrained lamb input is selectable only as a paper input",()=>{
+  assert.ok(inputProfiles(catalog).some(p=>p.id==="5060"));
+  const refs={issue_profile_id:"5060",output_profile_ids:["7454","5089"]};
+  assert.deepEqual(resolveRecipeProfiles(refs,catalog).errors,[]);
+  assert.ok(resolveRecipeProfiles({...refs,output_profile_ids:["6544"]},catalog).errors.length);
+  assert.equal(indexRecipes([lamb]).owners.has("5060"),false);
+  assert.deepEqual(lamb.priceVersions["5060"],[]);
+});
+test("mixed photo batch generates only detected papers, with GRN manual check and output-only lamb",()=>{
+  const grn=mixedGrn(catalog);
+  const all=mixedRecipes([veal,beef,lamb,third],grn);
+  const {owners,conflicts}=indexRecipes(all);
+  assert.deepEqual(conflicts,[]);
+  const chicken=sampleEAN("6544",5830);
+  assert.equal(inferOcrValues(chicken,grn,"").matched,false);
+  assert.equal(inferManualValues(chicken,grn,"2.355","3.750").matched,false);
+  const rows=[["7454",1025,"0.455","2.250"],["5089",3235,"0.660","4.900"],["5089",3750,"0.765","4.900"],["6544",5830,"2.355","2.475"]].map(([code,total,weight,unit],i)=>{
+    const barcode=sampleEAN(code,total),recipe=routeLabel(barcode,owners).recipe;
+    const v=inferManualValues(barcode,recipe,weight,unit);
+    assert.ok(v.matched,v.reason);
+    return {id:"m"+i,barcode,recipeId:recipe.id,confirmed:true,manualEvidence:true,weight,unit,printed:v.printed,sheetId:"photo"+(i%2),sheetColumn:1,sheetRow:i+1};
+  });
+  const populated=groupPapers(all,[...labels,...rows]).filter(g=>g.entries.length);
+  assert.equal(populated.length,4);
+  assert.ok(populated.every(g=>g.ready));
+  const issue=populated.find(g=>g.recipe.id==="lamb");
+  assert.equal(issue.totals.wastageGrams,0);
+  assert.deepEqual(paperLines(issue).inputs,[["5060","Arabic Lamb With Bone",1880]]);
+  assert.equal(buildProductionPaperPayload(issue.entries,lamb,issue.totals,details,"test").issue_weight_grams,1880);
+  assert.equal(populated.find(p=>!p.recipe.issue).totals.finishedGrams,2355);
+});
+test("shared outputs require an explicit assignment and overlapping photos warn",()=>{
+  const alt={...third,outputs:veal.outputs};
+  assert.equal(indexRecipes([alt,veal],{"5061":veal.id}).owners.get("5061").id,veal.id);
+  const repeated=[{...labels[0],sheetId:"a"},{...labels[0],sheetId:"b"}];
+  const result=auditBatch(groupPapers([veal],repeated),["a","b"].map((sheetId,i)=>({sheetId,photoNumber:i+1,detections:[]})),"2026-12-30","2026-12-30",[]);
+  assert.ok(result.warnings.some(w=>w.includes("Possible repeat")));
+});

@@ -7,7 +7,7 @@ import { supabase } from "../lib/supabase";
 import { useAuth } from "../providers/auth-provider";
 import {useAppearance,screenStyles} from "../providers/appearance";
 import { AlhelliSeal } from "../components/AlhelliSeal";
-import { cleanRecipeProductName as cleanProductName, preferredRecipeProfiles, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../lib/recipe-profiles";
+import { cleanRecipeProductName as cleanProductName, inputProfiles, preferredRecipeProfiles, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../lib/recipe-profiles";
 
 type Profile = RecipeProfile;
 type Recipe = { id: string; name: string; issue_profile_id: string; output_profile_ids: string[]; updated_at?: string };
@@ -60,9 +60,7 @@ export default function RecipeManagerScreen() {
   const productProfiles = useMemo(() => preferredRecipeProfiles(profiles), [profiles]);
   const issue = profiles.find(p => p.id === issueId);
   const eligibleOutputs = productProfiles.filter(p => !issue || String(p.item_code) !== String(issue.item_code));
-  const trainingOnlyCount = new Set(profiles.filter(profile =>
-    !productProfiles.some(ready => String(ready.item_code) === String(profile.item_code))
-  ).map(profile => String(profile.item_code))).size;
+  const inputs = useMemo(() => inputProfiles(profiles), [profiles]);
   const unavailableOutputs = outputIds.filter(id => {
     const saved = profiles.find(profile => profile.id === id);
     return !saved || !eligibleOutputs.some(profile => String(profile.item_code) === String(saved.item_code));
@@ -93,7 +91,7 @@ export default function RecipeManagerScreen() {
     if (!outputIds.length) { setMessage("Select at least one Recipe GRN output product."); return; }
     const resolved = resolveRecipeProfiles({ issue_profile_id: issueId, output_profile_ids: outputIds }, profiles);
     if (resolved.errors.length || !resolved.issue) {
-      setMessage(resolved.errors.join(" ") || "Choose a verified input product.");
+      setMessage(resolved.errors.join(" ") || "Choose an active input product.");
       return;
     }
     setSaving(true); setMessage("");
@@ -181,17 +179,16 @@ export default function RecipeManagerScreen() {
                 <Pressable onPress={() => name.trim() ? setStep("input") : setMessage("Enter a recipe name first.")} style={styles.save}><Text style={styles.saveText}>Next</Text></Pressable>
               </> : null}
               {step === "input" ? <>
-                {trainingOnlyCount > 0 && <Text style={styles.small}>{trainingOnlyCount} product{trainingOnlyCount === 1 ? "" : "s"} need verification.</Text>}
-                {!productProfiles.length && <Text style={styles.message}>Train or restore an active verified price in Barcode Learning, then return here.</Text>}
-                {!!issueId && !productProfiles.some(profile => String(profile.item_code) === String(issue?.item_code)) && <Text style={styles.message}>The saved input is no longer ready. Select a verified replacement.</Text>}
-                {!!query && !productProfiles.some(matchProduct) && <Text style={styles.small}>No matches</Text>}
-                {productProfiles.filter(matchProduct).map(profile => (
+                {!inputs.length && <Text style={styles.message}>Add a product in Barcode Learning.</Text>}
+                {!!issueId && !inputs.some(profile => String(profile.item_code) === String(issue?.item_code)) && <Text style={styles.message}>The saved input is no longer ready. Select an active replacement.</Text>}
+                {!!query && !inputs.some(matchProduct) && <Text style={styles.small}>No matches</Text>}
+                {inputs.filter(matchProduct).map(profile => (
                   <Pressable key={profile.id} onPress={() => { setIssueId(profile.id); setOutputIds(ids => ids.filter(id => profiles.find(p => p.id === id)?.item_code !== profile.item_code)); }} style={[styles.option, String(issue?.item_code) === String(profile.item_code) && styles.optionSelected]}>
-                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {recipePriceVersions(profiles, String(profile.item_code)).map(v=>price(v.unitPriceFils)+"/kg").join(" · ")}</Text></View>
+                    <View style={{ flex: 1 }}><Text style={styles.optionName}>{cleanProductName(profile.product_name)}</Text><Text style={styles.small}>PLU {profile.item_code} · {profile.review_status !== "validated" ? "Input from outputs · zero waste" : recipePriceVersions(profiles, String(profile.item_code)).map(v=>price(v.unitPriceFils)+"/kg").join(" · ")}</Text></View>
                     <Ionicons name={String(issue?.item_code) === String(profile.item_code) ? "radio-button-on" : "radio-button-off"} size={21} color={colors.green} />
                   </Pressable>
                 ))}
-                <View style={styles.stepActions}><Pressable onPress={() => setStep("details")} style={styles.secondaryStep}><Text style={styles.secondaryText}>Back</Text></Pressable><Pressable onPress={() => productProfiles.some(profile => String(profile.item_code) === String(issue?.item_code)) ? setStep("outputs") : setMessage("Select a verified input product.")} style={styles.nextStep}><Text style={styles.saveText}>Choose outputs</Text></Pressable></View>
+                <View style={styles.stepActions}><Pressable onPress={() => setStep("details")} style={styles.secondaryStep}><Text style={styles.secondaryText}>Back</Text></Pressable><Pressable onPress={() => inputs.some(profile => String(profile.item_code) === String(issue?.item_code)) ? setStep("outputs") : setMessage("Select an active input product.")} style={styles.nextStep}><Text style={styles.saveText}>Choose outputs</Text></Pressable></View>
               </> : null}
               {step === "outputs" ? <>
                 {unavailableOutputs.map(id => (

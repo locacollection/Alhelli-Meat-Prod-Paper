@@ -37,9 +37,9 @@ import {
 } from "../../lib/production-core";
 import {useAppearance,screenStyles} from "../../providers/appearance";
 import { AlhelliSeal } from "../../components/AlhelliSeal";
-import { groupPapers, indexRecipes, routeLabel } from "../../lib/production-batch";
+import { groupPapers, indexRecipes, mixedRecipes, scanProducts, routeLabel } from "../../lib/production-batch";
 import { buildBatchHtml, buildProductionPaperPayload, type ProductionPaperDetails } from "../../lib/production-paper";
-import { grnProfiles, grnBundling, preferredRecipeProfiles, cleanRecipeProductName, isProductionProfile, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../../lib/recipe-profiles";
+import { mixedGrn, grnProfiles, grnBundling, preferredRecipeProfiles, cleanRecipeProductName, isProductionProfile, recipePriceVersions, resolveRecipeProfiles, type RecipeProfile } from "../../lib/recipe-profiles";
 
 type ProfileRow = RecipeProfile;
 type RecipeRow = {
@@ -172,10 +172,13 @@ function BatchWorkspace() {
 
   useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [productionStep, workStage]);
   const grnProducts = useMemo(() => preferredRecipeProfiles(grnProfiles(catalog)), [catalog]);
-  const grn = useMemo(() => grnBundling(catalog, grnCodes), [catalog, grnCodes]);
+  const [routes,setRoutes]=useState<Record<string,string>>({});
+  const automatic = !selectedIds.length && !grnCodes.length;
+  const grn = useMemo(() => automatic ? mixedGrn(catalog) : grnBundling(catalog,grnCodes), [catalog, grnCodes, automatic]);
   const selectedRecipes = useMemo(() => recipes.filter(r => selectedIds.includes(r.id)), [recipes, selectedIds]);
-  const chosen = useMemo(() => grn ? [...selectedRecipes, grn] : selectedRecipes, [grn, selectedRecipes]);
-  const { owners, conflicts } = useMemo(() => indexRecipes(chosen), [chosen]);
+  const chosen = useMemo(() => automatic ? mixedRecipes(recipes,grn) : grn ? [...selectedRecipes, grn] : selectedRecipes, [automatic, recipes, grn, selectedRecipes]);
+  const shared = useMemo(()=>automatic ? indexRecipes(chosen).conflicts : [],[automatic,chosen]);
+  const { owners, conflicts } = useMemo(() => indexRecipes(chosen,automatic ? routes : {}), [chosen,automatic,routes]);
   const staleCodes = grnCodes.filter(code => !grnProducts.some(p => String(p.item_code) === code));
   const available = selectedRecipes.length === selectedIds.length && (!grnCodes.length || !!grn) && !conflicts.length;
   const query = grnSearch.trim().toLowerCase();
@@ -196,9 +199,9 @@ function BatchWorkspace() {
   const draft=useMemo(()=>({
     id:draftId,date:paperDate,plant:paperPlant,staff:paperStaff,reference:paperReference,
     selectedIds,selectedId,grnCodes,entries:allEntries,reports,emptySheets,excluded,nextId,workStage,
-    recipes:chosen
+    routes,recipes:chosen
   }),[draftId,paperDate,paperPlant,paperStaff,paperReference,selectedIds,selectedId,grnCodes,
-    allEntries,reports,emptySheets,excluded,nextId,workStage,chosen]);
+    allEntries,reports,emptySheets,excluded,nextId,workStage,chosen,routes]);
 
   useEffect(()=>{
     if(!owner) return;
@@ -239,7 +242,7 @@ function BatchWorkspace() {
       setDraftId(id);setEntries(data.entries);setReports(data.reports);setNextId(data.nextId);
       setEmptySheets(data.emptySheets);setExcluded(data.excluded);
       setPaperDate(data.date);setPaperPlant(data.plant);setPaperStaff(data.staff);setPaperReference(data.reference);
-      setSelectedIds(data.selectedIds);setGrnCodes(data.grnCodes);setSelectedId(data.selectedId);
+      setRoutes(data.routes??{});setSelectedIds(data.selectedIds);setGrnCodes(data.grnCodes);setSelectedId(data.selectedId);
       setOffline(data.recipes);setRemoved(null);setAccepted("");setSavedPaperId(null);
       setLabelView(reviewTab(data.entries.filter(e=>e.recipeId===data.selectedId)));
       resetLabelFields();setMessage("");setWorkStage(data.workStage);setProductionStep("work");
@@ -258,7 +261,8 @@ function BatchWorkspace() {
       }).catch(()=>{if(active)setAuditStatus("failed");});
     return ()=>{active=false;};
   },[owner,screen,loaded,draftId]);
-  const active = available ? groups.find(group => group.recipe.id === selectedId) : undefined;
+  const visibleGroups=automatic && papers.length ? papers : groups;
+  const active = available ? visibleGroups.find(group => group.recipe.id === selectedId) ?? (automatic ? visibleGroups[0] : undefined) : undefined;
   const selectedRecipe = active?.recipe;
   const entries = active?.entries ?? [];
   const totals = active?.totals;
@@ -358,7 +362,7 @@ function BatchWorkspace() {
     setLoaded(false); setReviewNotes([]);
     if (!supabase || !session?.user) {
       setRecipes([]); setCatalog([]);
-      setEntries([]); setEmptySheets([]); setReports([]); setSavedPaperId(null); setSelectedId(""); setSelectedIds([]); setGrnCodes([]); setExcluded([]);
+      setEntries([]); setEmptySheets([]); setReports([]); setSavedPaperId(null); setRoutes({});setSelectedId(""); setSelectedIds([]); setGrnCodes([]); setExcluded([]);
       setLoading(false);
       return;
     }
@@ -771,7 +775,7 @@ function BatchWorkspace() {
       }
       setSavedPaperId(null);
       const needsEditing = additions.filter(item => !item.confirmed).length;
-      setMessage(watching.current ? additions.length + " labels · " + needsEditing + " to review · " + rejected.length + " excluded" : completed.length + " sheets scanned");
+      setMessage(watching.current ? new Set(additions.map(e=>e.recipeId)).size+" papers · "+additions.length + " labels · " + needsEditing + " to review · " + rejected.length + " excluded" : completed.length + " sheets scanned");
     } catch (error) {
       setMessage(error instanceof Error ? "Photo scan failed: " + error.message : "Photo scan failed. Use the individual barcode scanner instead.");
     } finally {
@@ -835,7 +839,7 @@ function BatchWorkspace() {
     setEntries([]); setEmptySheets([]); setNextId(1); setExcluded([]); setSavedPaperId(null);
     setReports([]); setMessage(""); resetLabelFields(); setWorkStage("details");
     setRecipeQuery(""); setRatesOpen(false); setGrnOpen(loaded && recipes.length === 0); setGrnSearch(""); setGrnCodes([]);
-    setSelectedId(""); setSelectedIds([]);
+    setRoutes({});setSelectedId(""); setSelectedIds([]);
     setProductionStep("recipe");
     void loadRecipes();
   }
@@ -908,6 +912,7 @@ function BatchWorkspace() {
       return;
     }
     const inferred = inferManualValues(existing.barcode, selectedRecipe, weight, unit, existing.ocrText || "");
+    if(selectedRecipe.reviewGrn?.[decoded.code] && !inferred.matched){setMessage(inferred.reason);return;}
     const updated: LabelEntry = {
       ...existing,
       weight: formatKg(grams),
@@ -919,7 +924,7 @@ function BatchWorkspace() {
       autoConfirmed: false,
       reviewReason: inferred.matched ? undefined : inferred.reason
     };
-    if(inferred.matched)recordCorrection(owner,updated);
+    if(inferred.matched && !selectedRecipe.reviewGrn?.[decoded.code])recordCorrection(owner,updated);
     setEntries(current => current.map(item => item.id === editingId ? updated : item));
     setSavedPaperId(null);
     setMessage(inferred.matched
@@ -1077,7 +1082,8 @@ function BatchWorkspace() {
   const auditKey=warnings.length?JSON.stringify([warnings,paperDate,allEntries.map(e=>[e.id,e.barcode,e.weight,e.unit,e.confirmed])]):"";
   const canFinalize = !sheetScanning && workStage==="summary" && loaded && auditStatus!=="loading" && !audit.errors.length &&
     (!warnings.length || accepted===auditKey) && available && !emptySheets.length && !excluded.length && papers.length > 0 &&
-    papers.every(group => group.ready) &&
+    papers.every(group => group.ready && group.entries.every(e =>
+      owners.get(e.manualPlu ?? e.barcode.slice(2,6))?.id===group.recipe.id)) &&
     papers.reduce((count, group) => count + group.entries.length, 0) === allEntries.length;
 
   function payloads(ownerId: string) {
@@ -1223,8 +1229,23 @@ function BatchWorkspace() {
                     if (pulse) { router.navigate("/(tabs)"); return; }
                     setProductionStep("home");
                   }} style={styles.backStep}><Ionicons name="arrow-back" size={18} color={colors.green} /><Text style={styles.historyButtonText}>Back</Text></Pressable>
-                  <Text style={styles.historyButtonText}>{chosen.length} {chosen.length === 1 ? "paper" : "papers"} selected</Text>
+                  <Text style={styles.historyButtonText}>{automatic ? "All recipes + GRN" : chosen.length+" selected"}</Text>
                 </View>
+                {loaded && <Pressable accessibilityRole="radio" accessibilityState={{checked:automatic}}
+                  onPress={()=>{setSelectedIds([]);setGrnCodes([]);setRoutes({});}}
+                  style={[styles.menuRow,automatic && styles.picked]}>
+                  <Ionicons name={automatic?"radio-button-on":"radio-button-off"} size={24} color={colors.green}/>
+                  <View style={styles.headingCopy}><Text style={styles.recipeName}>Mixed sheets</Text>
+                    <Text style={styles.recipeMeta}>Scan once · Separate recipe papers + GRN</Text></View>
+                </Pressable>}
+                {shared.map(code=><View key={code} style={styles.setupBox}>
+                  <Text style={styles.recipeName}>Choose paper for PLU {code}</Text>
+                  {chosen.filter(r=>scanProducts(r).some(p=>p.code===code)).map(r=>
+                    <Pressable key={r.id} style={[styles.menuRow,routes[code]===r.id&&styles.picked]} onPress={()=>setRoutes(old=>({...old,[code]:r.id}))}>
+                      <Ionicons name={routes[code]===r.id?"radio-button-on":"radio-button-off"} size={20} color={colors.green}/>
+                      <Text style={styles.recipeName}>{r.name}</Text>
+                    </Pressable>)}
+                </View>)}
                 {loaded && (!shift||grnOpen) && <View style={styles.setupBox}>
                   <Pressable style={styles.navRow} onPress={() => setGrnOpen(open => !open)} accessibilityRole="button" accessibilityState={{expanded:grnOpen}}>
                     <Ionicons name="list-outline" size={20} color={colors.green}/>
@@ -1232,7 +1253,7 @@ function BatchWorkspace() {
                     {!!grnCodes.length && <Text style={styles.historyButtonText}>{grnCodes.length}</Text>}
                     <Ionicons name={grnOpen ? "chevron-up" : "chevron-down"} size={18} color={colors.green}/>
                   </Pressable>
-                  {grn && !grnOpen && <Text style={[styles.recipeMeta,{marginBottom:8}]} numberOfLines={2}>{grn.outputs.map(p => p.name).join(", ")}</Text>}
+                  {!automatic && grn && !grnOpen && <Text style={[styles.recipeMeta,{marginBottom:8}]} numberOfLines={2}>{grn.outputs.map(p => p.name).join(", ")}</Text>}
                   {grnOpen && <>
                     {grnProducts.length > 0 && <>
                       <TextInput value={grnSearch} onChangeText={setGrnSearch} style={styles.input} placeholder="Name or PLU" placeholderTextColor={colors.muted}/>
@@ -1268,7 +1289,7 @@ function BatchWorkspace() {
                 {!!staleCodes.length && loaded && <Pressable onPress={() => setGrnCodes(codes => codes.filter(c => !staleCodes.includes(c)))}>
                   <Text style={styles.errorText}>Remove unavailable GRN products ({staleCodes.join(", ")})</Text>
                 </Pressable>}
-                {!!conflicts.length && <Text style={styles.errorText}>PLU {conflicts.join(", ")} is selected twice. Keep each PLU on one paper.</Text>}
+                {!automatic && !!conflicts.length && <Text style={styles.errorText}>PLU {conflicts.join(", ")} is selected twice. Keep each PLU on one paper.</Text>}
                 {loaded && selectedRecipes.length !== selectedIds.length && <Pressable onPress={() => setSelectedIds(selectedRecipes.map(r => r.id))}><Text style={styles.errorText}>Remove unavailable recipe selections</Text></Pressable>}
                 {(!shift||!grnOpen)&&<>
                 {loaded && recipes.length > 0 && <Text style={[styles.groupLabel,{marginBottom:10}]}>RECIPES</Text>}
@@ -1341,9 +1362,9 @@ function BatchWorkspace() {
                       <Text style={styles.historyButtonText}>Batches</Text>
                     </Pressable>
                   </View>
-                  {groups.length > 1 && groups.map(group => (
-                    <Pressable key={group.recipe.id} accessibilityRole="radio" accessibilityState={{checked:group.recipe.id === selectedId}} style={[styles.recipeOption, group.recipe.id === selectedId && styles.picked]} onPress={() => { setSelectedId(group.recipe.id); setLabelView(reviewTab(group.entries)); }}>
-                      <Ionicons name={group.recipe.id === selectedId ? "radio-button-on" : "radio-button-off"} size={18} color={colors.green}/>
+                  {(!automatic || papers.length>0) && visibleGroups.length > 1 && visibleGroups.map(group => (
+                    <Pressable key={group.recipe.id} accessibilityRole="radio" accessibilityState={{checked:group.recipe.id === active?.recipe.id}} style={[styles.recipeOption, group.recipe.id === active?.recipe.id && styles.picked]} onPress={() => { setSelectedId(group.recipe.id); setLabelView(reviewTab(group.entries)); }}>
+                      <Ionicons name={group.recipe.id === active?.recipe.id ? "radio-button-on" : "radio-button-off"} size={18} color={colors.green}/>
                       <View style={{flex:1}}>
                         <Text style={styles.recipeName}>{group.recipe.name}</Text>
                         <Text style={styles.recipeMeta}>{group.entries.length} labels · {!group.entries.length ? "No paper" : group.ready ? "Ready" : "Check labels"}</Text>
@@ -1364,14 +1385,15 @@ function BatchWorkspace() {
                     <Ionicons name={ratesOpen ? "chevron-up" : "chevron-down"} size={18} color={colors.green}/>
                   </Pressable>
                   {ratesOpen && <>
-                  {selectedRecipe.issue && <Text style={styles.recipeMeta}>Input: {selectedRecipe.issue.name} · PLU {selectedRecipe.issue.code} · {(selectedRecipe.priceVersions[selectedRecipe.issue.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>}
+                  {selectedRecipe.issue && !selectedRecipe.priceVersions[selectedRecipe.issue.code]?.length && <Text style={styles.recipeMeta}>Input from outputs · zero waste</Text>}
+                  {selectedRecipe.issue && !!selectedRecipe.priceVersions[selectedRecipe.issue.code]?.length && <Text style={styles.recipeMeta}>Input: {selectedRecipe.issue.name} · PLU {selectedRecipe.issue.code} · {(selectedRecipe.priceVersions[selectedRecipe.issue.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>}
                   {selectedRecipe.outputs.map(output => (
                     <Text key={output.code} style={styles.recipeMeta}>Output: {output.name} · PLU {output.code} · {(selectedRecipe.priceVersions[output.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>
                   ))}
                   </>}
                 </View>}
                 {shift?<View style={{padding:14,borderRadius:20,backgroundColor:colors.ink,gap:12,marginVertical:10}}>
-                  <View style={styles.navRow}><Text style={{color:"white",fontWeight:"800",fontSize:16,flex:1}}>{selectedRecipe.name}</Text><Text style={{color:"#D5FC73",fontWeight:"700"}}>{entries.length} labels</Text></View>
+                  <View style={styles.navRow}><Text style={{color:"white",fontWeight:"800",fontSize:16,flex:1}}>{automatic && (workStage==="scan" || !papers.length) ? "Mixed sheets" : selectedRecipe.name}</Text><Text style={{color:"#D5FC73",fontWeight:"700"}}>{entries.length} labels</Text></View>
                   <View style={{flexDirection:"row",gap:6}}>{steps.map((step,i)=><Pressable key={step.key} accessibilityRole="tab" accessibilityState={{selected:workStage===step.key}} disabled={!!savedPaperId&&step.key!=="summary"} onPress={()=>setWorkStage(step.key)} style={{flex:1,alignItems:"center",gap:6,paddingVertical:8,borderRadius:12,backgroundColor:step.key===workStage?"#D5FC73":"#293657"}}>
                     <Ionicons name={i===0?"scan-outline":i===1?"search":i===2?"create-outline":"receipt-outline"} size={19} color={step.key===workStage?colors.ink:"white"}/>
                     <Text style={{color:step.key===workStage?colors.ink:"white",fontWeight:"700",fontSize:11}}>{["Capture","Verify","Details","Paper"][i]}</Text>
@@ -1457,15 +1479,15 @@ function BatchWorkspace() {
 
                   {selectedRecipe.issue && <View style={styles.totalRow}>
                     <View style={{flex:1}}>
-                      <Text style={styles.totalLabel}>Input · PLU {selectedRecipe.issue.code}</Text>
+                      <Text style={styles.totalLabel}>{selectedRecipe.issue.name} · PLU {selectedRecipe.issue.code}</Text>
                       {totals.standaloneGrams > 0 && <Text style={styles.outputMeta}>
                         {totals.batches > 0 ? formatKg(totals.issueGrams - totals.standaloneGrams) + " kg paired + " : ""}
-                        {formatKg(totals.standaloneGrams)} kg standalone
+                        {formatKg(totals.standaloneGrams)} kg from outputs
                       </Text>}
                     </View>
                     <Text style={styles.totalValue}>{formatKg(totals.issueGrams)} kg</Text>
                   </View>}
-                  {selectedRecipe.outputs.filter(output => selectedRecipe.issue || counts[output.code]).map(output => (
+                  {selectedRecipe.outputs.filter(output => counts[output.code] || (!automatic && selectedRecipe.issue)).map(output => (
                     <View style={styles.totalRow} key={output.code}>
                       <View style={{flex:1}}>
                         <Text style={styles.outputName}>{output.name}</Text>
@@ -1547,7 +1569,7 @@ function BatchWorkspace() {
       </ScrollView>
       {session && productionStep === "recipe" && loaded && (
         <View style={styles.actionDock}>
-          {!!conflicts.length && <Text style={styles.errorText}>Duplicate PLU {conflicts.join(", ")}</Text>}
+          {!!conflicts.length && <Text style={styles.errorText}>{automatic?"Choose paper for PLU ":"Duplicate PLU "}{conflicts.join(", ")}</Text>}
                     <Pressable disabled={!available || !chosen.length} style={[styles.primaryButton, styles.continueButton, (!available || !chosen.length) && {backgroundColor:pulse?colors.muted:"#615F58"}]} onPress={() => {
                       const start = () => {
                         setDraftId("draft-"+Date.now());setPaperDate(todayDate());setPaperReference("");setPaperStaff("");setAccepted("");setRemoved(null);setOffline([]);
@@ -1555,7 +1577,7 @@ function BatchWorkspace() {
                         setMessage(""); setSavedPaperId(null); setWorkStage(steps[0].key); setProductionStep("work");
                       };
                       start();
-                    }}><Text style={styles.primaryText}>{chosen.length ? (pulse?"Scan labels (":"Continue (") + chosen.length + ")" : "Select products or recipes"}</Text></Pressable>
+                    }}><Text style={styles.primaryText}>{automatic && chosen.length ? "Scan mixed sheets" : chosen.length ? (pulse?"Scan labels (":"Continue (") + chosen.length + ")" : "Select products or recipes"}</Text></Pressable>
         </View>
       )}
 

@@ -10,6 +10,7 @@ export type ProductionPriceVersion = {
   patternMode: string;
 };
 export type ProductionRecipe = {
+  reviewGrn?: Record<string,{id:string;step:number;rounding:number}>;
   id: string;
   name: string;
   issue: RecipeProduct | null;
@@ -194,6 +195,11 @@ export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrTex
   const decoded = decodeBarcode(barcode, recipe);
   if ("error" in decoded) return { weight: "", unit: "", printed: "", profileId: "", matched: false, reason: decoded.error };
 
+  if (!recipe.issue && recipe.reviewGrn?.[decoded.code]) {
+    const total=decodeLearningBarcodePrice(decoded.barcode,"price5_verified");
+    return {weight:"",unit:"",printed:total ? formatMoney(total) : "",profileId:"",matched:false,
+      reason:"GRN · Edit to enter printed weight and price, then confirm."};
+  }
   const versions = recipe.priceVersions[decoded.code] ?? [];
   if (versions.length === 1) {
     const match = nearestSingleVersionMatch(barcode, recipe);
@@ -265,6 +271,16 @@ export function inferManualValues(barcode: string, recipe: ProductionRecipe, wei
   const enteredUnit = fixed3(unitText);
   if (enteredGrams === null || enteredUnit === null) {
     return { weight: weightText, unit: unitText, printed: "", profileId: "", matched: false, reason: "Enter both the label weight in kg and unit price in BD/kg." };
+  }
+  const review=!recipe.issue && recipe.reviewGrn?.[decoded.code];
+  if(review && !recipe.priceVersions[decoded.code]?.length){
+    const total=decodeLearningBarcodePrice(decoded.barcode,"price5_verified");
+    if(total && enteredGrams>0 && enteredGrams%review.step===0 && enteredUnit>0 &&
+       roundedLearningPrice(enteredGrams,enteredUnit,review.rounding)===total)
+      return {weight:formatKg(enteredGrams),unit:formatMoney(enteredUnit),printed:formatMoney(total),
+        profileId:review.id,matched:true,reason:""};
+    return {weight:weightText,unit:unitText,printed:"",profileId:"",matched:false,
+      reason:"Check the printed weight and price against the GRN barcode total."};
   }
   // OCR is advisory only. The manual values must match the barcode's encoded
   // total and exactly one saved price-version/weight pair.

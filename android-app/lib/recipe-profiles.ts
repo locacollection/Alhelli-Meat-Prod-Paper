@@ -57,13 +57,26 @@ export function preferredRecipeProfiles<T extends RecipeProfile>(profiles: reado
     String(a.item_code).localeCompare(String(b.item_code)));
 }
 
+// An input can supply the name and PLU on a paper without supplying a scanner rate.
+export function inputProfiles<T extends RecipeProfile>(profiles: readonly T[]): T[] {
+  const active = new Map(preferredRecipeProfiles(profiles).map(p => [String(p.item_code), p]));
+  for (const p of [...profiles].sort((a,b)=>b.price_version-a.price_version)) {
+    const code = String(p.item_code);
+    if (!active.has(code) && p.archived_at === null && p.review_status !== "validated" &&
+        /^\d{4}$/.test(code) && p.product_name.trim()) active.set(code,p);
+  }
+  return [...active.values()].sort((a,b)=>a.product_name.localeCompare(b.product_name));
+}
+
 export function resolveRecipeProfiles<T extends RecipeProfile>(refs: RecipeProfileRefs, profiles: readonly T[]) {
   const byId = new Map(profiles.map(profile => [profile.id, profile]));
   const preferredByCode = new Map(preferredRecipeProfiles(profiles).map(profile => [String(profile.item_code), profile]));
   const errors: string[] = [];
   const resolve = (id: string, role: string) => {
     const saved = byId.get(id);
-    const replacement = saved && preferredByCode.get(String(saved.item_code));
+    const replacement = saved && (preferredByCode.get(String(saved.item_code)) ??
+      (role === "Input" && saved.archived_at === null && saved.review_status !== "validated" &&
+        /^\d{4}$/.test(String(saved.item_code)) && saved.product_name.trim() ? saved : undefined));
     if (!replacement) errors.push(saved
       ? role + " PLU " + saved.item_code + " has no active verified price. Train or restore a price in Barcode Learning."
       : role + " profile is missing. Choose a replacement in Recipe Book.");
@@ -136,3 +149,20 @@ export const chickenSamples = [
   { barcode: "9665448075952", weight_grams: 2025, total_price_fils: 7595 },
   { barcode: "9652449068656", weight_grams: 1830, total_price_fils: 6865 }
 ];
+
+// Mixed sheets keep untrained GRN stickers visible for explicit printed-value review.
+// Never send an unverified rate to the scanner.
+export function mixedGrn(profiles: readonly RecipeProfile[]): import("./production-core").ProductionRecipe | null {
+  const flagged = profiles.filter(p=>p.grn_only && p.archived_at===null);
+  const verified = preferredRecipeProfiles(flagged);
+  const result = grnBundling(profiles,verified.map(p=>String(p.item_code))) ??
+    {id:"grn:products",name:"GRN products only",issue:null,outputs:[] as {code:string;name:string}[],priceVersions:{}};
+  const review: NonNullable<import("./production-core").ProductionRecipe["reviewGrn"]> = {};
+  for(const p of inputProfiles(flagged)){
+    const code=String(p.item_code);
+    if(p.review_status!=="collecting" || !(p.weight_step_grams>0) || ![1,5].includes(p.rounding_fils)) continue;
+    review[code]={id:p.id,step:p.weight_step_grams,rounding:p.rounding_fils};
+    result.outputs.push({code,name:cleanRecipeProductName(p.product_name)});
+  }
+  return result.outputs.length ? {...result,reviewGrn:review} : null;
+}
