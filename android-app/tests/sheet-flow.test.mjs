@@ -705,3 +705,15 @@ test("captions already inside decoded sticker crops cannot create giant overlapp
   assert.equal(anchors.length,1);
   assert.ok(anchors[0].y>1200);
 });
+
+test("fast narrow sheet warns about missing fifth row before the last barcode",async()=>{
+ const hits=[322,434,568,680,915].map(y=>box(y,barcode,310,56,26));
+ const result=await run("",{fast:true,skipOcr:true,checkStickers:()=>{},scan:uri=>uri==="sheet"?hits:[]});
+ assert.equal(result.labels.length,6);
+ const missing=result.labels[4];
+ assert.equal(missing.barcode,"");
+ assert.equal(missing.possible,true);
+ assert.equal(missing.scanOrder,5);
+ assert.equal(result.labels[5].row,6);
+ assert.equal(inspectRead(missing,new Map(),new Set(),true).state,"possible");
+});

@@ -45,6 +45,36 @@ function windowAt(x:number,y:number,w:number,h:number,imageWidth:number,imageHei
     originY:Math.max(0,Math.min(imageHeight-height,Math.round(y-height/2))),width,height};
 }
 
+// Estimate missing interior rows only from repeated spacing in one column.
+// A gap is a review marker, never a barcode or a quantity.
+export function interiorGaps(boxes:Bounds[]){
+  const columns:Bounds[][]=[];
+  const result:Bounds[]=[];
+  for(const b of boxes.filter(b=>b.width>b.height&&b.height>0).sort((a,b)=>midX(a)-midX(b))){
+    const col=columns.find(c=>Math.abs(midX(c[0])-midX(b))<=Math.min(c[0].width,b.width)*1.25);
+    if(col)col.push(b);else columns.push([b]);
+  }
+  for(const col of columns){
+    if(col.length<4)continue;
+    col.sort((a,b)=>midY(a)-midY(b));
+    const width=median(col.map(b=>b.width)),height=median(col.map(b=>b.height));
+    const distances=col.slice(1).map((b,i)=>midY(b)-midY(col[i]));
+    const pitch=median(distances.filter(d=>d>width*.95&&d<width*3.3));
+    if(!pitch||distances.filter(d=>Math.abs(d-pitch)<pitch*.24).length<2)continue;
+    distances.forEach((distance,i)=>{
+      const n=Math.round(distance/pitch);
+      if(n<2||n>4||Math.abs(distance/pitch-n)>.32)return;
+      const a=col[i],b=col[i+1];
+      for(let k=1;k<n;k++){
+        const x=midX(a)+(midX(b)-midX(a))*k/n,y=midY(a)+distance*k/n;
+        if(!boxes.some(o=>Math.abs(midX(o)-x)<width && Math.abs(midY(o)-y)<pitch*.5))
+          result.push({x:x-width/2,y:y-height/2,width,height});
+      }
+    });
+  }
+  return result;
+}
+
 // A missing first or last sticker leaves no internal gap. Search the ends
 // of each column too. Estimated positions never become production entries.
 export function recoveryWindows(boxes:Bounds[],width:number,height:number){
@@ -318,7 +348,7 @@ export async function scanAndCropSheetLabels(
   const refreshAnchors=()=>{textAnchors=stickerCandidates(lines,currentBoxes(),imageWidth,imageHeight,!fast);};
   // A large internal gap is still worth searching, even if two independent
   // detectors cannot read the sticker in the empty-looking region.
-  const hasGap=(boxes:Bounds[])=>boxes.some(a=>boxes.some(b=>{
+  const hasGap=(boxes:Bounds[])=>interiorGaps(boxes).length>0 || boxes.some(a=>boxes.some(b=>{
     const size=Math.max(a.width,b.width);
     if(Math.abs(a.x-b.x)>size*.8 || b.y-a.y<size*3.1) return false;
     return !boxes.some(c=>c.y>a.y && c.y<b.y && Math.abs(c.x-a.x)<size*.8);
@@ -403,7 +433,7 @@ export async function scanAndCropSheetLabels(
         // Reserve the full legacy recovery allowance when independent checking
         // is unavailable; cap production recovery even on very noisy sheets.
         const targets:Bounds[]=[];
-        for(const b of [...shapes,...textAnchors])
+        for(const b of [...interiorGaps(boxes),...shapes,...textAnchors])
           if(unresolvedAnchor(b) && !targets.some(t=>sameSticker(t,b)))targets.push(b);
         const legacyBudget=(needsGrid?4:0)+originalWindows.length;
         const budget=options?.checkStickers
@@ -463,6 +493,9 @@ export async function scanAndCropSheetLabels(
     // the original OCR observations rather than recognizing the sheet again.
     for(const bounds of stickerCandidates(lines,geometryDetections.map(d=>d.bounds),imageWidth,imageHeight))
       geometryDetections.push({bounds,barcode:"",possible:true,issue:"Possible missed sticker · check label"});
+    for(const bounds of interiorGaps(geometryDetections.filter(d=>!d.possible).map(d=>d.bounds))){
+      if(unresolvedAnchor(bounds))geometryDetections.push({bounds,barcode:"",possible:true,issue:"Possible missed sticker · check gap"});
+    }
     const boxes=geometryDetections.filter(d=>!d.possible).map(d=>d.bounds);
     const regions=geometryDetections.map(d=>({
       d,crop:labelCropRegion(imageWidth,imageHeight,d.bounds,boxes,d.possible),local:new Set<string>(),cells:[] as PrintedLine[]

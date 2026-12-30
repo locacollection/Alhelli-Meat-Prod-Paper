@@ -80,7 +80,9 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
     {title:"Total",value:check.ok?formatMoney(check.printed):entry.printed,unit:"BD",field:"printed" as const}
   ];
   const blocked=warning===printWarning;
-  const inactive=!checkUnit&&evidence.unit.length===1&&!!product&&!recipe.reviewGrn?.[code]&&
+  const training=recipe.training?.[code]?.find(v=>v.id===entry.matchedProfileId||
+    (evidence.unit.length===1&&v.unitPriceFils===evidence.unit[0]));
+  const inactive=!training&&!checkUnit&&evidence.unit.length===1&&!!product&&!recipe.reviewGrn?.[code]&&
     !recipe.priceVersions[code]?.some(rate=>rate.unitPriceFils===evidence.unit[0]);
   const values=valueFields.map(({title,value,unit,field})=>{
     const common=choices.length && choices.every(c=>c[field]===choices[0][field])?choices[0][field]:"";
@@ -142,7 +144,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
       onPress={()=>setDetails(!details)} style={s.warning}>
       <View style={{flexDirection:"row",alignItems:"center",gap:5}}>
         <Ionicons name="alert-circle-outline" color={colors.amber} size={17}/>
-        <Text style={[s.reason,{flex:1}]}>{visual?(checkBarcodeTotal?"Check total · "+formatMoney(check.printed)+" BD from barcode":checkUnit?"Check price · "+formatMoney(check.unit)+" BD/kg on sticker":"Check photo, then confirm"):inactive?"Price "+formatMoney(evidence.unit[0])+" BD/kg is not active · check Products":blocked?"Printed values conflict · check price or rescan":possible?"Check sticker details":conflict?"Conflicting reads · check barcode":check.ok?"Check printed values":shortIssue(warning)}</Text>
+        <Text style={[s.reason,{flex:1}]}>{training&&!check.ok?"Edit · Check printed weight and training price":visual?(checkBarcodeTotal?"Check total · "+formatMoney(check.printed)+" BD from barcode":checkUnit?"Check price · "+formatMoney(check.unit)+" BD/kg on sticker":"Check photo, then confirm"):inactive?"Price "+formatMoney(evidence.unit[0])+" BD/kg is not active · check Products":blocked?"Printed values conflict · check price or rescan":possible?"Check sticker details":conflict?"Conflicting reads · check barcode":check.ok?"Check printed values":shortIssue(warning)}</Text>
         <Ionicons name={details?"chevron-up":"chevron-down"} color={colors.amber} size={16}/>
       </View>
       {details && <Text style={s.detail}>{warning}</Text>}

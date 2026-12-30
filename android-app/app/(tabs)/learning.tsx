@@ -1,5 +1,5 @@
 import { amountText, parseMilliAmount } from "../../lib/learning-amount";
-import { router,useLocalSearchParams } from "expo-router";
+import { router,useLocalSearchParams,useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { chickenItems, chickenSamples } from "../../lib/recipe-profiles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -165,7 +165,7 @@ export default function LearningScreen() {
     }
   }, [session?.user?.id]);
 
-  useEffect(() => { void loadProfiles(); }, [loadProfiles]);
+  useFocusEffect(useCallback(() => { void loadProfiles(); }, [loadProfiles]));
 
   useEffect(() => {
     if (!requestKey || requestKey === openedRequest.current || loading || refreshing || error || !session?.user) return;

@@ -10,6 +10,7 @@ export type ProductionPriceVersion = {
   patternMode: string;
 };
 export type ProductionRecipe = {
+  training?:Record<string,ProductionPriceVersion[]>;
   reviewGrn?: Record<string,{id:string;step:number;rounding:number}>;
   id: string;
   name: string;
@@ -223,6 +224,13 @@ export function inferOcrValues(barcode:string,recipe:ProductionRecipe,ocrText:st
   const decoded=decodeBarcode(barcode,recipe);
   const empty={weight:"",unit:"",printed:"",profileId:"",matched:false};
   if("error" in decoded)return {...empty,reason:decoded.error};
+  const pending=recipe.training?.[decoded.code]?.find(v=>e.unit.includes(v.unitPriceFils));
+  if(pending){
+    const total=decodeLearningBarcodePrice(decoded.barcode,pending.patternMode);
+    return {...empty,weight:e.weight.length===1?formatKg(e.weight[0]):"",
+      unit:e.unit.length===1?formatMoney(e.unit[0]):"",printed:total?formatMoney(total):"",
+      reason:"Edit to check the printed weight and learning price."};
+  }
   if (!recipe.issue && recipe.reviewGrn?.[decoded.code]) {
     const total=decodeLearningBarcodePrice(decoded.barcode,"price5_verified");
     return {weight:"",unit:"",printed:total ? formatMoney(total) : "",profileId:"",matched:false,
@@ -327,9 +335,26 @@ export function printedProduct(recipe:ProductionRecipe,code:string,text:string){
   return hits.length===1 ? hits[0] : undefined;
 }
 
+// Only the explicit editor and a human-confirmed photo can use training rates.
+export function editRecipe(recipe:ProductionRecipe,code:string):ProductionRecipe{
+  const pending=recipe.training?.[code];
+  if(!pending?.length)return recipe;
+  const reviewGrn={...recipe.reviewGrn};
+  delete reviewGrn[code];
+  return {...recipe,reviewGrn,training:{...recipe.training,[code]:[]},priceVersions:{...recipe.priceVersions,
+    [code]:[...(recipe.priceVersions[code]??[]),...pending]}};
+}
+
 export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecipe, mode:"validate"|"review"|"photo"="validate") {
+  const plu=entry.barcode.slice(2,6);
+  if(entry.fromPhoto && entry.manualEvidence && !entry.autoConfirmed && !entry.manualPlu &&
+     recipe.training?.[plu]?.some(v=>v.id===entry.matchedProfileId)){
+    recipe=editRecipe(recipe,plu);
+  }
   const text=stickerText(entry);
   const evidence=printEvidence(text);
+  if(entry.fromPhoto && recipe.training?.[plu]?.some(v=>evidence.unit.includes(v.unitPriceFils)))
+    return {ok:false as const,reason:"Edit to check the printed weight and learning price."};
   if(entry.manualPlu){
     const match=manualProduct(recipe,entry.manualPlu,entry.matchedProfileId??"",entry.weight);
     if(!match.ok) return match;

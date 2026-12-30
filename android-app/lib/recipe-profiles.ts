@@ -68,13 +68,14 @@ export function inputProfiles<T extends RecipeProfile>(profiles: readonly T[]): 
   return [...active.values()].sort((a,b)=>a.product_name.localeCompare(b.product_name));
 }
 
-export function resolveRecipeProfiles<T extends RecipeProfile>(refs: RecipeProfileRefs, profiles: readonly T[]) {
+export function resolveRecipeProfiles<T extends RecipeProfile>(refs: RecipeProfileRefs, profiles: readonly T[], training?: (profiles:T[],code:string)=>T[]) {
   const byId = new Map(profiles.map(profile => [profile.id, profile]));
   const preferredByCode = new Map(preferredRecipeProfiles(profiles).map(profile => [String(profile.item_code), profile]));
   const errors: string[] = [];
   const resolve = (id: string, role: string) => {
     const saved = byId.get(id);
     const replacement = saved && (preferredByCode.get(String(saved.item_code)) ??
+      training?.([...profiles],String(saved.item_code))[0] ??
       (role === "Input" && saved.archived_at === null && saved.review_status !== "validated" &&
         /^\d{4}$/.test(String(saved.item_code)) && saved.product_name.trim() ? saved : undefined));
     if (!replacement) errors.push(saved

@@ -1,9 +1,11 @@
+import {withTraining,trainingProfiles,type TrainingSample} from "../../lib/batch-learning";
+import {syncSamples} from "../../lib/sample-sync";
 import {recordScan,recordCorrection} from "../../lib/scan-history";
 import {scanTask} from "../../lib/scan-queue";
 import {ZoomSurface} from "../../components/ZoomSurface";
 import {sheetMarkerLayout} from "../../lib/sheet-marker-layout";
 import {GuidedCamera} from "../../components/GuidedCamera";
-import {counters,sheetSummary,sheetRows} from "../../lib/sheet-summary";
+import {counters,sheetSummary,sheetRows,recoveredPosition,insertSheetEntry,restoreSheetOrder} from "../../lib/sheet-summary";
 import {applySuggestion,recoverSticker,type Suggestion} from "../../lib/smart-scan";
 import {saveDraft,readDraft,listDrafts,deleteDraft,photoKey,type DraftInfo} from "../../lib/local-batches";
 import {adjustSuggestionRow,auditBatch} from "../../lib/batch-audit";
@@ -32,7 +34,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import {
-  decodeBarcode, formatKg, formatMoney, stickerText, verifiedReading, inferManualValues, inferOutputValues, verifyProductionLabel,
+  editRecipe, decodeBarcode, formatKg, formatMoney, stickerText, verifiedReading, inferManualValues, inferOutputValues, verifyProductionLabel,
   type LabelEntry, type ProductionPriceVersion, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import {useAppearance,screenStyles} from "../../providers/appearance";
@@ -176,7 +178,7 @@ function BatchWorkspace() {
   const automatic = !selectedIds.length && !grnCodes.length;
   const grn = useMemo(() => automatic ? mixedGrn(catalog) : grnBundling(catalog,grnCodes), [catalog, grnCodes, automatic]);
   const selectedRecipes = useMemo(() => recipes.filter(r => selectedIds.includes(r.id)), [recipes, selectedIds]);
-  const chosen = useMemo(() => automatic ? mixedRecipes(recipes,grn) : grn ? [...selectedRecipes, grn] : selectedRecipes, [automatic, recipes, grn, selectedRecipes]);
+  const chosen = useMemo(() => (automatic ? mixedRecipes(recipes,grn) : grn ? [...selectedRecipes, grn] : selectedRecipes).map(r=>withTraining(r,catalog)), [automatic, recipes, grn, selectedRecipes,catalog]);
   const shared = useMemo(()=>automatic ? indexRecipes(chosen).conflicts : [],[automatic,chosen]);
   const { owners, conflicts } = useMemo(() => indexRecipes(chosen,automatic ? routes : {}), [chosen,automatic,routes]);
   const staleCodes = grnCodes.filter(code => !grnProducts.some(p => String(p.item_code) === code));
@@ -186,6 +188,17 @@ function BatchWorkspace() {
   const groups = useMemo(() => groupPapers(chosen, allEntries), [chosen, allEntries]);
   const papers = groups.filter(group => group.entries.length);
   const owner=session?.user.id ?? "";
+  const [learningNote,setLearningNote]=useState("");
+  const currentOwner=useRef(owner);
+  currentOwner.current=owner;
+  const learn=useCallback((sample?:TrainingSample)=>{
+    void syncSamples(owner,p=>{
+      if(owner!==currentOwner.current)return;
+      setCatalog(items=>items.map(item=>item.id===p.id?p:item));
+      setLearningNote(p.item_code+" · "+formatMoney(p.unit_price_fils)+" BD/kg · "+
+        (isProductionProfile(p)?"Verified · "+p.sample_count+" samples":p.sample_count+" / 4 samples"));
+    },sample).catch(()=>{if(owner===currentOwner.current)setLearningNote("Sample sync incomplete · retry on next visit");});
+  },[owner]);
   const [draftId,setDraftId]=useState("");
   const [drafts,setDrafts]=useState<DraftInfo[]>([]);
   const [localStatus,setLocalStatus]=useState("");
@@ -239,8 +252,9 @@ function BatchWorkspace() {
     try{
       const data=await readDraft<typeof draft>(owner,id);
       if(!data) throw Error();
-      setDraftId(id);setEntries(data.entries);setReports(data.reports);setNextId(data.nextId);
-      setEmptySheets(data.emptySheets);setExcluded(data.excluded);
+      const sorted=restoreSheetOrder(data.reports,data.entries,data.excluded);
+      setDraftId(id);setEntries(sorted.entries);setReports(sorted.reports);setNextId(data.nextId);
+      setEmptySheets(data.emptySheets);setExcluded(sorted.excluded);
       setPaperDate(data.date);setPaperPlant(data.plant);setPaperStaff(data.staff);setPaperReference(data.reference);
       setRoutes(data.routes??{});setSelectedIds(data.selectedIds);setGrnCodes(data.grnCodes);setSelectedId(data.selectedId);
       setOffline(data.recipes);setRemoved(null);setAccepted("");setSavedPaperId(null);
@@ -386,7 +400,7 @@ function BatchWorkspace() {
       const unavailableRecipes: string[] = [];
       const built: ProductionRecipe[] = [];
       for (const row of (recipeResult.data ?? []) as RecipeRow[]) {
-        const resolved = resolveRecipeProfiles(row, profiles);
+        const resolved = resolveRecipeProfiles(row, profiles, trainingProfiles);
         if (!resolved.issue || resolved.errors.length) {
           unavailableRecipes.push(row.name + " · " + (resolved.errors.join(" ") || "Check the input product."));
           continue;
@@ -468,6 +482,7 @@ function BatchWorkspace() {
         }
       }
       setCatalog(profiles);
+      learn();
       setRecipes([...built, ...derived]);
       setReviewNotes(unavailableRecipes);
       setLoaded(true);
@@ -480,7 +495,7 @@ function BatchWorkspace() {
     } finally {
       if (request === recipeLoadRequest.current) setLoading(false);
     }
-  }, [session?.user?.id]);
+  }, [session?.user?.id,learn]);
 
   useFocusEffect(useCallback(() => {
     if(!queueRunning.current) void loadRecipes();
@@ -579,6 +594,26 @@ function BatchWorkspace() {
       y>=d.bounds.y-d.bounds.width*1.52 && y<=d.bounds.y+d.bounds.height+2/scale);
     if(guess>=0){
       const candidate=allEntries.find(e=>e.sheetId===page.sheetId && e.sheetOrder===guess+1);
+      const marker=page.detections[guess];
+      if(candidate && !queueRunning.current && !candidate.barcode){
+        retryLock.current=true;setRetrying(true);
+        try{
+          const hit=await retryAt(page.uri,page.width,page.height,page.detections.filter((d,i)=>i!==guess&&!d.dismissed),x,y);
+          if(hit?.barcode&&owners.has(hit.barcode.slice(2,6))){
+            const repaired=scanEntry(hit,{state:"review",reason:"Check recovered barcode"},owners,selectedRecipe,{
+              id:candidate.id,sheetId:page.sheetId,sheetColumn:marker.column,sheetRow:marker.row,
+              sheetOrder:guess+1,sheetY:hit.bounds.y+hit.bounds.height/2
+            });
+            if(repaired){
+              setEntries(rows=>rows.map(r=>r.id===candidate.id?repaired:r));
+              setReports(pages=>pages.map(p=>p.sheetId!==page.sheetId?p:{...p,detections:p.detections.map((d,i)=>
+                i!==guess?d:{...d,bounds:hit.bounds,barcode:hit.barcode,state:"review",reason:"Check recovered barcode"})}));
+              return;
+            }
+          }
+        }catch{/* Keep the original crop available in Review. */}
+        finally{retryLock.current=false;setRetrying(false);}
+      }
       if(candidate){
         watching.current=false;setReviewMode("quick");setPriorityRow(candidate.id);setFocusSheet(page.sheetId);setSelectedId(candidate.recipeId ?? selectedId);setWorkStage("review");setLabelView("review");
         setScanStage(null);setMessage("");return;
@@ -592,7 +627,7 @@ function BatchWorkspace() {
       if(!hit){Alert.alert("Already marked","Tap the bars of an unmarked sticker.");return;}
       await recoverSticker(hit,owners,(uri,digits,cancel)=>readStickerDetail(uri,digits,cancel,true));
       const mark=inspectRead(hit,owners,new Set(catalog.map(p=>String(p.item_code))),true);
-      const order=page.detections.length+1;
+      const order=recoveredPosition(page.detections,hit);
       const entry=scanEntry(hit,mark,owners,selectedRecipe,{
         id:String(nextId),sheetId:page.sheetId,sheetColumn:hit.column,sheetRow:hit.row,
         sheetY:hit.bounds.y+hit.bounds.height/2,sheetOrder:order
@@ -604,20 +639,16 @@ function BatchWorkspace() {
         ],{cancelable:false}));
         if(!add) return;
       }
-      // Keep scan numbers stable. Row positions include excluded labels so
-      // adding a missing sticker cannot create a pair across a foreign PLU.
       const currentPage=reports.find(p=>p.sheetId===page.sheetId) ?? rawStage;
-      const detections=currentPage.detections.map(d=>d.column===hit.column && d.row>=hit.row ? {...d,row:d.row+1}:d);
-      detections.push({...hit,...mark});
-      const updated={...currentPage,detections,total:order};
+      const detections=currentPage.detections.map(d=>!d.dismissed && d.column===hit.column && d.row>=hit.row ? {...d,row:d.row+1}:d);
+      detections.splice(order-1,0,{...hit,...mark});
+      setExcluded(current=>current.map(value=>value.startsWith("Sheet "+page.photoNumber+" · #")
+        ? value.replace(/#(\d+)/,(_,n)=>"#"+(+n>=order?+n+1:n)):value));
+      const updated={...currentPage,detections,total:detections.length,checked:detections.length};
       setReports(current=>current.map(p=>p.sheetId===page.sheetId?updated:p));
       setScanStage(updated);setRemoved(null);
       if(!page.total) setEmptySheets(current=>current.filter(item=>item.id!==page.sheetId));
-      setEntries(current=>{
-        const shifted=current.map(e=>e.sheetId===page.sheetId && e.sheetColumn===hit.column &&
-          e.sheetRow!==undefined && e.sheetRow>=hit.row ? {...e,sheetRow:e.sheetRow+1}:e);
-        return entry ? [...shifted,entry] : shifted;
-      });
+      setEntries(current=>insertSheetEntry(current,page.sheetId,hit,order,entry));
       if(entry){
         setNextId(n=>n+1);
         setSelectedId(entry.recipeId ?? selectedId);
@@ -907,7 +938,7 @@ function BatchWorkspace() {
       setMessage("Enter unit price (BD/kg).");
       return;
     }
-    const inferred = inferManualValues(existing.barcode, selectedRecipe, weight, unit, stickerText(existing), Boolean(existing.fromPhoto&&existing.photoUri));
+    const inferred = inferManualValues(existing.barcode, existing.fromPhoto?editRecipe(selectedRecipe,decoded.code):selectedRecipe, weight, unit, stickerText(existing), Boolean(existing.fromPhoto&&existing.photoUri));
     if(!inferred.matched){
       setMessage(inferred.reason);
       return;
@@ -1013,6 +1044,10 @@ function BatchWorkspace() {
       markReviewed(entry,true);
       setLastConfirmed({draft:draftId,id:entry.id,barcode:entry.barcode});
       setRecentRates(current=>({...current,[reviewPriceKey(entry,recipe)]:formatMoney(validation.unit)}));
+      if(entry.fromPhoto && entry.photoUri && !entry.manualPlu && validation.profileId){
+        learn({profile_id:validation.profileId,barcode:entry.barcode,weight_grams:validation.grams,
+          total_price_fils:validation.printed,unit:validation.unit});
+      }
       setMessage("Label confirmed");
     }
   }
@@ -1142,11 +1177,16 @@ function BatchWorkspace() {
     }
   }
 
+  const priceList=(r:ProductionRecipe,code:string)=>[
+    ...(r.priceVersions[code]??[]).map(v=>formatMoney(v.unitPriceFils)+" BD/kg"),
+    ...(r.training?.[code]??[]).map(v=>formatMoney(v.unitPriceFils)+" · Learning")
+  ].join(" / ");
   const editingEntry = entries.find(item => item.id === editingId) ?? null;
   const editingCode = editingEntry?.barcode.slice(2,6) ?? "";
-  const editingTotal=editingEntry&&selectedRecipe
-    ? inferManualValues(editingEntry.barcode,selectedRecipe,weight,unit).printed : "";
-  const editingRates = selectedRecipe?.priceVersions[editingCode] ?? [];
+  const editSource=editingEntry?.fromPhoto && selectedRecipe?editRecipe(selectedRecipe,editingCode):selectedRecipe;
+  const editingTotal=editingEntry&&editSource
+    ? inferManualValues(editingEntry.barcode,editSource,weight,unit).printed : "";
+  const editingRates = editSource?.priceVersions[editingCode] ?? [];
 
 
   return (
@@ -1398,10 +1438,10 @@ function BatchWorkspace() {
                     <Ionicons name={ratesOpen ? "chevron-up" : "chevron-down"} size={18} color={colors.green}/>
                   </Pressable>
                   {ratesOpen && <>
-                  {selectedRecipe.issue && !selectedRecipe.priceVersions[selectedRecipe.issue.code]?.length && <Text style={styles.recipeMeta}>Input from outputs · zero waste</Text>}
-                  {selectedRecipe.issue && !!selectedRecipe.priceVersions[selectedRecipe.issue.code]?.length && <Text style={styles.recipeMeta}>Input: {selectedRecipe.issue.name} · PLU {selectedRecipe.issue.code} · {(selectedRecipe.priceVersions[selectedRecipe.issue.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>}
+                  {selectedRecipe.issue && !selectedRecipe.priceVersions[selectedRecipe.issue.code]?.length && !selectedRecipe.training?.[selectedRecipe.issue.code]?.length && <Text style={styles.recipeMeta}>Input from outputs · zero waste</Text>}
+                  {selectedRecipe.issue && (!!selectedRecipe.priceVersions[selectedRecipe.issue.code]?.length || !!selectedRecipe.training?.[selectedRecipe.issue.code]?.length) && <Text style={styles.recipeMeta}>Input: {selectedRecipe.issue.name} · PLU {selectedRecipe.issue.code} · {priceList(selectedRecipe,selectedRecipe.issue.code)}</Text>}
                   {selectedRecipe.outputs.map(output => (
-                    <Text key={output.code} style={styles.recipeMeta}>Output: {output.name} · PLU {output.code} · {(selectedRecipe.priceVersions[output.code] ?? []).map(version => formatMoney(version.unitPriceFils) + " BD/kg").join(" / ")}</Text>
+                    <Text key={output.code} style={styles.recipeMeta}>Output: {output.name} · PLU {output.code} · {priceList(selectedRecipe,output.code)}</Text>
                   ))}
                   </>}
                 </View>}
@@ -1578,6 +1618,7 @@ function BatchWorkspace() {
             )}
           </>
         )}
+        {!!learningNote && <Text style={styles.message}>{learningNote}</Text>}
         {!!message && <Text style={styles.message}>{message}</Text>}
       </ScrollView>
       {session && productionStep === "recipe" && loaded && (
@@ -1603,6 +1644,7 @@ function BatchWorkspace() {
         statusBarTranslucent navigationBarTranslucent onRequestClose={closeQuickReview}>
         <SafeAreaProvider>
           <SafeAreaView style={{flex:1,backgroundColor:colors.canvas}}>
+            {!!learningNote&&<Text style={styles.message}>{learningNote}</Text>}
             <QuickReviewQueue key={(quickSheet||"batch")+":"+priorityRow}
               items={quickItems} recipes={recipeMap}
               title={focusedReport?"Sheet "+focusedReport.photoNumber:"All products"}
@@ -1737,11 +1779,12 @@ function BatchWorkspace() {
               <Text style={styles.editInstructionsText}>{editingEntry?.barcode}{editingTotal?" · Total "+editingTotal+" BD":""}</Text>
             </View>
             {editingEntry && <>
-              {selectedRecipe && editingRates.length > 1 && <>
+              {selectedRecipe && (editingRates.length > 1 || !!selectedRecipe.training?.[editingCode]?.length) && <>
                 <Text style={styles.editFieldLabel}>Printed price · BD/kg</Text>
                 <View style={{flexDirection:"row",flexWrap:"wrap",gap:8}}>
                   {editingRates.map(rate=>{
                     const value=formatMoney(rate.unitPriceFils);
+                    const training=selectedRecipe.training?.[editingCode]?.some(v=>v.id===rate.id);
                     const picked=parseLabelAmount(unit)===rate.unitPriceFils;
                     return <Pressable key={rate.id} accessibilityRole="radio" accessibilityState={{checked:picked}}
                       style={[styles.confirmRate,picked && {backgroundColor:colors.greenSoft,borderColor:colors.green}]}
@@ -1750,10 +1793,10 @@ function BatchWorkspace() {
                           ...selectedRecipe,priceVersions:{[editingCode]:[rate]}
                         });
                         setUnit(value);
-                        if(!weight.trim())setWeight(values.weight);
+                        if(!weight.trim()&&!training)setWeight(values.weight);
                         setMessage(values.weight ? "" : "Check the printed weight for this price.");
                       }}>
-                      <Text style={{color:picked?colors.green:colors.ink,fontWeight:"700"}}>{value}</Text>
+                      <Text style={{color:picked?colors.green:colors.ink,fontWeight:"700"}}>{value}{training?" · Learning":""}</Text>
                     </Pressable>;
                   })}
                 </View>

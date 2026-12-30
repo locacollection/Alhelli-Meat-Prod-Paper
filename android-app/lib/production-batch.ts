@@ -22,7 +22,7 @@ export function mixedRecipes(recipes: ProductionRecipe[], grn: ProductionRecipe 
 }
 
 export function scanProducts(recipe: ProductionRecipe) {
-  return recipe.issue && recipe.priceVersions[recipe.issue.code]?.length
+  return recipe.issue && (recipe.priceVersions[recipe.issue.code]?.length || recipe.training?.[recipe.issue.code]?.length)
     ? [recipe.issue,...recipe.outputs] : recipe.outputs;
 }
 
