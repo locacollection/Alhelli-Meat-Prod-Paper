@@ -62,3 +62,44 @@ test("missing OCR or a single field requires review and explicit selection",()=>
  }
  assert.deepEqual(printEvidence("WEIGHT 1465 G\nUNIT PRICE BD 5.200\nTOTAL PRICE BD 7.620"),{weight:[1465],unit:[5200],printed:[7620]});
 });
+
+function veal(barcode,rate,ocrText,input=false){
+ const code=barcode.slice(2,6),product={code,name:"Veal"};
+ const r={id:"veal",name:"Veal",issue:input?product:null,outputs:input?[]:[product],
+   priceVersions:{[code]:[{id:"rate",unitPriceFils:rate,weightStepGrams:5,roundingFils:5,barcodePrefix:"96"+code,patternMode:"price5_verified"}]}};
+ const owners=new Map([[code,r]]),read={barcode,photoUri:"sticker",ocrText};
+ const mark=inspectRead(read,owners,new Set([code]),true);
+ return {r,row:scanEntry(read,mark,owners,r,{id:"row",sheetId:"A"})};
+}
+test("19 · incomplete OCR permits direct visual confirmation of the unique input pair",()=>{
+ for(const text of ["","WEIGHT 3.140","UNIT PRICE 3.650","TOTAL PRICE 11.460"]){
+   const {r,row}=veal("9658767114600",3650,text,true);
+   assert.equal(row.confirmed,false);
+   assert.equal(verifyProductionLabel(row,r).ok,false);
+   const check=verifyProductionLabel(row,r,"review");
+   assert.deepEqual([check.ok,check.grams,check.unit,check.printed],[true,3140,3650,11460]);
+   assert.equal(verifyProductionLabel({...row,confirmed:true},r).ok,true);
+   assert.equal(verifyProductionLabel({...row,weight:"3.145"},r,"review").ok,false);
+ }
+});
+test("25 · a copied rate in total requires a tap, retains barcode total and survives draft revalidation",()=>{
+ for(const text of ["TOTAL PRICE 5.200","WEIGHT 0.640 UNIT PRICE 5.200 TOTAL PRICE 5.200","WEIGHT 0.640 UNIT PRICE 5.200 TOTAL PRICE 3.330\nTOTAL PRICE 5.200"]){
+   const {r,row}=veal("9650613033301",5200,text);
+   assert.equal(row.confirmed,false);
+   assert.equal(verifiedReading(row.barcode,r,text),false);
+   const check=verifyProductionLabel(row,r,"review");
+   assert.deepEqual([check.ok,check.grams,check.unit,check.printed],[true,640,5200,3330]);
+   assert.equal(verifyProductionLabel({...row,confirmed:true,autoConfirmed:true},r).ok,false);
+   const totals=calculateProduction([{...row,confirmed:true}],r);
+   assert.deepEqual([totals.pending,totals.finishedGrams,totals.finishedValueFils],[0,640,3330]);
+ }
+});
+test("visual review does not excuse wrong weights, price, barcode totals or ambiguous matches",()=>{
+ for(const text of ["TOTAL PRICE 3.335","TOTAL PRICE 5.200\nTOTAL PRICE 3.335","WEIGHT 0.645 TOTAL PRICE 5.200","UNIT PRICE 5.500 TOTAL PRICE 5.200"]){
+   const {r,row}=veal("9650613033301",5200,text);
+   assert.equal(verifyProductionLabel(row,r,"review").ok,false);
+ }
+ const ambiguous={...scan(both,""),weight:"1.385",unit:"5.500",printed:"7.620"};
+ assert.equal(verifyProductionLabel(ambiguous,both,"review").ok,false);
+ assert.equal(verifyProductionLabel({...ambiguous,ocrText:printed},both,"review").ok,false);
+});

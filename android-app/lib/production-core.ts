@@ -186,6 +186,19 @@ export function stickerText(entry:{ocrText?:string;smartText?:string}){
 export function printConflict(e:Evidence,grams:number,unit:number,total:number){
   return e.weight.some(v=>v!==grams)||e.unit.some(v=>v!==unit)||e.printed.some(v=>v!==total);
 }
+// A price repeated in the total cell is a possible OCR column mix-up.
+// Never use it to choose between prices or to auto-confirm a sticker.
+export const checkTotal="Check the barcode total against the sticker.";
+export function repeatedRate(e:Evidence,unit:number,total:number){
+  return total!==unit && e.printed.includes(unit) && e.printed.every(v=>v===unit||v===total);
+}
+function visualPair(candidates:ReturnType<typeof enumerateBarcodeCandidates>,e:Evidence){
+  const pairs=candidates.filter(({grams,version})=>
+    e.weight.every(v=>v===grams)&&e.unit.every(v=>v===version.unitPriceFils));
+  if(pairs.length!==1)return null;
+  const pair=pairs[0];
+  return e.printed.every(v=>v===pair.total)||repeatedRate(e,pair.version.unitPriceFils,pair.total)?pair:null;
+}
 export const printWarning="Printed values conflict. Check the active price or rescan this sticker.";
 export function verifiedReading(barcode:string,recipe:ProductionRecipe,text:string) {
   const evidence=printEvidence(text);
@@ -207,6 +220,8 @@ export function inferOcrValues(barcode:string,recipe:ProductionRecipe,ocrText:st
   const candidates=enumerateBarcodeCandidates(barcode,recipe);
   const remaining=candidates.filter(m=>!printConflict(e,m.grams,m.version.unitPriceFils,m.total));
   if(!remaining.length){
+    const pair=visualPair(candidates,e);
+    if(pair)return {...valuesFromMatch(pair),matched:false,reason:checkTotal};
     if(e.weight.length||e.unit.length||e.printed.length){
       // Preserve the sticker reading, never substitute a different saved rate.
       const totals=new Set(candidates.map(m=>m.total));
@@ -297,7 +312,7 @@ export function printedProduct(recipe:ProductionRecipe,code:string,text:string){
   return hits.length===1 ? hits[0] : undefined;
 }
 
-export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecipe) {
+export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecipe, mode:"validate"|"review"="validate") {
   const text=stickerText(entry);
   const evidence=printEvidence(text);
   if(entry.manualPlu){
@@ -311,6 +326,19 @@ export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecip
   }
   const decoded = decodeBarcode(entry.barcode, recipe);
   if ("error" in decoded) return { ok: false as const, reason: decoded.error };
+  // Allow a person to attest to the displayed values without first
+  // retyping them. The automatic scanner never takes this path.
+  if(entry.fromPhoto&&!entry.autoConfirmed&&(mode==="review"||entry.confirmed)&&
+     !entry.reviewReason?.startsWith("Conflicting reads")&&!entry.reviewReason?.startsWith("Possible missed")&&
+     !recipe.reviewGrn?.[decoded.code]&&(!entry.recipeId||entry.recipeId===recipe.id)&&
+     (!evidence.weight.length||!evidence.unit.length||evidence.printed.some(v=>v!==fixed3(entry.printed)))){
+    const pair=visualPair(enumerateBarcodeCandidates(entry.barcode,recipe),evidence);
+    if(pair&&pair.grams===fixed3(entry.weight)&&pair.version.unitPriceFils===fixed3(entry.unit)&&
+       pair.total===fixed3(entry.printed)&&(!entry.matchedProfileId||entry.matchedProfileId===pair.version.id)){
+      return {ok:true as const,code:decoded.code,grams:pair.grams,unit:pair.version.unitPriceFils,
+        printed:pair.total,profileId:pair.version.id,priceIgnored:false};
+    }
+  }
   const inferred = entry.manualEvidence
     ? inferManualValues(entry.barcode, recipe, entry.weight, entry.unit, text)
     : text

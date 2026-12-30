@@ -8,7 +8,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { screenStyles, useAppearance } from "../providers/appearance";
 import {barcodeReviewError,applyPriceChoice,priceChoices,quickReviewPhotoHeight} from "../lib/quick-review";
 import { groupIssues, shortIssue } from "../lib/review-display";
-import { printEvidence,stickerText,printWarning,decodeBarcode, formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type ProductionRecipe, fixed3 } from "../lib/production-core";
+import { repeatedRate,checkTotal,printEvidence,stickerText,printWarning,decodeBarcode, formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type ProductionRecipe, fixed3 } from "../lib/production-core";
 
 export function IssuePanel({errors,open}:{errors:string[];open:()=>void}) {
   const {mode,colors}=useAppearance();
@@ -63,25 +63,29 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
   const conflict=entry.reviewReason?.startsWith("Conflicting reads");
   const idea=useMemo(()=>entry.photoUri && !conflict && (invalid || !entry.weight || !entry.unit || !entry.printed)
     ? suggestSticker(entry,owners) : null,[entry,owners,conflict,invalid]);
-  const check=useMemo(()=>verifyProductionLabel(entry,recipe),[entry,recipe]);
+  const check=useMemo(()=>verifyProductionLabel(entry,recipe,"review"),[entry,recipe]);
   const choices=useMemo(()=>quick && !check.ok?priceChoices(entry,recipe,preferredRate):[],[quick,check.ok,entry,recipe,preferredRate]);
   const code=entry.manualPlu ?? entry.barcode.slice(2,6);
   const product=recipe.issue?.code===code ? recipe.issue : recipe.outputs.find(p=>p.code===code);
-  const warning=!check.ok ? check.reason : entry.reviewReason;
+  const evidence=useMemo(()=>printEvidence(stickerText(entry)),[entry.ocrText,entry.smartText]);
+  const copiedRate=check.ok&&repeatedRate(evidence,check.unit,check.printed);
+  const visual=check.ok&&entry.fromPhoto&&!entry.confirmed&&!possible&&!conflict&&
+    (copiedRate||!evidence.weight.length||!evidence.unit.length);
+  const warning=!check.ok ? check.reason : visual?(copiedRate?checkTotal:"Compare the displayed values with the photo, then tap Confirm."):entry.reviewReason;
   const valueFields=[
     {title:"Weight",value:check.ok?formatKg(check.grams):entry.weight,unit:"kg",field:"weight" as const},
     {title:"Price",value:check.ok?formatMoney(check.unit):entry.unit,unit:"BD/kg",field:"unit" as const},
     {title:"Total",value:check.ok?formatMoney(check.printed):entry.printed,unit:"BD",field:"printed" as const}
   ];
-  const evidence=useMemo(()=>printEvidence(stickerText(entry)),[entry.ocrText,entry.smartText]);
   const blocked=warning===printWarning;
   const inactive=evidence.unit.length===1&&!!product&&!recipe.reviewGrn?.[code]&&
     !recipe.priceVersions[code]?.some(rate=>rate.unitPriceFils===evidence.unit[0]);
   const values=valueFields.map(({title,value,unit,field})=>{
     const common=choices.length && choices.every(c=>c[field]===choices[0][field])?choices[0][field]:"";
     const readings=evidence[field],shown=value||common;
-    const mismatch=readings.some(n=>n!==fixed3(shown))||blocked&&field!=="printed";
-    const matched=!mismatch&&!conflict&&check.ok&&(!entry.fromPhoto||readings.length===1);
+    const uncertain=field==="printed"&&copiedRate;
+    const mismatch=!uncertain&&(readings.some(n=>n!==fixed3(shown))||(field==="unit"&&inactive));
+    const matched=!uncertain&&!mismatch&&!conflict&&check.ok&&(!entry.fromPhoto||readings.length===1);
     return {title,value:shown,unit,matched,mismatch,readings};
   });
   const barcodeError=barcodeReviewError(raw,owners);
@@ -136,7 +140,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
       onPress={()=>setDetails(!details)} style={s.warning}>
       <View style={{flexDirection:"row",alignItems:"center",gap:5}}>
         <Ionicons name="alert-circle-outline" color={colors.amber} size={17}/>
-        <Text style={[s.reason,{flex:1}]}>{inactive?"Price "+formatMoney(evidence.unit[0])+" BD/kg is not active · check Products":blocked?"Printed values conflict · check price or rescan":possible?"Check sticker details":conflict?"Conflicting reads · check barcode":check.ok?"Check printed values":shortIssue(warning)}</Text>
+        <Text style={[s.reason,{flex:1}]}>{visual?(copiedRate?"Check total · "+formatMoney(check.printed)+" BD from barcode":"Check photo, then confirm"):inactive?"Price "+formatMoney(evidence.unit[0])+" BD/kg is not active · check Products":blocked?"Printed values conflict · check price or rescan":possible?"Check sticker details":conflict?"Conflicting reads · check barcode":check.ok?"Check printed values":shortIssue(warning)}</Text>
         <Ionicons name={details?"chevron-up":"chevron-down"} color={colors.amber} size={16}/>
       </View>
       {details && <Text style={s.detail}>{warning}</Text>}
@@ -212,7 +216,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
         <Ionicons name="pencil-outline" size={16} color={colors.brand}/>
         <Text style={s.link}>{check.ok?"Edit":"Correct label"}</Text>
       </Pressable>}
-      {!quick && !entry.confirmed && !conflict && check.ok && <Pressable accessibilityRole="button" onPress={confirm} style={s.confirm}>
+      {!quick && !entry.confirmed && canQuickConfirm && <Pressable accessibilityRole="button" onPress={confirm} style={s.confirm}>
         <Ionicons name="checkmark" size={18} color="white"/><Text style={s.confirmText}>Confirm</Text>
       </Pressable>}
     </View>}

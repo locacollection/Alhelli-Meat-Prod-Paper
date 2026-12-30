@@ -991,7 +991,7 @@ function BatchWorkspace() {
   function confirmLabel(entry: LabelEntry) {
     const recipe=chosen.find(r=>r.id===entry.recipeId) ?? selectedRecipe;
     if (!recipe) return;
-    const validation = verifyProductionLabel(entry, recipe);
+    const validation = verifyProductionLabel(entry, recipe, "review");
     if (!validation.ok) { setMessage(validation.reason); return; }
     // Persist the freshly decoded barcode values before confirming. This also
     // repairs stale values already present in an older in-progress paper.
