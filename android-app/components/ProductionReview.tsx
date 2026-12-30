@@ -3,18 +3,29 @@ import {printedEans,suggestSticker,type Suggestion} from "../lib/smart-scan";
 import { useState,useMemo,useRef } from "react";
 import {ZoomSurface} from "./ZoomSurface";
 import {SafeAreaProvider,SafeAreaView} from "react-native-safe-area-context";
-import { Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { screenStyles, useAppearance } from "../providers/appearance";
 import {barcodeReviewError,applyPriceChoice,priceChoices,quickReviewPhotoHeight} from "../lib/quick-review";
-import { groupIssues, shortIssue } from "../lib/review-display";
-import { checkOtherTotal,checkRate,checkTotal,printEvidence,stickerText,printWarning,decodeBarcode, formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type ProductionRecipe, fixed3 } from "../lib/production-core";
+import { shortIssue } from "../lib/review-display";
+import { checkOtherTotal,checkRate,checkTotal,printEvidence,stickerText,printWarning,decodeBarcode, formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type LabelIssue, type ProductionRecipe, fixed3 } from "../lib/production-core";
 
-export function IssuePanel({errors,open}:{errors:string[];open:()=>void}) {
+export function IssuePanel({issues,entries,sheets,open}:{
+  issues:LabelIssue[];entries:LabelEntry[];sheets:{sheetId:string;photoNumber:number}[];
+  open:(id:string)=>void;
+}) {
   const {mode,colors}=useAppearance();
   const s=styles(mode);
   const [expanded,setExpanded]=useState(false);
-  if (!errors.length) return null;
+  if (!issues.length) return null;
+  const rows=new Map(entries.map((entry,i)=>[entry.id,{entry,number:i+1}]));
+  const groups=new Map<string,Set<string>>();
+  for(const issue of issues){
+    const reason=issue.reason.replace(/^Label \d+: /,"");
+    const ids=groups.get(reason)??new Set<string>();
+    ids.add(issue.entryId);
+    groups.set(reason,ids);
+  }
   return <View style={s.issues}>
     <Pressable accessibilityRole="button" accessibilityState={{expanded}} onPress={()=>setExpanded(!expanded)} style={s.row}>
       <Ionicons name="alert-circle-outline" size={18} color={colors.amber}/>
@@ -22,16 +33,23 @@ export function IssuePanel({errors,open}:{errors:string[];open:()=>void}) {
       <Text style={s.link}>{expanded?"Less":"Details"}</Text>
       <Ionicons name={expanded?"chevron-up":"chevron-down"} size={15} color={colors.brand}/>
     </Pressable>
-    {groupIssues(errors).map(({title,reason,labels},i)=>
-      <View key={i} style={s.issue}>
-        <Text style={s.reason}>{title}</Text>
-        {!!labels.length && <Text style={s.numbers}>{labels.length===1?"Label":"Labels"} {labels.join(", ")}</Text>}
-        {expanded && title!==reason && <Text style={s.detail}>{reason}</Text>}
+    {[...groups].map(([reason,ids])=>
+      <View key={reason} style={s.issue}>
+        <Text style={s.reason}>{shortIssue(reason)}</Text>
+        {expanded && shortIssue(reason)!==reason && <Text style={s.detail}>{reason}</Text>}
+        {[...ids].map(id=>{
+          const row=rows.get(id);
+          if(!row)return null;
+          const sheet=sheets.find(p=>p.sheetId===row.entry.sheetId);
+          const location=sheet?"Sheet "+sheet.photoNumber+" · #"+(row.entry.sheetOrder??row.number):"#"+row.number;
+          return <Pressable key={id} accessibilityRole="button" accessibilityLabel={"Review label "+location}
+            onPress={()=>open(id)} style={[s.row,{minHeight:44,flexWrap:"wrap"}]}>
+            <Text style={s.link}>Review label</Text>
+            <Text style={s.detail}>{location}</Text>
+            <Ionicons name="arrow-forward" size={16} color={colors.brand}/>
+          </Pressable>;
+        })}
       </View>)}
-    <Pressable accessibilityRole="button" onPress={open} style={s.row}>
-      <Text style={s.link}>Review labels</Text>
-      <Ionicons name="arrow-forward" size={16} color={colors.brand}/>
-    </Pressable>
   </View>;
 }
 
@@ -40,9 +58,9 @@ type CardProps = {
   owners:Map<string,ProductionRecipe>; apply:(idea:Suggestion)=>void;
   replace:(row:LabelEntry)=>void;
   correct:(raw:string)=>void; edit:()=>void; confirm:()=>void; remove:()=>void;
-  quick?:boolean; sheetNumber?:number; preferredRate?:string; move?:(delta:number)=>void; reopen?:()=>void;
+  single?:boolean; quick?:boolean; sheetNumber?:number; preferredRate?:string; move?:(delta:number)=>void; reopen?:()=>void;
 };
-export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edit,confirm,remove,quick=false,sheetNumber,preferredRate,move,reopen}:CardProps) {
+export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edit,confirm,remove,single=false,quick=false,sheetNumber,preferredRate,move,reopen}:CardProps) {
   const {mode,colors}=useAppearance();
   const s=styles(mode);
   const [large,setLarge]=useState(false);
@@ -103,7 +121,10 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
         <Text style={s.heading}><Text style={s.link}>{sheetNumber?("Sheet "+sheetNumber+" · "):""}#{number}  </Text>{possible?"Possible missed sticker":product?.name ?? "Unknown product"}</Text>
         <Text style={s.detail}>{entry.manualPlu?"Manual PLU "+entry.manualPlu:entry.barcode || "Unreadable"}{product?(entry.kind==="input"?" · Input":" · Output"):""}{entry.sheetColumn ? " · C"+entry.sheetColumn+" R"+(entry.sheetRow??"–"):""}</Text>
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel={"Remove label "+number} style={s.icon} onPress={remove}>
+      <Pressable accessibilityRole="button" accessibilityLabel={"Remove label "+number} style={s.icon}
+        onPress={single?()=>Alert.alert("Remove label #"+number+"?",entry.barcode||"Remove this sticker from the batch?",[
+          {text:"Cancel",style:"cancel"},{text:"Remove",style:"destructive",onPress:remove}
+        ]):remove}>
         <Ionicons name="trash-outline" color={colors.danger} size={18}/>
       </Pressable>
     </View>
@@ -210,7 +231,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
         style={{flex:1,color:colors.ink,borderBottomWidth:1,borderColor:colors.line,minHeight:44}}/>
       {(!quick || !conflict) && <Pressable style={s.edit} onPress={()=>correct(raw)}><Text style={s.link}>Apply barcode</Text></Pressable>}
     </View>}
-    {!quick && <View style={[s.row,{flexWrap:"wrap",marginTop:3}]}>
+    {(!quick || (single && entry.confirmed)) && <View style={[s.row,{flexWrap:"wrap",marginTop:3}]}>
       {entry.confirmed && <Text style={s.done}>{entry.autoConfirmed?"Auto-confirmed":"Confirmed"}</Text>}
       {entry.confirmed && reopen && <Pressable accessibilityRole="button" style={s.edit} onPress={reopen}>
         <Ionicons name="arrow-undo-outline" size={16} color={colors.brand}/><Text style={s.link}>Reopen</Text>
@@ -241,7 +262,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
       disabled={!canQuickConfirm} onPress={confirm}
       style={[s.confirm,{minHeight:54,justifyContent:"center",opacity:canQuickConfirm?1:0.45}]}>
       <Ionicons name="checkmark-circle-outline" size={21} color="white"/>
-      <Text style={[s.confirmText,{fontSize:16}]}>{canQuickConfirm?"Confirm & Next":"Correct label to confirm"}</Text>
+      <Text style={[s.confirmText,{fontSize:16}]}>{canQuickConfirm?(single?"Confirm":"Confirm & Next"):"Correct label to confirm"}</Text>
       </Pressable>}
     </View>}
   </View>;

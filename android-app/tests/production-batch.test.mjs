@@ -367,3 +367,24 @@ test("shared outputs require an explicit assignment and overlapping photos warn"
   const result=auditBatch(groupPapers([veal],repeated),["a","b"].map((sheetId,i)=>({sheetId,photoNumber:i+1,detections:[]})),"2026-12-30","2026-12-30",[]);
   assert.ok(result.warnings.some(w=>w.includes("Possible repeat")));
 });
+
+test("missing output opens the exact confirmed input even when its barcode repeats on another sheet",()=>{
+  const input=label("5876",17365,1);
+  assert.equal(input.barcode,"9658768173651");
+  const target={...input,id:"second-input",sheetId:"second",sheetOrder:5};
+  const all=[input,label("5061",8000,2),target];
+  const paper=groupPapers([veal],all)[0];
+  assert.equal(paper.totals.issues.length,1);
+  assert.equal(paper.totals.issues[0].entryId,target.id);
+  assert.match(paper.totals.issues[0].reason,/has no output label below/);
+  assert.equal(target.confirmed,true);
+  const repaired=[...all,{...label("5061",7500,2),id:"recovered",sheetId:"second",sheetOrder:6}];
+  assert.deepEqual(groupPapers([veal],repaired)[0].totals.issues,[]);
+});
+test("each warning retains its own target across pending, intervening and overweight stickers",()=>{
+  const first=label("5876",8000,1),second=label("5876",8000,2),last=label("5061",9000,3);
+  const issues=rows=>groupPapers([veal],rows)[0].totals.issues.map(i=>i.entryId);
+  assert.deepEqual(issues([first,second,last]),[first.id,last.id]);
+  assert.deepEqual(issues([first,last]),[first.id]);
+  assert.deepEqual(issues([{...last,confirmed:false},{...last,id:"other",confirmed:false}]),[last.id,"other"]);
+});

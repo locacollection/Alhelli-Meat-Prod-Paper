@@ -419,7 +419,9 @@ export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecip
   return { ok: true as const, code: decoded.code, grams: expectedGrams, unit: expectedUnit, printed: expectedPrinted, profileId: inferred.profileId || "", priceIgnored: false };
 }
 
+export type LabelIssue = {entryId:string;reason:string};
 export type ProductionTotals = {
+  issues:LabelIssue[];
   issueGrams: number;
   standaloneGrams: number;
   outputGrams: Record<string, number>;
@@ -434,7 +436,12 @@ export type ProductionTotals = {
 
 export function calculateProduction(entries: LabelEntry[], recipe: ProductionRecipe): ProductionTotals {
   const outputGrams = Object.fromEntries(recipe.outputs.map(product => [product.code, 0])) as Record<string, number>;
-  const errors: string[] = [];
+  const issues:LabelIssue[]=[];
+  const errors:string[]=[];
+  function report(entry:LabelEntry,reason:string){
+    issues.push({entryId:entry.id,reason});
+    errors.push(reason);
+  }
   let issueGrams = 0, pairedOutputGrams = 0, wastageGrams = 0, finishedValueFils = 0, pending = 0, batches = 0;
   const valid: Array<{ entry: LabelEntry; code: string; grams: number; confirmed: boolean; printed?: number }> = [];
 
@@ -442,12 +449,12 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
     const verified = verifyProductionLabel(entry, recipe);
     if (!verified.ok) {
       pending++;
-      errors.push("Label " + (index + 1) + ": " + verified.reason);
+      report(entry,"Label " + (index + 1) + ": " + verified.reason);
       return;
     }
     if (!entry.confirmed) {
       pending++;
-      errors.push("Label " + (index + 1) + ": Confirm this label before calculating.");
+      report(entry,"Label " + (index + 1) + ": Confirm this label before calculating.");
     }
     valid.push({ entry, code: verified.code, grams: verified.grams, confirmed: entry.confirmed,
       printed: "printed" in verified ? verified.printed : undefined });
@@ -460,7 +467,7 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
   if (!recipe.issue) {
     const finishedGrams = Object.values(outputGrams).reduce((sum, grams) => sum + grams, 0);
     return { issueGrams: 0, standaloneGrams: 0, outputGrams, pairedOutputGrams: 0, wastageGrams: 0,
-      finishedGrams, finishedValueFils, pending, errors, batches: 0 };
+      finishedGrams, finishedValueFils, pending, errors, issues, batches: 0 };
   }
 
   // Pair the recipe input with the first recipe output below it in the same
@@ -471,7 +478,7 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
   const columns = new Map<string, typeof valid>();
   for (const item of valid) {
     if (item.code === recipe.issue?.code && (!item.entry.sheetId || item.entry.sheetColumn === undefined)) {
-      errors.push("Input label " + item.entry.barcode + " needs a sheet and column position so its output can be matched below it.");
+      report(item.entry,"Input label " + item.entry.barcode + " needs a sheet and column position so its output can be matched below it.");
       continue;
     }
     if (!item.entry.sheetId || item.entry.sheetColumn === undefined) {
@@ -493,7 +500,7 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
     let waitingInput: typeof group[number] | null = null;
     for (const item of group) {
       if (item.code === recipe.issue?.code) {
-        if (waitingInput) errors.push("Input label " + waitingInput.entry.barcode + " in " + columnKey + " has no output label below it before the next input.");
+        if (waitingInput) report(waitingInput.entry,"Input label " + waitingInput.entry.barcode + " in " + columnKey + " has no output label below it before the next input.");
         waitingInput = item;
         continue;
       }
@@ -506,13 +513,13 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
       const input = waitingInput.entry;
       if (input.fromPhoto && input.sheetRow !== undefined && item.entry.sheetRow !== undefined &&
           item.entry.sheetRow !== input.sheetRow + 1) {
-        errors.push("Check the label immediately below input " + input.barcode + " in " + columnKey + ".");
+        report(input,"Check the label immediately below input " + input.barcode + " in " + columnKey + ".");
         waitingInput = null;
         continue;
       }
       if (waitingInput.confirmed && item.confirmed) {
         if (item.grams > waitingInput.grams) {
-          errors.push("Output " + item.entry.barcode + " is heavier than its paired input " + waitingInput.entry.barcode + ".");
+          report(item.entry,"Output " + item.entry.barcode + " is heavier than its paired input " + waitingInput.entry.barcode + ".");
         } else {
           issueGrams += waitingInput.grams;
           pairedOutputGrams += item.grams;
@@ -522,10 +529,10 @@ export function calculateProduction(entries: LabelEntry[], recipe: ProductionRec
       }
       waitingInput = null;
     }
-    if (waitingInput) errors.push("Input label " + waitingInput.entry.barcode + " has no output label below it in the same column. Add the matching recipe output label to complete this pair.");
+    if (waitingInput) report(waitingInput.entry,"Input label " + waitingInput.entry.barcode + " has no output label below it in the same column. Add the matching recipe output label to complete this pair.");
   }
 
   const finishedGrams = Object.values(outputGrams).reduce((sum, grams) => sum + grams, 0);
   issueGrams += standaloneGrams;
-  return { issueGrams, standaloneGrams, outputGrams, pairedOutputGrams, wastageGrams, finishedGrams, finishedValueFils, pending, errors, batches };
+  return { issueGrams, standaloneGrams, outputGrams, pairedOutputGrams, wastageGrams, finishedGrams, finishedValueFils, pending, errors, issues, batches };
 }

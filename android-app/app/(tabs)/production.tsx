@@ -280,6 +280,10 @@ function BatchWorkspace() {
   const selectedRecipe = active?.recipe;
   const entries = active?.entries ?? [];
   const totals = active?.totals;
+  const [issueId,setIssueId]=useState("");
+  const issueEntry=workStage==="summary" && issueId ? allEntries.find(e=>e.id===issueId):undefined;
+  const issueSheet=issueEntry && reports.find(p=>p.sheetId===issueEntry.sheetId);
+  useEffect(()=>{if(!issueEntry && issueId)setIssueId("");},[issueId,issueEntry]);
   const [priorityRow,setPriorityRow]=useState("");
   const [focusSheet,setFocusSheet]=useState("");
   const [expandedStatus,setExpandedStatus]=useState<typeof counters[number]|null>(null);
@@ -1083,7 +1087,7 @@ function BatchWorkspace() {
     setLabelView(reviewTab([entry]));
   }
 
-  function renderReviewItem({entry,number}:ReviewItem,move?:(delta:number)=>void,quick=false){
+  function renderReviewItem({entry,number}:ReviewItem,move?:(delta:number)=>void,quick=false,single=false){
     const recipe=recipeMap.get(entry.recipeId??"")??selectedRecipe;
     if(!recipe) return null;
     const report=reports.find(p=>p.sheetId===entry.sheetId);
@@ -1091,7 +1095,7 @@ function BatchWorkspace() {
       apply={idea=>applyCorrection(entry,idea)} entry={entry}
       number={focusedReport || quick?entry.sheetOrder??number:number}
       sheetNumber={focusedReport || quick?report?.photoNumber:undefined}
-      recipe={recipe} quick={quick}
+      recipe={recipe} quick={quick} single={single}
       preferredRate={recentRates[reviewPriceKey(entry,recipe)]} move={move}
       correct={raw=>correctBarcode(entry,raw)} edit={()=>editLabel(entry)} confirm={()=>confirmLabel(entry)}
       reopen={savedPaperId?undefined:()=>reopenLabel(entry)}
@@ -1553,12 +1557,8 @@ function BatchWorkspace() {
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Output</Text><Text style={styles.totalValue}>{formatKg(totals?.finishedGrams ?? 0)} kg</Text></View>
                   {selectedRecipe.issue && <View style={styles.totalRow}><Text style={styles.totalLabel}>Output + waste</Text><Text style={styles.totalValue}>{formatKg((totals?.finishedGrams ?? 0) + (totals?.wastageGrams ?? 0))} kg</Text></View>}
                   <View style={styles.totalRow}><Text style={styles.totalLabel}>Value</Text><Text style={styles.totalValue}>{formatMoney(totals?.finishedValueFils ?? 0)} BD</Text></View>
-                  <IssuePanel errors={totals.errors}
-                    open={()=>{
-                      setSelectedId(selectedRecipe.id);
-                      setLabelView(reviewTab(paperEntries));
-                      setWorkStage("review");
-                    }}/>
+                  <IssuePanel issues={totals.issues} entries={paperEntries} sheets={reports}
+                    open={id=>{setSelectedId(selectedRecipe.id);setIssueId(id);}}/>
                   </View>)}
                   <View style={styles.paperActions}>
                     <Pressable style={[styles.paperActionPrimary, (!canFinalize || savingPaper || !!savedPaperId) && styles.actionDisabled]} onPress={() => void saveProductionPaper()} disabled={!canFinalize || savingPaper || !!savedPaperId}>
@@ -1640,6 +1640,26 @@ function BatchWorkspace() {
       {photoEditorAssets.length > 0 && <SheetEditor photos={photoEditorAssets} cancel={cancelPhotoEditing}
         scan={(photos,deep) => { setPhotoEditorAssets([]); void processSheetAssets(photos,deep); }} />}
 
+      {issueEntry && !editModalVisible && !scanStage && <Modal visible animationType="fade"
+        onRequestClose={()=>setIssueId("")}>
+        <SafeAreaProvider>
+          <SafeAreaView style={{flex:1,backgroundColor:colors.canvas,paddingHorizontal:12}}>
+            <View style={[styles.editHeader,{paddingHorizontal:0,paddingVertical:12,flexWrap:"wrap"}]}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Back to summary" hitSlop={10} onPress={()=>setIssueId("")}>
+                <Ionicons name="arrow-back" size={24} color={colors.ink}/>
+              </Pressable>
+              <Text style={[styles.editTitle,{flex:1,fontSize:18}]}>Review label</Text>
+              {issueSheet && <Pressable accessibilityRole="button" style={styles.historyButton}
+                onPress={()=>{watching.current=false;setScanStage(issueSheet);}}>
+                <Ionicons name="images-outline" size={16} color={colors.brand}/>
+                <Text style={styles.historyButtonText}>View sheet {issueSheet.photoNumber}</Text>
+              </Pressable>}
+            </View>
+            {renderReviewItem({entry:issueEntry,number:entries.findIndex(e=>e.id===issueId)+1},undefined,true,true)}
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>}
+
       {quickReviewOpen && <Modal visible animationType="fade" presentationStyle="fullScreen"
         statusBarTranslucent navigationBarTranslucent onRequestClose={closeQuickReview}>
         <SafeAreaProvider>
@@ -1696,7 +1716,9 @@ function BatchWorkspace() {
                   const d=scanStage.detections[index];
                   const {color}=scanColors[d.state];
                   return <View key={"number-"+index} accessible accessibilityLabel={`Label ${number} · ${d.reason}`}
-                    style={[styles.barcodeMaskTag,{left:badge.x,top:badge.y,width:badge.width,height:badge.height,backgroundColor:color}]}>
+                    style={[styles.barcodeMaskTag,{left:badge.x,top:badge.y,width:badge.width,height:badge.height,backgroundColor:color},
+                      issueEntry?.sheetId===scanStage.sheetId && issueEntry.sheetOrder===number &&
+                        {borderWidth:2,borderColor:"#fff",backgroundColor:"#70e8ff",transform:[{scale:1.35}]}]}>
                     <Text numberOfLines={1} adjustsFontSizeToFit style={styles.barcodeMaskText}>{number}</Text>
                   </View>;
                 })}
