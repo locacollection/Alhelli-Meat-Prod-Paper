@@ -1,7 +1,7 @@
-import { contradictsPrint, printedEans } from "./smart-scan";
+import { printedEans } from "./smart-scan";
 import { validLearningBarcode } from "./barcode-learning-core";
 import { routeLabel } from "./production-batch";
-import { inferOcrValues, type LabelEntry, type ProductionRecipe } from "./production-core";
+import { inferOcrValues, printEvidence,stickerText,printWarning, type LabelEntry, type ProductionRecipe } from "./production-core";
 
 export const scanColors = {
   reading: {label:"Reading",color:"#CFD8E6",icon:"ellipsis-horizontal"},
@@ -13,6 +13,16 @@ export const scanColors = {
 export type ScanState = keyof typeof scanColors;
 export type ScanMark = {state:ScanState; reason:string};
 type Read = {smartText?:string;possible?:boolean;barcode:string; unsupported?:boolean; issue?:string; photoUri?:string; ocrText?:string};
+
+function assess(read:Read,recipe:ProductionRecipe){
+  const text=stickerText(read),fields=printEvidence(text);
+  const values=inferOcrValues(read.barcode,recipe,text,fields);
+  // Whole-sheet evidence needs all three cells. A cropped reading
+  // can check weight and unit against the total encoded by the EAN.
+  const verified=values.matched&&!values.reason&&fields.weight.length===1&&fields.unit.length===1&&
+    (Boolean(read.ocrText?.trim())||fields.printed.length===1);
+  return {values,verified};
+}
 
 export function inspectRead(read:Read,owners:Map<string,ProductionRecipe>,saved:Set<string>,finished:boolean):ScanMark {
   if(read.possible) return {state:"possible",reason:"Possible sticker · check in Review"};
@@ -28,12 +38,11 @@ export function inspectRead(read:Read,owners:Map<string,ProductionRecipe>,saved:
     return {state:"review",reason:"Conflicting reads · check barcode"};
   if(!finished) return {state:"reading",reason:"Reading label"};
   if(!read.photoUri) return {state:"review",reason:"Sticker crop failed · check label"};
-  const values=inferOcrValues(read.barcode,result.recipe,read.ocrText || "");
-  if(contradictsPrint([read.smartText,read.ocrText].join("\n"),values.weight,values.unit,values.printed))
-    return {state:"review",reason:"Check printed values"};
-  if(values.matched && values.weight && values.unit && values.printed && !values.reason)
+  const {values,verified}=assess(read,result.recipe);
+  if(verified)
     return {state:"verified",reason:"Verified"};
-  return {state:"review",reason:"Check price or weight"};
+  const reason=values.reason;
+  return {state:"review",reason:reason===printWarning?reason:"Check price or weight"};
 }
 
 // Yellow reads always get an editable row. A partial EAN has no trusted
@@ -43,8 +52,8 @@ export function scanEntry(read:Read, mark:ScanMark, owners:Map<string,Production
   if(mark.state==="excluded") return null;
   const result=routeLabel(read.barcode,owners);
   const recipe="error" in result ? owners.get(read.barcode.slice(2,6)) ?? current : result.recipe;
-  const values=inferOcrValues(read.barcode,recipe,read.ocrText || "");
-  const confirmed=mark.state==="verified" && !("error" in result) && values.matched;
+  const {values,verified}=assess(read,recipe);
+  const confirmed=mark.state==="verified" && !("error" in result) && verified;
   return {
     ...position, recipeId:recipe.id, fromPhoto:true, barcode:read.barcode,
     weight:values.weight, unit:values.unit, printed:values.printed, matchedProfileId:values.profileId || undefined,

@@ -465,16 +465,24 @@ export async function scanAndCropSheetLabels(
       geometryDetections.push({bounds,barcode:"",possible:true,issue:"Possible missed sticker · check label"});
     const boxes=geometryDetections.filter(d=>!d.possible).map(d=>d.bounds);
     const regions=geometryDetections.map(d=>({
-      d,crop:labelCropRegion(imageWidth,imageHeight,d.bounds,boxes,d.possible),local:new Set<string>()
+      d,crop:labelCropRegion(imageWidth,imageHeight,d.bounds,boxes,d.possible),local:new Set<string>(),cells:[] as PrintedLine[]
     }));
     for(const {frame:f,text} of lines){
-      if(!f || !(printedEans(text).length || /\d[.,]\d{3}/.test(text))) continue;
+      if(!f) continue;
+      const numeric=printedEans(text).length || /\d[.,]\d{3}/.test(text);
+      if(!numeric&&!/WEIGHT|UNIT\s*PRICE|TOTAL\s*PRICE/i.test(text))continue;
       const y=f.top+f.height/2;
       const matches=regions.filter(({crop})=>f.left>=crop.originX && f.left+f.width<=crop.originX+crop.width &&
         y>=crop.originY && y<=crop.originY+crop.height);
-      if(matches.length===1) matches[0].local.add(text);
+      if(matches.length===1){
+        matches[0].cells.push({text,frame:f});
+        if(numeric)matches[0].local.add(text);
+      }
     }
-    for(const {d,local} of regions){
+    for(const {d,local,cells} of regions){
+      // Reuse positioned sheet cells only inside one unambiguous sticker.
+      const fields=nativeStickerFields(cells);
+      if(fields)local.add(fields);
       if(!d.unsupported && d.bounds.height<=d.bounds.width) d.smartText=[...local].join("\n");
     }
     options.checkStickers(checked);
@@ -619,7 +627,7 @@ export async function scanAndCropSheetLabels(
             labelOcrReads++;
             const recognized = await TextRecognition.recognize(ocrCandidate.uri);
             recognizedText = String(recognized.text || "");
-            if(fast){
+            {
               const nativeLines=(recognized.blocks??[]).flatMap(block=>block.lines.flatMap(line=>[line,...(line.elements??[])]));
               const fields=nativeStickerFields(nativeLines);
               if(fields)recognizedText=[recognizedText,fields].filter(Boolean).join("\n");

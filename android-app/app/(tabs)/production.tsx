@@ -32,7 +32,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../providers/auth-provider";
 import {
-  decodeBarcode, formatKg, formatMoney, canSkipPriceOcr, verifiedReading, inferManualValues, inferOutputValues, verifyProductionLabel,
+  decodeBarcode, formatKg, formatMoney, stickerText, verifiedReading, inferManualValues, inferOutputValues, verifyProductionLabel,
   type LabelEntry, type ProductionPriceVersion, type ProductionRecipe, type RecipeProduct
 } from "../../lib/production-core";
 import {useAppearance,screenStyles} from "../../providers/appearance";
@@ -502,7 +502,7 @@ function BatchWorkspace() {
         const archivedMatch = Boolean(entry.matchedProfileId && verified.ok && entry.matchedProfileId !== verified.profileId);
         if (verified.ok && !archivedMatch) return entry;
         changed = true;
-        return { ...entry, confirmed: false, autoConfirmed: false, reviewReason: "Active prices changed. Check the printed label and confirm it against the active price." };
+        return { ...entry, confirmed: false, autoConfirmed: false, reviewReason: !verified.ok?verified.reason:"Active prices changed. Check the printed label and confirm it against the active price." };
       });
       return changed ? next : current;
     });
@@ -724,10 +724,6 @@ function BatchWorkspace() {
             cancelled:()=>stopScan.current,
             tile:tile=>update({tile,retry:undefined}),
             include:barcode=>!("error" in routeLabel(barcode,owners)),
-            skipOcr:barcode=>{
-              const result=routeLabel(barcode,owners);
-              return !("error" in result) && canSkipPriceOcr(barcode,result.recipe);
-            },
             accept:(barcode,text)=>{
               const result=routeLabel(barcode,owners);
               return !("error" in result) && verifiedReading(barcode,result.recipe,text);
@@ -911,8 +907,11 @@ function BatchWorkspace() {
       setMessage("Enter unit price (BD/kg).");
       return;
     }
-    const inferred = inferManualValues(existing.barcode, selectedRecipe, weight, unit, existing.ocrText || "");
-    if(selectedRecipe.reviewGrn?.[decoded.code] && !inferred.matched){setMessage(inferred.reason);return;}
+    const inferred = inferManualValues(existing.barcode, selectedRecipe, weight, unit, stickerText(existing));
+    if(!inferred.matched){
+      setMessage(inferred.reason);
+      return;
+    }
     const updated: LabelEntry = {
       ...existing,
       weight: formatKg(grams),
@@ -974,7 +973,7 @@ function BatchWorkspace() {
       replaceSticker({...entry,reviewReason:"Barcode checked · verify printed values",confirmed:false,autoConfirmed:false});
       return;
     }
-    const corrected=scanEntry({barcode:result.barcode,photoUri:entry.photoUri},
+    const corrected=scanEntry({barcode:result.barcode,photoUri:entry.photoUri,ocrText:entry.ocrText,smartText:entry.smartText},
       {state:"review",reason:"Check corrected barcode"},owners,result.recipe,{
         id:entry.id,sheetId:entry.sheetId,sheetColumn:entry.sheetColumn,sheetRow:entry.sheetRow,
         sheetOrder:entry.sheetOrder,sheetY:entry.sheetY
@@ -1737,7 +1736,7 @@ function BatchWorkspace() {
                           ...selectedRecipe,priceVersions:{[editingCode]:[rate]}
                         });
                         setUnit(value);
-                        setWeight(values.weight);
+                        if(!weight.trim())setWeight(values.weight);
                         setMessage(values.weight ? "" : "Check the printed weight for this price.");
                       }}>
                       <Text style={{color:picked?colors.green:colors.ink,fontWeight:"700"}}>{value}</Text>

@@ -158,108 +158,74 @@ export function inferOutputValues(barcode: string, recipe: ProductionRecipe) {
   return matches.length === 1 ? valuesFromMatch(matches[0]) : { weight: "", unit: "", printed: "", profileId: "" };
 }
 
-function parseOcrWeight(text: string): number | null {
-  const normalized = String(text || "").toUpperCase().replace(/,/g, ".");
-  const labelled = normalized.match(/(?:NET\s*)?(?:WEIGHT|WT|WGT)\s*[:#-]?\s*(\d{1,3}(?:\.\d{1,3})?)\s*(KG|KGS|G|GR|GRAMS?)?/i);
-  const withUnit = labelled || normalized.match(/(\d{1,3}(?:\.\d{1,3})?)\s*(KG|KGS|G|GR|GRAMS?)\b/i);
-  if (!withUnit) return null;
-  const amount = Number(withUnit[1]);
-  if (!Number.isFinite(amount) || amount <= 0) return null;
-  const unit = String(withUnit[2] || "KG").toUpperCase();
-  const grams = unit === "G" || unit === "GR" || unit.startsWith("GRAM") ? amount : amount * 1000;
-  return Number.isSafeInteger(Math.round(grams)) ? Math.round(grams) : null;
+// Keep every distinct captioned observation. The barcode and a computed
+// quotient are not independent readings from the sticker.
+export function printEvidence(text:string){
+  // A caption followed by a whole row of numbers does not identify
+  // which cell belongs to it. Use isolated cells or a labelled retry.
+  const normalized=text.replace(/,/g,".").replace(/^[ \t]*\d{1,3}\.\d{3}(?:[ \t]+\d{1,3}\.\d{3})+[ \t]*$/gm,"[numeric row]");
+  function collect(pattern:RegExp,grams=false){
+    const seen=new Set<number>();
+    for(const match of normalized.matchAll(pattern)){
+      const factor=grams&&/^G/i.test(match[2]??"")?1:1000;
+      seen.add(Math.round(Number(match[1])*factor));
+    }
+    return [...seen];
+  }
+  const weight=collect(/\b(?:WEIGHT|WGT|WT)\s*[:#-]?\s*(\d{1,5}(?:\.\d{1,3})?)\b(?![./]\d)\s*(KGS?|GRAMS?|GR|G)?\b/gi,true);
+  const unit=collect(/\b(?:UNIT\s*PRICE|PRICE\s*(?:\/|PER)\s*KGS?)\s*[:#-]?\s*(?:BHD|BD)?\s*(\d{1,3}(?:\.\d{1,3})?)\b(?![./]\d)/gi);
+  const printed=collect(/\bTOTAL(?:\s*PRICE)?\s*[:#-]?\s*(?:BHD|BD)?\s*(\d{1,3}\.\d{1,3})\b/gi);
+  if(!weight.length)weight.push(...collect(/(?:^|[^\d./])(\d{1,5}(?:\.\d{1,3})?)\s*(KGS?|GRAMS?|GR|G)\b/gi,true));
+  if(!unit.length)unit.push(...collect(/\b(\d{1,3}(?:\.\d{1,3})?)\s*(?:BD|BHD)?\s*\/\s*KGS?\b/gi));
+  return {weight,unit,printed};
 }
-
-function parseOcrUnitPrice(text: string): number | null {
-  const normalized = String(text || "").toUpperCase().replace(/,/g, ".");
-  const labelled = normalized.match(/(?:UNIT\s*PRICE|PRICE\s*(?:\/|PER)\s*(?:KG|KGS))\s*[:#-]?\s*(\d{1,3}(?:\.\d{1,3})?)/i);
-  const suffix = normalized.match(/(\d{1,3}(?:\.\d{1,3})?)\s*(?:BD|BHD)?\s*\/\s*(?:KG|KGS)\b/i);
-  const raw = labelled?.[1] || suffix?.[1];
-  if (!raw) return null;
-  const amount = Number(raw);
-  if (!Number.isFinite(amount) || amount <= 0) return null;
-  const fils = Math.round(amount * 1000);
-  return Number.isSafeInteger(fils) ? fils : null;
+export type Evidence=ReturnType<typeof printEvidence>;
+export function stickerText(entry:{ocrText?:string;smartText?:string}){
+  return [entry.ocrText,entry.smartText].filter(Boolean).join("\n");
 }
-
-/** A barcode-only match is insufficient evidence to stop reading the photo. */
+export function printConflict(e:Evidence,grams:number,unit:number,total:number){
+  return e.weight.some(v=>v!==grams)||e.unit.some(v=>v!==unit)||e.printed.some(v=>v!==total);
+}
+export const printWarning="Printed values conflict. Check the active price or rescan this sticker.";
 export function verifiedReading(barcode:string,recipe:ProductionRecipe,text:string) {
-  if(parseOcrWeight(text)===null && parseOcrUnitPrice(text)===null) return false;
-  const values=inferOcrValues(barcode,recipe,text);
-  return values.matched && !values.reason;
+  const evidence=printEvidence(text);
+  if(evidence.weight.length!==1||evidence.unit.length!==1)return false;
+  const values=inferOcrValues(barcode,recipe,text,evidence);
+  return values.matched&&!values.reason;
 }
 
-/** Use OCR weight and/or unit price as independent evidence to select one
- * candidate from all saved versions. The barcode total remains mandatory. */
-export function inferOcrValues(barcode: string, recipe: ProductionRecipe, ocrText: string) {
-  const decoded = decodeBarcode(barcode, recipe);
-  if ("error" in decoded) return { weight: "", unit: "", printed: "", profileId: "", matched: false, reason: decoded.error };
-
+export function inferOcrValues(barcode:string,recipe:ProductionRecipe,ocrText:string,e=printEvidence(ocrText)){
+  const decoded=decodeBarcode(barcode,recipe);
+  const empty={weight:"",unit:"",printed:"",profileId:"",matched:false};
+  if("error" in decoded)return {...empty,reason:decoded.error};
   if (!recipe.issue && recipe.reviewGrn?.[decoded.code]) {
     const total=decodeLearningBarcodePrice(decoded.barcode,"price5_verified");
     return {weight:"",unit:"",printed:total ? formatMoney(total) : "",profileId:"",matched:false,
       reason:"GRN · Edit to enter printed weight and price, then confirm."};
   }
-  const versions = recipe.priceVersions[decoded.code] ?? [];
-  if (versions.length === 1) {
-    const match = nearestSingleVersionMatch(barcode, recipe);
-    if (!match) {
-      return { weight: "", unit: "", printed: "", profileId: "", matched: false, reason: "The barcode total could not be matched to one valid configured weight increment." };
+  const versions=recipe.priceVersions[decoded.code]??[];
+  const candidates=enumerateBarcodeCandidates(barcode,recipe);
+  const remaining=candidates.filter(m=>!printConflict(e,m.grams,m.version.unitPriceFils,m.total));
+  if(!remaining.length){
+    if(e.weight.length||e.unit.length||e.printed.length){
+      // Preserve the sticker reading, never substitute a different saved rate.
+      const totals=new Set(candidates.map(m=>m.total));
+      return {...empty,weight:e.weight.length===1?formatKg(e.weight[0]):"",
+        unit:e.unit.length===1?formatMoney(e.unit[0]):"",
+        printed:totals.size===1?formatMoney(candidates[0].total):e.printed.length===1?formatMoney(e.printed[0]):"",
+        reason:printWarning};
     }
-    const detectedWeight = parseOcrWeight(ocrText);
-    const detectedUnit = parseOcrUnitPrice(ocrText);
-    const ocrAgrees = (detectedWeight === null || detectedWeight === match.grams) &&
-      (detectedUnit === null || detectedUnit === match.version.unitPriceFils);
-    return {
-      ...valuesFromMatch(match),
-      matched: true,
-      reason: ocrAgrees
-        ? ""
-        : "Printed values differ from the barcode. Check the sticker before confirming."
-    };
+    return {...empty,reason:"The barcode total could not be matched to any saved price profile and allowed weight."};
   }
-
-  const candidates = enumerateBarcodeCandidates(barcode, recipe);
-  if (!candidates.length) {
-    return { weight: "", unit: "", printed: "", profileId: "", matched: false, reason: "The barcode total could not be matched to any saved price profile and allowed weight." };
+  if(remaining.length===1){
+    const evidence=e.weight.length||e.unit.length;
+    return {...valuesFromMatch(remaining[0]),matched:true,
+      reason:evidence||versions.length===1?"":"Check the calculated price and weight against the sticker."};
   }
-
-  // OCR is supporting evidence, not a prerequisite. Prefer it when it uniquely
-  // identifies a candidate, but fall back to the encoded total and saved prices
-  // whenever OCR is missing, incomplete, or unreliable.
-  const detectedWeight = parseOcrWeight(ocrText);
-  const detectedUnit = parseOcrUnitPrice(ocrText);
-  const ocrMatches = candidates.filter(match =>
-    (detectedWeight === null || match.grams === detectedWeight) &&
-    (detectedUnit === null || match.version.unitPriceFils === detectedUnit)
-  );
-  if ((detectedWeight !== null || detectedUnit !== null) && ocrMatches.length === 1) {
-    return { ...valuesFromMatch(ocrMatches[0]), matched: true, reason: "" };
-  }
-
-  // If the barcode and saved recipe identify exactly one possible pair, use it
-  // even when OCR failed. Keep it in Review so the operator can visually check
-  // the physical sticker once before confirming.
-  if (candidates.length === 1) {
-    return {
-      ...valuesFromMatch(candidates[0]),
-      matched: true,
-      reason: "OCR could not reliably verify this label. Weight and prices were calculated from the barcode and the saved recipe. Please review the sticker once and confirm."
-    };
-  }
-
-  const remaining = ocrMatches.length ? ocrMatches : candidates;
-  const uniqueGrams = [...new Set(remaining.map(match => match.grams))];
-  const uniqueUnits = [...new Set(remaining.map(match => match.version.unitPriceFils))];
-  const uniqueProfiles = [...new Set(remaining.map(match => match.version.id))];
-  const weight = uniqueGrams.length === 1 ? formatKg(uniqueGrams[0]) : "";
-  const unit = uniqueUnits.length === 1 ? formatMoney(uniqueUnits[0]) : "";
-  const profileId = uniqueProfiles.length === 1 ? uniqueProfiles[0] : "";
-  const printed = formatMoney(remaining[0].total);
-  const reason = !ocrText.trim()
-    ? "OCR did not detect readable text. Barcode total was checked against saved recipe prices, but more than one weight/price combination remains. Only the missing value needs review."
-    : "OCR could not uniquely identify the saved price version and weight. Barcode total was checked against saved recipe prices. Review only the value that is still blank.";
-  return { weight, unit, printed, profileId, matched: false, reason };
+  const common=(values:number[])=>new Set(values).size===1?formatMoney(values[0]):"";
+  return {weight:common(remaining.map(m=>m.grams)),unit:common(remaining.map(m=>m.version.unitPriceFils)),
+    printed:common(remaining.map(m=>m.total)),profileId:new Set(remaining.map(m=>m.version.id)).size===1?remaining[0].version.id:"",
+    matched:false,reason:"Multiple possible matches. Check the printed price and weight."};
 }
 
 /** Manual review uses both printed weight and unit price to identify one saved
@@ -275,15 +241,14 @@ export function inferManualValues(barcode: string, recipe: ProductionRecipe, wei
   const review=!recipe.issue && recipe.reviewGrn?.[decoded.code];
   if(review && !recipe.priceVersions[decoded.code]?.length){
     const total=decodeLearningBarcodePrice(decoded.barcode,"price5_verified");
-    if(total && enteredGrams>0 && enteredGrams%review.step===0 && enteredUnit>0 &&
+    if(total && !printConflict(printEvidence(ocrText),enteredGrams,enteredUnit,total) && enteredGrams>0 && enteredGrams%review.step===0 && enteredUnit>0 &&
        roundedLearningPrice(enteredGrams,enteredUnit,review.rounding)===total)
       return {weight:formatKg(enteredGrams),unit:formatMoney(enteredUnit),printed:formatMoney(total),
         profileId:review.id,matched:true,reason:""};
     return {weight:weightText,unit:unitText,printed:"",profileId:"",matched:false,
       reason:"Check the printed weight and price against the GRN barcode total."};
   }
-  // OCR is advisory only. The manual values must match the barcode's encoded
-  // total and exactly one saved price-version/weight pair.
+  // A manual pair still needs a unique active profile and a matching total.
   const matches = enumerateBarcodeCandidates(barcode, recipe).filter(match =>
     match.grams === enteredGrams && match.version.unitPriceFils === enteredUnit
   );
@@ -295,6 +260,8 @@ export function inferManualValues(barcode: string, recipe: ProductionRecipe, wei
         : "The entered weight and unit price do not match the barcode's encoded total and any saved price profile. Check the printed label and barcode."
     };
   }
+  if(printConflict(printEvidence(ocrText),enteredGrams,enteredUnit,matches[0].total))
+    return {weight:weightText,unit:unitText,printed:formatMoney(matches[0].total),profileId:"",matched:false,reason:printWarning};
   return { ...valuesFromMatch(matches[0]), matched: true, reason: "" };
 }
 
@@ -331,20 +298,23 @@ export function printedProduct(recipe:ProductionRecipe,code:string,text:string){
 }
 
 export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecipe) {
+  const text=stickerText(entry);
+  const evidence=printEvidence(text);
   if(entry.manualPlu){
     const match=manualProduct(recipe,entry.manualPlu,entry.matchedProfileId??"",entry.weight);
     if(!match.ok) return match;
     if(entry.barcode || !entry.manualEvidence || entry.autoConfirmed || entry.recipeId!==recipe.id ||
        fixed3(entry.unit)!==match.unit || formatMoney(match.printed)!==entry.printed)
       return {ok:false as const,reason:"Check manual product and total"};
+    if(printConflict(evidence,match.grams,match.unit,match.printed))return {ok:false as const,reason:printWarning};
     return match;
   }
   const decoded = decodeBarcode(entry.barcode, recipe);
   if ("error" in decoded) return { ok: false as const, reason: decoded.error };
   const inferred = entry.manualEvidence
-    ? inferManualValues(entry.barcode, recipe, entry.weight, entry.unit, entry.ocrText || "")
-    : entry.ocrText
-      ? inferOcrValues(entry.barcode, recipe, entry.ocrText)
+    ? inferManualValues(entry.barcode, recipe, entry.weight, entry.unit, text)
+    : text
+      ? inferOcrValues(entry.barcode, recipe, text,evidence)
       : { ...inferOutputValues(entry.barcode, recipe), matched: true, reason: "" };
   const expectedGrams = fixed3(inferred.weight);
   const expectedUnit = fixed3(inferred.unit);
@@ -355,6 +325,10 @@ export function verifyProductionLabel(entry: LabelEntry, recipe: ProductionRecip
   if (!inferred.matched || expectedGrams === null || expectedUnit === null || expectedPrinted === null) {
     return { ok: false as const, reason: inferred.reason || entry.reviewReason || "Confirmation blocked: the barcode and detected label values do not identify exactly one saved price version and weight." };
   }
+  if(printConflict(evidence,expectedGrams,expectedUnit,expectedPrinted))
+    return {ok:false as const,reason:printWarning};
+  if(entry.fromPhoto&&!entry.manualEvidence&&(!evidence.weight.length||!evidence.unit.length)&&(!entry.confirmed||entry.autoConfirmed))
+    return {ok:false as const,reason:"Select the printed weight and price or enter them manually."};
   const hasEnteredWeight = Boolean(String(entry.weight || "").trim());
   const hasEnteredUnit = Boolean(String(entry.unit || "").trim());
   const hasEnteredPrinted = Boolean(String(entry.printed || "").trim());

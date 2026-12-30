@@ -1,5 +1,5 @@
 import { validLearningBarcode } from "./barcode-learning-core";
-import { enumerateBarcodeCandidates, formatKg, formatMoney, inferOcrValues, inferManualValues, type LabelEntry, type ProductionRecipe } from "./production-core";
+import { verifiedReading,enumerateBarcodeCandidates, formatKg, formatMoney, inferOcrValues, inferManualValues, type LabelEntry, type ProductionRecipe } from "./production-core";
 
 export function printedEans(text:string){
   const found=new Set<string>();
@@ -63,15 +63,6 @@ export function applySuggestion(entry:LabelEntry,idea:Suggestion,owners:Map<stri
 
 type Reading={barcode:string;photoUri?:string;issue?:string;possible?:boolean;unsupported?:boolean;ocrText?:string;smartText?:string};
 
-export function contradictsPrint(text:string,weight:string,unit:string,total:string){
-  const normalized=text.replace(/,/g,".");
-  const differs=(pattern:RegExp,expected:string)=>!!expected &&
-    [...normalized.matchAll(pattern)].some(m=>Number(m[1])!==Number(expected));
-  return differs(/\b(?:WEIGHT|WT|WGT)\s*[:#-]?\s*(\d{1,2}\.\d{3})\b/gi,weight) ||
-    differs(/\bUNIT\s*PRICE\s*[:#-]?\s*(\d{1,2}\.\d{3})\b/gi,unit) ||
-    differs(/\bTOTAL(?:\s*PRICE)?\s*[:#-]?\s*(\d{1,2}\.\d{3})\b/gi,total);
-}
-
 // A printed EAN alone can suggest a missing sticker but cannot verify it.
 // Keep retries out of the primary OCR evidence unless all three fields agree.
 export async function recoverSticker(read:Reading,owners:Map<string,ProductionRecipe>,
@@ -82,8 +73,7 @@ export async function recoverSticker(read:Reading,owners:Map<string,ProductionRe
   if(decoded && !recipe) return;
   const initial=[read.ocrText,read.smartText].join("\n");
   if(recipe && !read.issue){
-    const current=inferOcrValues(read.barcode,recipe,read.ocrText || "");
-    if(current.matched && !current.reason && !contradictsPrint(initial,current.weight,current.unit,current.printed)) return;
+    if(verifiedReading(read.barcode,recipe,initial)) return;
   }
   const assess=()=>{
     const idea=suggestSticker({...read,confirmed:false},owners);
@@ -92,7 +82,7 @@ export async function recoverSticker(read:Reading,owners:Map<string,ProductionRe
     const fields="WEIGHT "+idea.weight+" KG\nUNIT PRICE "+idea.unit+"\nTOTAL PRICE "+idea.printed;
     const checked=inferOcrValues(read.barcode,recipe,fields);
     if(!checked.matched || checked.reason || checked.profileId!==idea.profileId) return false;
-    read.ocrText=fields;
+    read.ocrText=[read.ocrText,fields].filter(Boolean).join("\n");
     read.issue=undefined;
     return true;
   };

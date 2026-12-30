@@ -1,4 +1,4 @@
-import {decodeBarcode, enumerateBarcodeCandidates, fixed3, formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type ProductionRecipe} from "./production-core";
+import {printConflict,printEvidence,stickerText,decodeBarcode, enumerateBarcodeCandidates, fixed3, formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type ProductionRecipe} from "./production-core";
 
 export type ReviewItem = {entry:LabelEntry;number:number};
 export type ReviewFilter = "all" | "barcode" | "price" | "other";
@@ -44,7 +44,8 @@ export function reviewPriceKey(entry:LabelEntry,recipe:ProductionRecipe) {
 export function priceChoices(entry:LabelEntry,recipe:ProductionRecipe,preferredRate?:string):PriceChoice[] {
   if(entry.confirmed || entry.manualPlu || entry.reviewReason?.startsWith("Conflicting reads") ||
     entry.reviewReason?.startsWith("Possible missed") || "error" in decodeBarcode(entry.barcode,recipe)) return [];
-  const matches=enumerateBarcodeCandidates(entry.barcode,recipe);
+  const e=printEvidence(stickerText(entry));
+  const matches=enumerateBarcodeCandidates(entry.barcode,recipe).filter(m=>!printConflict(e,m.grams,m.version.unitPriceFils,m.total));
   const counts=new Map<string,number>();
   for(const {grams,version} of matches){
     const key=grams+":"+version.unitPriceFils;

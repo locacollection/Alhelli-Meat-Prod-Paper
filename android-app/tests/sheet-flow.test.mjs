@@ -252,14 +252,14 @@ test("only red scan markers skip the review and confirmation queues",()=>{
     assert.equal(scanEntry(read,mark,owners,recipe,position),null);
   }
 });
-test("failed text recognition goes to review while deliberate single-price skips stay fast",async()=>{
+test("missing print evidence stays in review even if recognition was skipped",async()=>{
   for(const skipOcr of [false,true]){
     const {labels}=await run("",{skipOcr});
     for(const read of labels){
       const mark=inspectRead(read,owners,saved,true);
-      assert.equal(mark.state,skipOcr?"verified":"review");
+      assert.equal(mark.state,"review");
       const entry=scanEntry(read,mark,owners,recipe,{id:"1",sheetId:"sheet"});
-      assert.equal(entry.confirmed,skipOcr);
+      assert.equal(entry.confirmed,false);
     }
   }
 });

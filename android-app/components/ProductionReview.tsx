@@ -8,7 +8,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { screenStyles, useAppearance } from "../providers/appearance";
 import {barcodeReviewError,applyPriceChoice,priceChoices,quickReviewPhotoHeight} from "../lib/quick-review";
 import { groupIssues, shortIssue } from "../lib/review-display";
-import { decodeBarcode, formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type ProductionRecipe, fixed3 } from "../lib/production-core";
+import { printEvidence,stickerText,printWarning,decodeBarcode, formatKg, formatMoney, verifyProductionLabel, type LabelEntry, type ProductionRecipe, fixed3 } from "../lib/production-core";
 
 export function IssuePanel({errors,open}:{errors:string[];open:()=>void}) {
   const {mode,colors}=useAppearance();
@@ -73,9 +73,16 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
     {title:"Price",value:check.ok?formatMoney(check.unit):entry.unit,unit:"BD/kg",field:"unit" as const},
     {title:"Total",value:check.ok?formatMoney(check.printed):entry.printed,unit:"BD",field:"printed" as const}
   ];
+  const evidence=useMemo(()=>printEvidence(stickerText(entry)),[entry.ocrText,entry.smartText]);
+  const blocked=warning===printWarning;
+  const inactive=evidence.unit.length===1&&!!product&&!recipe.reviewGrn?.[code]&&
+    !recipe.priceVersions[code]?.some(rate=>rate.unitPriceFils===evidence.unit[0]);
   const values=valueFields.map(({title,value,unit,field})=>{
     const common=choices.length && choices.every(c=>c[field]===choices[0][field])?choices[0][field]:"";
-    return {title,value:value || common,unit,matched:check.ok || (!!common && (!value || fixed3(common)===fixed3(value)))};
+    const readings=evidence[field],shown=value||common;
+    const mismatch=readings.some(n=>n!==fixed3(shown))||blocked&&field!=="printed";
+    const matched=!mismatch&&!conflict&&check.ok&&(!entry.fromPhoto||readings.length===1);
+    return {title,value:shown,unit,matched,mismatch,readings};
   });
   const barcodeError=barcodeReviewError(raw,owners);
   const alternatives=conflict?printedEans([entry.smartText,entry.ocrText].join("\n")).filter(n=>n!==entry.barcode && !barcodeReviewError(n,owners)):[];
@@ -101,13 +108,14 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
         </Pressable>
       </View>}
       <View style={[s.values,wide?{flexDirection:"row",flexWrap:"wrap"}:{flex:1}]}>
-        {values.map(({title,value,unit,matched})=><View key={title} style={wide?{flex:1,minWidth:75}:undefined}>
+        {values.map(({title,value,unit,matched,mismatch,readings})=><View key={title} style={wide?{flex:1,minWidth:75}:undefined}>
           <Text style={s.caption}>{title} · {unit}</Text>
           <View style={{flexDirection:"row",alignItems:"center",gap:4}}>
-            {quick && <Ionicons name={matched?"checkmark-circle":value?"alert-circle-outline":"help-circle-outline"}
-              size={14} color={matched?colors.green:colors.amber}/>}
-            <Text style={[s.value,quick&&{fontSize:17}]}>{value || "—"}</Text>
+            {(quick||mismatch) && <Ionicons name={mismatch?"close-circle":matched?"checkmark-circle":value?"alert-circle-outline":"help-circle-outline"}
+              size={14} color={mismatch?colors.danger:matched?colors.green:colors.amber}/>}
+            <Text style={[s.value,quick&&{fontSize:17},mismatch&&{color:colors.danger}]}>{value || "—"}</Text>
           </View>
+          {mismatch&&readings.length>0&&<Text style={[s.caption,{color:colors.danger}]}>Read {readings.map(formatMoney).join(" / ")}</Text>}
         </View>)}
       </View>
     </View>
@@ -128,7 +136,7 @@ export function ReviewCard({replace,owners,apply,entry,recipe,number,correct,edi
       onPress={()=>setDetails(!details)} style={s.warning}>
       <View style={{flexDirection:"row",alignItems:"center",gap:5}}>
         <Ionicons name="alert-circle-outline" color={colors.amber} size={17}/>
-        <Text style={[s.reason,{flex:1}]}>{possible?"Check sticker details":conflict?"Conflicting reads · check barcode":check.ok?"Check printed values":shortIssue(warning)}</Text>
+        <Text style={[s.reason,{flex:1}]}>{inactive?"Price "+formatMoney(evidence.unit[0])+" BD/kg is not active · check Products":blocked?"Printed values conflict · check price or rescan":possible?"Check sticker details":conflict?"Conflicting reads · check barcode":check.ok?"Check printed values":shortIssue(warning)}</Text>
         <Ionicons name={details?"chevron-up":"chevron-down"} color={colors.amber} size={16}/>
       </View>
       {details && <Text style={s.detail}>{warning}</Text>}
